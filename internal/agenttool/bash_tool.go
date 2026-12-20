@@ -5,7 +5,6 @@
 package agenttool
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -155,29 +154,145 @@ func resolveShell(explicit, goos string, lookPath func(string) (string, error)) 
 	return "bash", "-c"
 }
 
-// streamWriter forwards each written chunk to onUpdate as a growing partial
-// result while accumulating the full output. It is safe for concurrent use so
-// stdout and stderr can share the same combined buffer.
-type streamWriter struct {
-	mu       *sync.Mutex
-	buf      *bytes.Buffer
-	onUpdate agentcore.ToolUpdateFunc
+// streamUpdateInterval throttles live tool_execution_update callbacks so a
+// noisy command cannot flood the consumer or trigger O(N²) string snapshots.
+const streamUpdateInterval = 50 * time.Millisecond
+
+// boundedOutput keeps at most maxBytes of combined output (half head + half
+// rolling tail) while tracking how many middle bytes were dropped.
+type boundedOutput struct {
+	mu       sync.Mutex
+	headCap  int
+	tailCap  int
+	head     []byte
+	tail     []byte
+	tailPos  int
+	tailFull bool
+	dropped  int64
+
+	onUpdate   agentcore.ToolUpdateFunc
+	lastEmit   time.Time
+	hasEmitted bool
+	dirty      bool
 }
 
-func (w streamWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	w.buf.Write(p)
-	snapshot := w.buf.String()
-	w.mu.Unlock()
-	if w.onUpdate != nil {
-		w.onUpdate(agentcore.AgentToolResult{Content: agentcore.ContentList{agentcore.NewTextContent(snapshot)}})
+func newBoundedOutput(maxBytes int, onUpdate agentcore.ToolUpdateFunc) *boundedOutput {
+	half := maxBytes / 2
+	return &boundedOutput{
+		headCap:  half,
+		tailCap:  maxBytes - half,
+		onUpdate: onUpdate,
+	}
+}
+
+func (b *boundedOutput) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	var snapshot string
+	emit := false
+
+	b.mu.Lock()
+	rem := p
+	if len(b.head) < b.headCap {
+		take := min(len(rem), b.headCap-len(b.head))
+		b.head = append(b.head, rem[:take]...)
+		rem = rem[take:]
+	}
+	if len(rem) > 0 && b.tailCap > 0 {
+		if len(rem) >= b.tailCap {
+			if b.tailFull {
+				b.dropped += int64(b.tailCap)
+			} else {
+				b.dropped += int64(len(b.tail))
+			}
+			b.dropped += int64(len(rem) - b.tailCap)
+			if len(b.tail) != b.tailCap {
+				b.tail = make([]byte, b.tailCap)
+			}
+			copy(b.tail, rem[len(rem)-b.tailCap:])
+			b.tailPos = 0
+			b.tailFull = true
+		} else {
+			for _, c := range rem {
+				if !b.tailFull {
+					if len(b.tail) < b.tailCap {
+						b.tail = append(b.tail, c)
+						if len(b.tail) == b.tailCap {
+							b.tailFull = true
+							b.tailPos = 0
+						}
+						continue
+					}
+				}
+				b.dropped++
+				b.tail[b.tailPos] = c
+				b.tailPos = (b.tailPos + 1) % b.tailCap
+			}
+		}
+	} else if len(rem) > 0 {
+		b.dropped += int64(len(rem))
+	}
+	b.dirty = true
+	now := time.Now()
+	if b.onUpdate != nil && (!b.hasEmitted || now.Sub(b.lastEmit) >= streamUpdateInterval) {
+		snapshot = b.renderLocked()
+		b.hasEmitted = true
+		b.lastEmit = now
+		b.dirty = false
+		emit = true
+	}
+	b.mu.Unlock()
+
+	if emit {
+		b.onUpdate(agentcore.AgentToolResult{Content: agentcore.ContentList{agentcore.NewTextContent(snapshot)}})
 	}
 	return len(p), nil
 }
 
+func (b *boundedOutput) renderLocked() string {
+	var tail []byte
+	if b.tailFull && len(b.tail) > 0 {
+		tail = make([]byte, len(b.tail))
+		n := copy(tail, b.tail[b.tailPos:])
+		copy(tail[n:], b.tail[:b.tailPos])
+	} else {
+		tail = b.tail
+	}
+	if b.dropped == 0 {
+		if len(tail) == 0 {
+			return string(b.head)
+		}
+		out := make([]byte, len(b.head)+len(tail))
+		n := copy(out, b.head)
+		copy(out[n:], tail)
+		return string(out)
+	}
+	h := trimUTF8Prefix(string(b.head))
+	t := trimUTF8Suffix(string(tail))
+	removed := b.dropped + int64(len(b.head)-len(h)) + int64(len(tail)-len(t))
+	return h + fmt.Sprintf("\n[truncated %d bytes]\n", removed) + t
+}
+
+func (b *boundedOutput) Flush() string {
+	b.mu.Lock()
+	snapshot := b.renderLocked()
+	emit := b.onUpdate != nil && b.dirty
+	if emit {
+		b.hasEmitted = true
+		b.lastEmit = time.Now()
+		b.dirty = false
+	}
+	b.mu.Unlock()
+	if emit {
+		b.onUpdate(agentcore.AgentToolResult{Content: agentcore.ContentList{agentcore.NewTextContent(snapshot)}})
+	}
+	return snapshot
+}
+
 // Execute implements AgentTool. It streams combined stdout/stderr via onUpdate,
-// enforces a timeout, and kills the process on context cancellation. A non-zero
-// exit returns a Go error (→ isError) carrying the exit code and output.
+// enforces a timeout, and kills the process group on context cancellation. A
+// non-zero exit returns a Go error (→ isError) carrying the exit code and output.
 func (t *BashTool) Execute(ctx context.Context, id string, args json.RawMessage, onUpdate agentcore.ToolUpdateFunc) (agentcore.AgentToolResult, error) {
 	a, bad := decodeArgs[bashToolArgs](args, "bash")
 	if bad != nil {
@@ -204,26 +319,17 @@ func (t *BashTool) Execute(ctx context.Context, id string, args json.RawMessage,
 
 	shell, flag := resolveShell(t.Shell, runtime.GOOS, shellLookPath)
 	cmd := exec.CommandContext(runCtx, shell, flag, a.Command)
+	configureProcessGroup(cmd)
 	if t.Dir != "" {
 		cmd.Dir = t.Dir
 	}
 
-	var mu sync.Mutex
-	var combined bytes.Buffer
-	sw := streamWriter{mu: &mu, buf: &combined, onUpdate: onUpdate}
+	sw := newBoundedOutput(bashMaxOutputBytes, onUpdate)
 	cmd.Stdout = sw
 	cmd.Stderr = sw
 
 	err := cmd.Run()
-
-	mu.Lock()
-	output := combined.String()
-	mu.Unlock()
-
-	// Cap the output before it enters any ToolResult / error message, so a single
-	// command's huge output cannot blow the model's context. Truncation keeps a
-	// head + tail preview with a "[truncated N bytes]" marker in the middle.
-	output = truncateBashOutput(output)
+	output := sw.Flush()
 
 	// Context cancellation / timeout takes precedence in the message.
 	if runCtx.Err() == context.DeadlineExceeded {
@@ -289,6 +395,7 @@ func (t *BashTool) startBackground(a bashToolArgs) (agentcore.AgentToolResult, e
 
 	shell, flag := resolveShell(t.Shell, runtime.GOOS, shellLookPath)
 	cmd := exec.CommandContext(jobCtx, shell, flag, a.Command)
+	configureProcessGroup(cmd)
 	if t.Dir != "" {
 		cmd.Dir = t.Dir
 	}

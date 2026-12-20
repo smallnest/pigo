@@ -340,15 +340,12 @@ func (t *SubAgentTool) executeGoroutine(ctx context.Context, id, prompt, descrip
 	if final != nil {
 		text = agentcore.ContentToText(final.Content)
 	}
+	if final != nil && (final.StopReason == agentcore.StopReasonError || final.StopReason == agentcore.StopReasonAborted) {
+		msg := subAgentErrorText(text, final)
+		return agentcore.AgentToolResult{}, fmt.Errorf("sub-agent %q failed (%s): %s", t.spec.Name, final.StopReason, msg)
+	}
 	if text == "" {
 		text = fmt.Sprintf("(sub-agent %q produced no text output)", t.spec.Name)
-	}
-	// Surface a failed child run as a tool error so the parent model gets a
-	// signal the delegation failed (the tool executor marks the result
-	// IsError). A child whose final turn stopped on error/aborted otherwise
-	// looks like a successful delegation carrying error text.
-	if final != nil && (final.StopReason == agentcore.StopReasonError || final.StopReason == agentcore.StopReasonAborted) {
-		return agentcore.AgentToolResult{}, fmt.Errorf("sub-agent %q failed (%s): %s", t.spec.Name, final.StopReason, text)
 	}
 	return agentcore.AgentToolResult{Content: agentcore.ContentList{agentcore.NewTextContent(text)}}, nil
 }
@@ -466,17 +463,23 @@ func RunSubAgentOnce(ctx context.Context, systemPrompt, prompt string, tools []a
 		text = agentcore.ContentToText(final.Content)
 	}
 	if final != nil && (final.StopReason == agentcore.StopReasonError || final.StopReason == agentcore.StopReasonAborted) {
-		// When the loop synthesizes an error turn (e.g. a provider connection
-		// failure) the diagnostic lands in ErrorMessage, not Content; fall back
-		// to it so the subprocess surfaces the real cause rather than a bare
-		// "error" stop reason.
-		if text == "" && final.ErrorMessage != "" {
-			text = final.ErrorMessage
-		}
-		if text == "" {
-			text = string(final.StopReason)
-		}
+		text = subAgentErrorText(text, final)
 		return text, fmt.Errorf("sub-agent failed (%s): %s", final.StopReason, text)
 	}
 	return text, nil
+}
+
+// subAgentErrorText preserves the provider/loop diagnostic stored in
+// ErrorMessage when a failed assistant turn carries empty Content.
+func subAgentErrorText(text string, final *agentcore.AssistantMessage) string {
+	if text != "" {
+		return text
+	}
+	if final != nil && final.ErrorMessage != "" {
+		return final.ErrorMessage
+	}
+	if final != nil && final.StopReason != "" {
+		return string(final.StopReason)
+	}
+	return "unknown error"
 }

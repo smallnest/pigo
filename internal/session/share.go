@@ -71,20 +71,39 @@ func (o ShareOptions) markdownRedact(s string) string {
 	return s
 }
 
+// stickyErrWriter records the first write error so callers can emit multiple
+// chunks cleanly and check once at the end.
+type stickyErrWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (sw *stickyErrWriter) Write(p []byte) (int, error) {
+	if sw.err != nil {
+		return 0, sw.err
+	}
+	n, err := sw.w.Write(p)
+	if err != nil {
+		sw.err = err
+	}
+	return n, err
+}
+
 // WriteMarkdown renders header + entries as a shareable Markdown transcript.
 func WriteMarkdown(w io.Writer, header SessionHeader, entries []Entry, opts ShareOptions) error {
-	fmt.Fprintf(w, "# Session %s\n\n", header.ID)
-	fmt.Fprintf(w, "- Created: %s\n", header.CreatedAt.UTC().Format(time.RFC3339))
+	sw := &stickyErrWriter{w: w}
+	fmt.Fprintf(sw, "# Session %s\n\n", header.ID)
+	fmt.Fprintf(sw, "- Created: %s\n", header.CreatedAt.UTC().Format(time.RFC3339))
 	if header.Model != "" {
-		fmt.Fprintf(w, "- Model: %s\n", header.Model)
+		fmt.Fprintf(sw, "- Model: %s\n", header.Model)
 	}
 	if header.Provider != "" {
-		fmt.Fprintf(w, "- Provider: %s\n", header.Provider)
+		fmt.Fprintf(sw, "- Provider: %s\n", header.Provider)
 	}
 	if header.SystemPrompt != "" && opts.IncludeSystemPrompt {
-		fmt.Fprintf(w, "\n## System prompt\n\n%s\n", opts.markdownRedact(header.SystemPrompt))
+		fmt.Fprintf(sw, "\n## System prompt\n\n%s\n", opts.markdownRedact(header.SystemPrompt))
 	}
-	io.WriteString(w, "\n---\n\n")
+	_, _ = io.WriteString(sw, "\n---\n\n")
 	for _, e := range entries {
 		role := "unknown"
 		var text string
@@ -105,9 +124,9 @@ func WriteMarkdown(w io.Writer, header SessionHeader, entries []Entry, opts Shar
 		if text == "" {
 			text = "_(no text)_"
 		}
-		fmt.Fprintf(w, "## %s\n\n%s\n\n", role, opts.markdownRedact(text))
+		fmt.Fprintf(sw, "## %s\n\n%s\n\n", role, opts.markdownRedact(text))
 	}
-	return nil
+	return sw.err
 }
 
 // ExportShare writes the session identified by id to outPath in the share
@@ -120,14 +139,17 @@ func (s *Store) ExportShare(id, outPath, format string, opts ShareOptions) (int,
 	if err != nil {
 		return 0, err
 	}
-	// Validate before creating the output file: a redacted JSONL is
-	// contradictory (redaction corrupts the lossless round-trip), so it is a
-	// caller error rather than a silent partial write.
+	// Validate format before creating the output file so invalid formats or
+	// contradictory options never leave an empty truncated file behind.
 	normalizedFormat := strings.ToLower(strings.TrimPrefix(format, "."))
-	if normalizedFormat == "json" || normalizedFormat == "jsonl" {
+	switch normalizedFormat {
+	case "md", "markdown", "html", "htm":
+	case "json", "jsonl":
 		if opts.Redact {
 			return 0, fmt.Errorf("redaction does not apply to the lossless JSONL export; use --no-redact for a resumable archive or the md format for sharing")
 		}
+	default:
+		return 0, fmt.Errorf("unknown share format %q (want md, json, or html)", format)
 	}
 	f, err := os.Create(outPath)
 	if err != nil {
@@ -141,15 +163,10 @@ func (s *Store) ExportShare(id, outPath, format string, opts ShareOptions) (int,
 	case "json", "jsonl":
 		writeErr = WriteJSONL(f, header, entries)
 	case "html", "htm":
-		writeErr = WriteHTML(f, header, entries)
-	default:
-		writeErr = fmt.Errorf("unknown share format %q (want md, json, or html)", format)
+		writeErr = WriteHTMLWithOptions(f, header, entries, opts)
 	}
 	if writeErr != nil {
 		return 0, writeErr
-	}
-	if err != nil {
-		return 0, err
 	}
 	if err := f.Close(); err != nil {
 		return 0, fmt.Errorf("session: close share export %s: %w", outPath, err)

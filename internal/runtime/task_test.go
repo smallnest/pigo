@@ -231,3 +231,33 @@ func TestTaskAdvertisesRegistryTools(t *testing.T) {
 		t.Errorf("child tools = %v, want read+bash from the registry", names)
 	}
 }
+
+func TestSubAgentGoroutinePreservesErrorMessage(t *testing.T) {
+	errStream := provider.StreamFn(func(ctx context.Context, model string, llm provider.LlmContext, cfg provider.StreamConfig) (*provider.AssistantMessageEventStream, error) {
+		s := provider.NewAssistantMessageEventStream(1)
+		go func() {
+			defer s.Close()
+			s.TryEmit(provider.StreamErrorEvent{
+				Message: agentcore.AssistantMessage{
+					RoleField:    agentcore.RoleAssistant,
+					StopReason:   agentcore.StopReasonError,
+					ErrorMessage: "upstream 401 unauthorized",
+				},
+			})
+		}()
+		return s, nil
+	})
+	tool := NewSubAgentTool(SubAgentSpec{
+		Name: "worker",
+		NewRunConfig: func() RunConfig {
+			return RunConfig{LoopConfig: LoopConfig{Model: "m", Stream: errStream}}
+		},
+	})
+	_, err := tool.Execute(context.Background(), "id", json.RawMessage(`{"prompt":"go"}`), nil)
+	if err == nil {
+		t.Fatal("expected error from failed sub-agent")
+	}
+	if !strings.Contains(err.Error(), "upstream 401 unauthorized") {
+		t.Fatalf("error = %q, want to preserve ErrorMessage", err.Error())
+	}
+}

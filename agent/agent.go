@@ -2,6 +2,9 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/cli/run"
@@ -40,9 +43,9 @@ func New(opts ...Option) (*Session, error) {
 		o(&c)
 	}
 
-	// Validate the reasoning-effort level through the same layered config chain
-	// the CLI uses, so an invalid WithThinkingLevel value fails fast here.
-	thinking, err := run.ResolveThinkingLevel(c.thinking)
+	// Validate thinking directly without reading host ~/.pigo/config.json or
+	// PIGO_THINKING_LEVEL so embedded SDK sessions remain hermetic by default.
+	thinking, err := parseSDKThinkingLevel(c.thinking)
 	if err != nil {
 		return nil, err
 	}
@@ -51,12 +54,10 @@ func New(opts ...Option) (*Session, error) {
 	// always wins over allow inside run.ApplyToolPolicy.
 	policy := run.NewToolPolicy(c.allowedTools, c.disallowedTools)
 
-	// SetupEnv resolves the provider, assembles the (policy-filtered) tool set,
-	// builds the system prompt, and — because skills/memory are opt-in here —
-	// leaves the machine's shared state untouched unless WithSkills/WithMemory
-	// were passed. It also validates the tool policy against the real tool set,
-	// so an unknown tool name is reported as an error.
-	env, err := run.SetupEnv(
+	// SetupEnvHermetic resolves the provider, assembles the (policy-filtered)
+	// tool set, builds the system prompt, and skips ambient plugin discovery
+	// from ~/.pigo/plugins so embedded sessions stay hermetic.
+	env, err := run.SetupEnvHermetic(
 		c.model, c.baseURL, c.protocol, c.provider, c.apiKey,
 		c.noTools, !c.skills, c.systemPrompt, c.appendSystemPrompt, c.memory, policy,
 	)
@@ -147,9 +148,50 @@ func (s *Session) run(ctx context.Context, prompt string, handler runtime.Stream
 		return "", err
 	}
 	if final == nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		return "", nil
 	}
+	switch final.StopReason {
+	case agentcore.StopReasonError:
+		msg := final.ErrorMessage
+		if msg == "" {
+			msg = agentcore.ContentToText(final.Content)
+		}
+		if msg == "" {
+			msg = "model request failed"
+		}
+		return "", fmt.Errorf("pigo: %s", msg)
+	case agentcore.StopReasonAborted:
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if final.ErrorMessage != "" {
+			return "", fmt.Errorf("pigo: %s", final.ErrorMessage)
+		}
+		return "", errors.New("pigo: run aborted")
+	default:
+		if ctx.Err() != nil && final.StopReason != agentcore.StopReasonEndTurn && final.StopReason != agentcore.StopReasonLength {
+			return "", ctx.Err()
+		}
+	}
 	return agentcore.ContentToText(final.Content), nil
+}
+
+func parseSDKThinkingLevel(raw string) (agentcore.ThinkingLevel, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return agentcore.ThinkingMedium, nil
+	}
+	level := agentcore.ThinkingLevel(v)
+	switch level {
+	case agentcore.ThinkingOff, agentcore.ThinkingMinimal, agentcore.ThinkingLow,
+		agentcore.ThinkingMedium, agentcore.ThinkingHigh, agentcore.ThinkingXHigh, agentcore.ThinkingMax:
+		return level, nil
+	default:
+		return "", fmt.Errorf("agent: invalid thinking level %q", v)
+	}
 }
 
 // Reset clears the conversation history, so the next Prompt starts a fresh
@@ -183,6 +225,9 @@ func (s *Session) Provider() string { return s.env.ProviderName }
 // session must not be used again.
 func (s *Session) Close() error {
 	var firstErr error
+	if jobs := run.BashJobStoreFromTools(s.env.Tools); jobs != nil {
+		jobs.KillAll()
+	}
 	if s.env.Plugins != nil {
 		if err := s.env.Plugins.Close(); err != nil && firstErr == nil {
 			firstErr = err

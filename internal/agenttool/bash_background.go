@@ -25,7 +25,11 @@ const (
 	BashExited BashJobStatus = "exited"
 )
 
-// BashJob is a single background command: its identity, growing combined output,
+// bashJobMaxUnreadBytes caps unread output buffered for a background job so a
+// noisy daemon whose output is never drained cannot exhaust memory.
+const bashJobMaxUnreadBytes = 256 * 1024
+
+// BashJob is a single background command: its identity, bounded unread output,
 // and terminal status. All fields are guarded by mu so the running command's
 // writer, bash_output reads, and kill_bash can touch it concurrently.
 type BashJob struct {
@@ -38,7 +42,6 @@ type BashJob struct {
 
 	mu       sync.Mutex
 	buf      bytes.Buffer
-	cursor   int // bytes of buf already returned by bash_output
 	status   BashJobStatus
 	exitCode int
 	errMsg   string
@@ -47,12 +50,20 @@ type BashJob struct {
 }
 
 // jobWriter adapts a BashJob to io.Writer so it can be a command's Stdout/Stderr;
-// each write appends to the job's combined buffer under its lock.
+// each write appends to the job's bounded unread buffer under its lock.
 type jobWriter struct{ job *BashJob }
 
 func (w jobWriter) Write(p []byte) (int, error) {
 	w.job.mu.Lock()
-	w.job.buf.Write(p)
+	if len(p) >= bashJobMaxUnreadBytes {
+		w.job.buf.Reset()
+		w.job.buf.Write(p[len(p)-bashJobMaxUnreadBytes:])
+	} else {
+		w.job.buf.Write(p)
+		if overflow := w.job.buf.Len() - bashJobMaxUnreadBytes; overflow > 0 {
+			w.job.buf.Next(overflow)
+		}
+	}
 	w.job.mu.Unlock()
 	return len(p), nil
 }
@@ -83,18 +94,13 @@ func (j *BashJob) kill() bool {
 	return running
 }
 
-// readNew returns the output accumulated since the last read and advances the
-// cursor, so successive bash_output calls stream the command's output without
-// repeating what was already seen.
+// readNew returns the unread output accumulated since the last read and resets
+// the buffer, so successive bash_output calls stream without unbounded growth.
 func (j *BashJob) readNew() string {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	all := j.buf.Bytes()
-	if j.cursor > len(all) {
-		j.cursor = len(all)
-	}
-	out := string(all[j.cursor:])
-	j.cursor = len(all)
+	out := j.buf.String()
+	j.buf.Reset()
 	return out
 }
 

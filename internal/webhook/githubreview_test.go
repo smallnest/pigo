@@ -9,6 +9,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/agenttool"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/session"
 )
@@ -259,6 +261,9 @@ func TestWebhookCreatesReadOnlyReviewSession(t *testing.T) {
 	names := map[string]bool{}
 	for _, t2 := range ReadOnlyTools("/") {
 		names[t2.Name()] = true
+		if rt, ok := t2.(*agenttool.ReadTool); ok && len(rt.ExtraRoots) != 0 {
+			t.Fatalf("ReadOnlyTools ReadTool must not expose ExtraRoots, got %v", rt.ExtraRoots)
+		}
 	}
 	if len(names) != 3 || !names["read"] || !names["grep"] || !names["find"] {
 		t.Fatalf("ReadOnlyTools = %v, want exactly read/grep/find", names)
@@ -267,22 +272,26 @@ func TestWebhookCreatesReadOnlyReviewSession(t *testing.T) {
 
 // fakeStreamProvider answers every request with one text turn, enough to drive
 // the default runner through StartRun/DrainStream.
-type fakeStreamProvider struct{ calls int }
+type fakeStreamProvider struct {
+	calls   int
+	lastReq provider.CompletionRequest
+}
 
 func (p *fakeStreamProvider) Name() string { return "fake" }
 func (p *fakeStreamProvider) Models() []provider.Model {
 	return []provider.Model{{Provider: "fake", ID: "fake"}}
 }
-func (p *fakeStreamProvider) StreamCompletion(ctx context.Context, _ provider.CompletionRequest) (*provider.AssistantMessageEventStream, error) {
+func (p *fakeStreamProvider) StreamCompletion(ctx context.Context, req provider.CompletionRequest) (*provider.AssistantMessageEventStream, error) {
 	p.calls++
-	s := provider.NewAssistantMessageEventStream(0)
+	p.lastReq = req
+	s := provider.NewAssistantMessageEventStream(1)
 	go func() {
+		defer s.Close()
 		_ = s.Emit(ctx, provider.StreamStartEvent{Partial: agentcore.AssistantMessage{RoleField: agentcore.RoleAssistant}})
 		_ = s.Emit(ctx, provider.StreamDoneEvent{Message: agentcore.AssistantMessage{
 			RoleField: agentcore.RoleAssistant,
 			Content:   agentcore.ContentList{agentcore.NewTextContent("review complete")},
 		}})
-		s.Close()
 	}()
 	return s, nil
 }
@@ -296,6 +305,8 @@ func TestDefaultRunnerPersistsReply(t *testing.T) {
 	srv.Provider = prov
 	srv.Model = "fake"
 	srv.ProviderName = "fake"
+	srv.APIKey = "test-webhook-key"
+	srv.SysPrompt = "read-only review system prompt"
 	runner := srv.DefaultRunner()
 
 	req := ReviewRequest{Repo: "smallnest/pigo", PRNumber: 42, PRTitle: "Add scheduler", Prompt: ReviewPrompt(ReviewRequest{Repo: "smallnest/pigo", PRNumber: 42, PRTitle: "Add scheduler"})}
@@ -319,5 +330,69 @@ func TestDefaultRunnerPersistsReply(t *testing.T) {
 	}
 	if prov.calls != 1 {
 		t.Errorf("provider called %d times, want 1", prov.calls)
+	}
+	if prov.lastReq.Config.APIKey != "test-webhook-key" {
+		t.Errorf("APIKey = %q, want %q", prov.lastReq.Config.APIKey, "test-webhook-key")
+	}
+	if prov.lastReq.Context.SystemPrompt != "read-only review system prompt" {
+		t.Errorf("SystemPrompt = %q, want %q", prov.lastReq.Context.SystemPrompt, "read-only review system prompt")
+	}
+}
+
+func TestRememberDeliveryIsBounded(t *testing.T) {
+	srv, _ := newTestServer(t)
+	for i := 0; i < maxSeenDeliveries+50; i++ {
+		srv.rememberDelivery(fmt.Sprintf("del-%d", i))
+	}
+	srv.seenMu.Lock()
+	got := len(srv.seen)
+	srv.seenMu.Unlock()
+	if got > maxSeenDeliveries {
+		t.Fatalf("seen cache size = %d, want <= %d", got, maxSeenDeliveries)
+	}
+}
+
+func TestWebhook429DoesNotConsumeDeliveryID(t *testing.T) {
+	srv, _ := newTestServer(t)
+	srv.MaxConcurrent = 1
+	release := make(chan struct{})
+	started := make(chan struct{}, 2)
+	srv.Runner = func(ctx context.Context, req ReviewRequest) error {
+		started <- struct{}{}
+		<-release
+		return nil
+	}
+
+	h := srv.Handler()
+	post := func(id string) *httptest.ResponseRecorder {
+		r := signedRequest(t, srv.Secret, testPayload, id, "pull_request")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+
+	// First delivery occupies the sole slot.
+	if w := post("del-1"); w.Code != http.StatusOK {
+		t.Fatalf("first delivery status = %d, want 200", w.Code)
+	}
+	<-started
+
+	// Second delivery hits 429; its delivery ID must not be remembered.
+	if w := post("del-2"); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("second delivery status = %d, want 429", w.Code)
+	}
+
+	// Release slot and wait briefly for releaseSlot; retry del-2 must succeed.
+	close(release)
+	deadline := time.Now().Add(time.Second)
+	for {
+		w := post("del-2")
+		if w.Code == http.StatusOK {
+			break
+		}
+		if w.Code != http.StatusTooManyRequests || time.Now().After(deadline) {
+			t.Fatalf("retry of 429 delivery status = %d, want 200", w.Code)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

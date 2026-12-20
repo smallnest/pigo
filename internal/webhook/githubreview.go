@@ -53,7 +53,11 @@ const maxWebhookBody = 5 << 20
 
 // deliveryTTL bounds how long a delivery id is remembered. GitHub retries
 // within minutes, so a day is generous; the cache is pruned on insert.
-const deliveryTTL = 24 * time.Hour
+const (
+	deliveryTTL          = 24 * time.Hour
+	maxSeenDeliveries    = 10_000
+	defaultMaxConcurrent = 4
+)
 
 // reviewRunTimeout ceilings one detached review run. Reviews are unattended
 // (nobody waits on the HTTP response), so the bound exists only to reap a hung
@@ -93,15 +97,45 @@ type Server struct {
 	Model        string
 	ProviderName string
 	SysPrompt    string
+	// APIKey, when non-empty, overrides credential lookup for the default runner
+	// (matching --api-key / config.toml / credential ref precedence).
+	APIKey string
 	// Provider is the resolved provider the default runner streams from.
 	Provider provider.Provider
 	// Runner is called (in its own goroutine) for each accepted event. Required.
 	Runner Runner
+	// MaxConcurrent bounds simultaneous review runs (<=0 uses defaultMaxConcurrent).
+	MaxConcurrent int
+	// ErrOut receives runner error logs when non-nil.
+	ErrOut io.Writer
 	// Now is the clock for delivery-cache pruning and session stamps; tests pin it.
 	Now func() time.Time
 
-	seenMu sync.Mutex
-	seen   map[string]time.Time
+	seenMu  sync.Mutex
+	seen    map[string]time.Time
+	errMu   sync.Mutex
+	semOnce sync.Once
+	sem     chan struct{}
+}
+
+func (s *Server) acquireSlot() bool {
+	s.semOnce.Do(func() {
+		n := s.MaxConcurrent
+		if n <= 0 {
+			n = defaultMaxConcurrent
+		}
+		s.sem = make(chan struct{}, n)
+	})
+	select {
+	case s.sem <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) releaseSlot() {
+	<-s.sem
 }
 
 func (s *Server) clock() time.Time {
@@ -111,20 +145,15 @@ func (s *Server) clock() time.Time {
 	return time.Now()
 }
 
-// readOnlyToolNames is the allowlist the review run is constrained to: the
-// model can inspect the workspace but cannot write, edit, execute, or fan out.
-var readOnlyToolNames = map[string]struct{}{"read": {}, "grep": {}, "find": {}}
-
-// ReadOnlyTools returns the read-only subset of pigo's built-in tools, the tool
-// set a review session runs with.
+// ReadOnlyTools returns the read-only subset of pigo's built-in tools rooted
+// strictly at cwd (no ExtraRoots outside the workspace), the tool set a review
+// session runs with.
 func ReadOnlyTools(cwd string) []agentcore.AgentTool {
-	var out []agentcore.AgentTool
-	for _, t := range run.BuiltinTools(cwd, false) {
-		if _, ok := readOnlyToolNames[t.Name()]; ok {
-			out = append(out, t)
-		}
+	return []agentcore.AgentTool{
+		&agenttool.ReadTool{Root: cwd},
+		&agenttool.GrepTool{Root: cwd},
+		&agenttool.FindTool{Root: cwd},
 	}
-	return out
 }
 
 // ReviewPrompt builds the read-only review prompt for one PR event.
@@ -217,7 +246,14 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 		Branch:   ev.PullRequest.Head.Ref,
 		Prompt:   ReviewPrompt(ReviewRequest{Repo: ev.Repository.FullName, PRNumber: ev.PullRequest.Number, PRTitle: ev.PullRequest.Title, PRURL: ev.PullRequest.HTMLURL}),
 	}
+	if !s.acquireSlot() {
+		s.forgetDelivery(delivery)
+		http.Error(w, "too many concurrent review runs", http.StatusTooManyRequests)
+		return
+	}
 	if err := s.createReviewSession(&req); err != nil {
+		s.releaseSlot()
+		s.forgetDelivery(delivery)
 		http.Error(w, "session creation failed: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -226,8 +262,13 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 	// generous ceiling instead.
 	runCtx, cancel := context.WithTimeout(context.Background(), reviewRunTimeout)
 	go func() {
+		defer s.releaseSlot()
 		defer cancel()
-		_ = s.Runner(runCtx, req)
+		if err := s.Runner(runCtx, req); err != nil && s.ErrOut != nil {
+			s.errMu.Lock()
+			fmt.Fprintf(s.ErrOut, "pigo: webhook review %s#%d failed: %v\n", req.Repo, req.PRNumber, err)
+			s.errMu.Unlock()
+		}
 	}()
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprintf(w, "review session %s created for %s#%d\n", req.SessionID, req.Repo, req.PRNumber)
@@ -275,8 +316,32 @@ func (s *Server) rememberDelivery(id string) bool {
 	if _, dup := s.seen[id]; dup {
 		return false
 	}
+	for len(s.seen) >= maxSeenDeliveries {
+		var oldestKey string
+		var oldestAt time.Time
+		first := true
+		for k, at := range s.seen {
+			if first || at.Before(oldestAt) {
+				oldestKey = k
+				oldestAt = at
+				first = false
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(s.seen, oldestKey)
+	}
 	s.seen[id] = now
 	return true
+}
+
+// forgetDelivery removes an id recorded for a request that failed before
+// dispatch (429/500) so GitHub's retry of the same delivery is not dropped.
+func (s *Server) forgetDelivery(id string) {
+	s.seenMu.Lock()
+	delete(s.seen, id)
+	s.seenMu.Unlock()
 }
 
 // verifySignature checks X-Hub-Signature-256 ("sha256=<hex>") against the body
@@ -309,8 +374,15 @@ func (s *Server) DefaultRunner() Runner {
 		for i, e := range entries {
 			msgs[i] = e.Message
 		}
-		agentCtx := &agentcore.AgentContext{Messages: msgs, Tools: ReadOnlyTools(s.Workspace)}
+		agentCtx := &agentcore.AgentContext{
+			SystemPrompt: s.SysPrompt,
+			Messages:     msgs,
+			Tools:        ReadOnlyTools(s.Workspace),
+		}
 		creds := provider.NewCredentialStore(nil)
+		if s.APIKey != "" {
+			creds.SetOverride(s.ProviderName, s.APIKey)
+		}
 		reg := agenttool.NewToolRegistry()
 		for _, t := range agentCtx.Tools {
 			_ = reg.Register(t)

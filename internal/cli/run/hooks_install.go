@@ -164,12 +164,12 @@ func joinHookText(a, b string) string {
 	}
 }
 
-// chainBeforeToolCall composes two BeforeToolCall seams into one that runs prev
+// ChainBeforeToolCall composes two BeforeToolCall seams into one that runs prev
 // first, then next. A blocking decision from prev short-circuits (next does not
-// run), so an earlier gate (e.g. trust) is authoritative over a later hook. A
-// nil operand is treated as identity, so composing onto an unset seam returns
-// the other unchanged.
-func chainBeforeToolCall(prev, next agentcore.BeforeToolCallFunc) agentcore.BeforeToolCallFunc {
+// run), so an earlier gate (e.g. trust) is authoritative over a later hook. If
+// prev rewrites arguments (UpdatedInput), those rewritten arguments are passed
+// to next and preserved when next returns nil. A nil operand is identity.
+func ChainBeforeToolCall(prev, next agentcore.BeforeToolCallFunc) agentcore.BeforeToolCallFunc {
 	if prev == nil {
 		return next
 	}
@@ -177,11 +177,28 @@ func chainBeforeToolCall(prev, next agentcore.BeforeToolCallFunc) agentcore.Befo
 		return prev
 	}
 	return func(ctx context.Context, call agentcore.AgentToolCall) *agentcore.BeforeToolCallDecision {
-		if dec := prev(ctx, call); dec != nil && dec.Block {
-			return dec
+		prevDec := prev(ctx, call)
+		if prevDec != nil && prevDec.Block {
+			return prevDec
 		}
-		return next(ctx, call)
+		if prevDec != nil && len(prevDec.UpdatedInput) > 0 {
+			call.Arguments = prevDec.UpdatedInput
+		}
+		nextDec := next(ctx, call)
+		if nextDec == nil {
+			return prevDec
+		}
+		if !nextDec.Block && len(nextDec.UpdatedInput) == 0 && prevDec != nil && len(prevDec.UpdatedInput) > 0 {
+			merged := *nextDec
+			merged.UpdatedInput = prevDec.UpdatedInput
+			return &merged
+		}
+		return nextDec
 	}
+}
+
+func chainBeforeToolCall(prev, next agentcore.BeforeToolCallFunc) agentcore.BeforeToolCallFunc {
+	return ChainBeforeToolCall(prev, next)
 }
 
 // chainAfterToolCall composes two AfterToolCall seams into one that runs prev

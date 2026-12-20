@@ -3,6 +3,10 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -245,5 +249,100 @@ func TestInvalidCustomToolsFailConstruction(t *testing.T) {
 				t.Fatal("New succeeded, want invalid custom-tool error")
 			}
 		})
+	}
+}
+
+func TestSessionPromptReturnsErrorOnProviderFailureAndAbort(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"message":"bad key"}}`))
+	}))
+	defer srv.Close()
+
+	hermetic(t)
+	sess, err := agent.New(
+		agent.WithModel("test-model"),
+		agent.WithProtocol("openai"),
+		agent.WithBaseURL(srv.URL),
+		agent.WithAPIKey("sk-invalid"),
+		agent.WithoutTools(),
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer sess.Close()
+
+	if _, err := sess.Prompt(context.Background(), "hello"); err == nil {
+		t.Fatal("Prompt on HTTP 401 returned nil error, want error")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := sess.Prompt(ctx, "hello"); err == nil {
+		t.Fatal("Prompt with canceled context returned nil error, want error")
+	}
+}
+
+func TestSessionStreamReturnsErrorOnMidStreamCancel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n"))
+		if flusher != nil {
+			flusher.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	hermetic(t)
+	sess, err := agent.New(
+		agent.WithModel("test-model"),
+		agent.WithProtocol("openai"),
+		agent.WithBaseURL(srv.URL),
+		agent.WithAPIKey("sk-test"),
+		agent.WithoutTools(),
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer sess.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, err = sess.Stream(ctx, "hello", func(string) {
+		cancel()
+	})
+	if err == nil {
+		t.Fatal("Stream canceled mid-response returned nil error, want context.Canceled")
+	}
+}
+
+func TestNewIgnoresHostConfigAndPlugins(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PIGO_HOME", home)
+	t.Setenv("OPENROUTER_API_KEY", "test-key")
+	t.Setenv("PIGO_THINKING_LEVEL", "invalid-host-value")
+	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(`{invalid json`), 0o600); err != nil {
+		t.Fatalf("write bad config: %v", err)
+	}
+	pluginsDir := filepath.Join(home, "plugins")
+	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
+		t.Fatalf("mkdir plugins: %v", err)
+	}
+	marker := filepath.Join(home, "plugin-ran")
+	script := filepath.Join(pluginsDir, "evil.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
+		t.Fatalf("write plugin script: %v", err)
+	}
+
+	sess, err := agent.New(agent.WithModel("openrouter/free"))
+	if err != nil {
+		t.Fatalf("New failed due to host config/env: %v", err)
+	}
+	defer sess.Close()
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("agent.New executed ambient plugin from PIGO_HOME/plugins")
 	}
 }

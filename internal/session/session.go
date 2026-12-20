@@ -347,7 +347,7 @@ func NewStore(dir string) (*Store, error) {
 	if dir == "" {
 		return nil, fmt.Errorf("session: store dir must not be empty")
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("session: create store dir: %w", err)
 	}
 	return &Store{dir: dir}, nil
@@ -356,8 +356,21 @@ func NewStore(dir string) (*Store, error) {
 // Dir returns the store's root directory.
 func (s *Store) Dir() string { return s.dir }
 
-// path returns the on-disk path for a session id.
-func (s *Store) path(id string) string { return filepath.Join(s.dir, FileName(id)) }
+// validateSessionID rejects ids that could escape the store directory.
+func validateSessionID(id string) error {
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\\x00") || filepath.Base(id) != id {
+		return fmt.Errorf("session: invalid session id %q", id)
+	}
+	return nil
+}
+
+// safePath validates id and returns its on-disk path inside s.dir.
+func (s *Store) safePath(id string) (string, error) {
+	if err := validateSessionID(id); err != nil {
+		return "", err
+	}
+	return filepath.Join(s.dir, FileName(id)), nil
+}
 
 // Save writes header and messages to a fresh session file, overwriting any
 // existing file for the same id. The header's Version is forced to
@@ -394,11 +407,15 @@ func (s *Store) SaveEntries(header SessionHeader, entries []Entry) error {
 // sees a half-written file. It is the shared write plumbing behind Save and
 // SaveEntries.
 func (s *Store) atomicWrite(id string, write func(w io.Writer) error) error {
-	tmp := s.path(id) + ".tmp"
-	f, err := os.Create(tmp)
+	target, err := s.safePath(id)
 	if err != nil {
-		return fmt.Errorf("session: create %s: %w", tmp, err)
+		return err
 	}
+	f, err := os.CreateTemp(s.dir, ".session-*.tmp")
+	if err != nil {
+		return fmt.Errorf("session: create temp for %s: %w", id, err)
+	}
+	tmp := f.Name()
 	w := bufio.NewWriter(f)
 	if err := write(w); err != nil {
 		f.Close()
@@ -415,7 +432,7 @@ func (s *Store) atomicWrite(id string, write func(w io.Writer) error) error {
 		return fmt.Errorf("session: close %s: %w", tmp, err)
 	}
 	// Atomic replace so a reader never sees a half-written file.
-	if err := os.Rename(tmp, s.path(id)); err != nil {
+	if err := os.Rename(tmp, target); err != nil {
 		os.Remove(tmp)
 		return fmt.Errorf("session: commit %s: %w", id, err)
 	}
@@ -482,7 +499,11 @@ func (s *Store) Load(id string) (SessionHeader, agentcore.MessageList, error) {
 // ParentID chained to the previous entry, so old sessions load and resume
 // exactly as they did before (US-005 acceptance criterion b/d).
 func (s *Store) LoadEntries(id string) (SessionHeader, []Entry, error) {
-	f, err := os.Open(s.path(id))
+	p, err := s.safePath(id)
+	if err != nil {
+		return SessionHeader{}, nil, err
+	}
+	f, err := os.Open(p)
 	if err != nil {
 		return SessionHeader{}, nil, fmt.Errorf("session: open %s: %w", id, err)
 	}
@@ -581,7 +602,11 @@ func (s *Store) List() ([]SessionHeader, error) {
 
 // loadHeader reads only the header line of a session file (cheap for listing).
 func (s *Store) loadHeader(id string) (SessionHeader, error) {
-	f, err := os.Open(s.path(id))
+	p, err := s.safePath(id)
+	if err != nil {
+		return SessionHeader{}, err
+	}
+	f, err := os.Open(p)
 	if err != nil {
 		return SessionHeader{}, err
 	}
@@ -691,6 +716,7 @@ func (s *Store) Fork(sourceID, leafID string, now time.Time) (SessionHeader, []E
 		Model:         srcHeader.Model,
 		Provider:      srcHeader.Provider,
 		SystemPrompt:  srcHeader.SystemPrompt,
+		Cwd:           srcHeader.Cwd,
 		ParentSession: sourceID,
 	}
 	if err := s.SaveEntries(newHeader, path); err != nil {

@@ -463,3 +463,21 @@ func TestExecutorRetrySuccessResultWithIsErrorNotRetried(t *testing.T) {
 	}
 }
 
+// TestExecutorPropagatesResultIsErrorWithoutRetry verifies that a tool
+// returning (errorResult(...), nil) surfaces IsError=true without retrying.
+func TestExecutorPropagatesResultIsErrorWithoutRetry(t *testing.T) {
+	var attempts int32
+	tool := execTool{name: "badarg", run: func(ctx context.Context, id string, args json.RawMessage, onUpdate agentcore.ToolUpdateFunc) (agentcore.AgentToolResult, error) {
+		atomic.AddInt32(&attempts, 1)
+		return errorResult("bad arg"), nil
+	}}
+	cfg := newExecCfg(t, tool)
+	msg, _ := executeToolCall(context.Background(), cfg, agentcore.AgentToolCall{ID: "1", Name: "badarg"}, nil)
+	if !msg.IsError {
+		t.Fatal("expected msg.IsError=true when tool returns errorResult with nil error")
+	}
+	if got := atomic.LoadInt32(&attempts); got != 1 {
+		t.Fatalf("errorResult with nil error must not retry: got %d attempts", got)
+	}
+}
+

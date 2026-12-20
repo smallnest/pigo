@@ -80,25 +80,29 @@ func htmlFoot() string {
 // renderEntryHTML renders one entry as a role-colored message block. Text and
 // tool arguments are escaped so no session content can inject markup.
 func renderEntryHTML(e Entry) string {
+	return renderEntryHTMLWithRedact(e, func(s string) string { return s })
+}
+
+func renderEntryHTMLWithRedact(e Entry, redact func(string) string) string {
 	switch m := e.Message.(type) {
 	case agentcore.UserMessage:
-		return msgBlock("user", "User", html.EscapeString(agentcore.ContentToText(m.Content)), "")
+		return msgBlock("user", "User", html.EscapeString(redact(agentcore.ContentToText(m.Content))), "")
 	case agentcore.AssistantMessage:
 		var tools strings.Builder
 		for _, c := range m.ToolCalls() {
-			args := strings.TrimSpace(string(c.Arguments))
+			args := redact(strings.TrimSpace(string(c.Arguments)))
 			tools.WriteString(fmt.Sprintf(`<div class="toolcall"><span class="tname">→ %s</span> %s</div>`,
 				html.EscapeString(c.Name), html.EscapeString(args)))
 		}
-		return msgBlock("assistant", "Assistant", html.EscapeString(agentcore.ContentToText(m.Content)), tools.String())
+		return msgBlock("assistant", "Assistant", html.EscapeString(redact(agentcore.ContentToText(m.Content))), tools.String())
 	case agentcore.ToolResultMessage:
 		label := "Tool Result"
 		if m.ToolName != "" {
 			label = "Tool Result: " + m.ToolName
 		}
-		return msgBlock("tool", html.EscapeString(label), html.EscapeString(agentcore.ContentToText(m.Content)), "")
+		return msgBlock("tool", html.EscapeString(label), html.EscapeString(redact(agentcore.ContentToText(m.Content))), "")
 	case agentcore.CompactionMessage:
-		return msgBlock("compaction", "Compaction", html.EscapeString(m.Summary), "")
+		return msgBlock("compaction", "Compaction", html.EscapeString(redact(m.Summary)), "")
 	default:
 		return msgBlock("assistant", html.EscapeString(e.Message.Role()), "", "")
 	}

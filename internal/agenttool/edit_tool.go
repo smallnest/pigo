@@ -327,46 +327,81 @@ func newHunk(ops []diffOp) diffHunk {
 	return h
 }
 
-// diffLines computes a line diff via a standard LCS dynamic-programming table,
-// then backtracks to emit equal/delete/insert ops in order.
+// maxDiffMatrixCells bounds the LCS DP allocation so large divergent edits
+// degrade cleanly instead of exhausting memory.
+const maxDiffMatrixCells = 2_000_000
+
+// diffLines computes a line diff by trimming identical prefix/suffix lines
+// first, then running LCS dynamic programming on the differing middle window
+// (falling back to delete+insert if the window exceeds maxDiffMatrixCells).
 func diffLines(a, b []string) []diffOp {
 	n, m := len(a), len(b)
-	// lcs[i][j] = length of LCS of a[i:] and b[j:].
-	lcs := make([][]int, n+1)
-	for i := range lcs {
-		lcs[i] = make([]int, m+1)
+	prefix := 0
+	for prefix < n && prefix < m && a[prefix] == b[prefix] {
+		prefix++
 	}
-	for i := n - 1; i >= 0; i-- {
-		for j := m - 1; j >= 0; j-- {
-			if a[i] == b[j] {
-				lcs[i][j] = lcs[i+1][j+1] + 1
-			} else if lcs[i+1][j] >= lcs[i][j+1] {
-				lcs[i][j] = lcs[i+1][j]
-			} else {
-				lcs[i][j] = lcs[i][j+1]
+	suffix := 0
+	for suffix < n-prefix && suffix < m-prefix && a[n-1-suffix] == b[m-1-suffix] {
+		suffix++
+	}
+
+	midA := a[prefix : n-suffix]
+	midB := b[prefix : m-suffix]
+
+	ops := make([]diffOp, 0, prefix+len(midA)+len(midB)+suffix)
+	for i := 0; i < prefix; i++ {
+		ops = append(ops, diffOp{kind: diffEqual, text: a[i]})
+	}
+
+	mn, mm := len(midA), len(midB)
+	if mn > 0 && mm > 0 && mn > maxDiffMatrixCells/mm {
+		for _, line := range midA {
+			ops = append(ops, diffOp{kind: diffDelete, text: line})
+		}
+		for _, line := range midB {
+			ops = append(ops, diffOp{kind: diffInsert, text: line})
+		}
+	} else {
+		// lcs[i][j] = length of LCS of midA[i:] and midB[j:].
+		lcs := make([][]int, mn+1)
+		for i := range lcs {
+			lcs[i] = make([]int, mm+1)
+		}
+		for i := mn - 1; i >= 0; i-- {
+			for j := mm - 1; j >= 0; j-- {
+				if midA[i] == midB[j] {
+					lcs[i][j] = lcs[i+1][j+1] + 1
+				} else if lcs[i+1][j] >= lcs[i][j+1] {
+					lcs[i][j] = lcs[i+1][j]
+				} else {
+					lcs[i][j] = lcs[i][j+1]
+				}
 			}
 		}
-	}
-	var ops []diffOp
-	i, j := 0, 0
-	for i < n && j < m {
-		if a[i] == b[j] {
-			ops = append(ops, diffOp{kind: diffEqual, text: a[i]})
-			i++
-			j++
-		} else if lcs[i+1][j] >= lcs[i][j+1] {
-			ops = append(ops, diffOp{kind: diffDelete, text: a[i]})
-			i++
-		} else {
-			ops = append(ops, diffOp{kind: diffInsert, text: b[j]})
-			j++
+		i, j := 0, 0
+		for i < mn && j < mm {
+			if midA[i] == midB[j] {
+				ops = append(ops, diffOp{kind: diffEqual, text: midA[i]})
+				i++
+				j++
+			} else if lcs[i+1][j] >= lcs[i][j+1] {
+				ops = append(ops, diffOp{kind: diffDelete, text: midA[i]})
+				i++
+			} else {
+				ops = append(ops, diffOp{kind: diffInsert, text: midB[j]})
+				j++
+			}
+		}
+		for ; i < mn; i++ {
+			ops = append(ops, diffOp{kind: diffDelete, text: midA[i]})
+		}
+		for ; j < mm; j++ {
+			ops = append(ops, diffOp{kind: diffInsert, text: midB[j]})
 		}
 	}
-	for ; i < n; i++ {
-		ops = append(ops, diffOp{kind: diffDelete, text: a[i]})
-	}
-	for ; j < m; j++ {
-		ops = append(ops, diffOp{kind: diffInsert, text: b[j]})
+
+	for i := n - suffix; i < n; i++ {
+		ops = append(ops, diffOp{kind: diffEqual, text: a[i]})
 	}
 	return ops
 }

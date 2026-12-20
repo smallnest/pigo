@@ -330,7 +330,10 @@ func (s *runSession) buildConfig() runtime.RunConfig {
 	// shared store; a nil manager disables the seam.
 	if s.remote != nil {
 		if mgr, err := trust.NewManager(trust.DefaultPath()); err == nil {
-			cfg.Batch.ToolExecutorConfig.BeforeToolCall = remoteConfirmSeam(s.remote, mgr, s.hookDeps.ProjectDir)
+			cfg.Batch.ToolExecutorConfig.BeforeToolCall = run.ChainBeforeToolCall(
+				remoteConfirmSeam(s.remote, mgr, s.hookDeps.ProjectDir),
+				cfg.Batch.ToolExecutorConfig.BeforeToolCall,
+			)
 		}
 	}
 	return cfg

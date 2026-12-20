@@ -585,7 +585,9 @@ func runGitHubReview(ctx context.Context, opts cliOptions, errOut io.Writer) int
 		Model:        opts.model,
 		ProviderName: env.ProviderName,
 		SysPrompt:    env.SysPrompt,
+		APIKey:       opts.apiKey,
 		Provider:     env.Provider,
+		ErrOut:       errOut,
 		Runner:       nil, // set below via DefaultRunner once srv is built
 	}
 	srv.Runner = srv.DefaultRunner()

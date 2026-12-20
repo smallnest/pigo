@@ -144,7 +144,7 @@ func TestExportShareRedaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	for _, leak := range []string{"sk-live000000000000", "sk-fixture0000000000", "ghp_0123456789abcdefghijklmnopqrst", "sk-fixture"} {
+	for _, leak := range []string{fakeSKToken, fakeGHToken, fakeEnvAssign} {
 		if strings.Contains(text, leak) {
 			t.Errorf("share export leaks %q:\n%s", leak, text)
 		}
@@ -164,8 +164,27 @@ func TestExportShareRedaction(t *testing.T) {
 		t.Fatalf("ExportShare with sys prompt: %v", err)
 	}
 	raw2, _ := os.ReadFile(out2)
-	if strings.Contains(string(raw2), "sk-fixture0000000000") || !strings.Contains(string(raw2), "## System prompt") {
+	if strings.Contains(string(raw2), fakeSKToken) || !strings.Contains(string(raw2), "## System prompt") {
 		t.Errorf("system-prompt export wrong:\n%s", raw2)
+	}
+
+	// HTML export must also redact secrets when Redact is true.
+	outHTML := filepath.Join(t.TempDir(), "share.html")
+	if _, err := store.ExportShare(header.ID, outHTML, "html", ShareOptions{Redact: true}); err != nil {
+		t.Fatalf("ExportShare html: %v", err)
+	}
+	rawHTML, err := os.ReadFile(outHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlText := string(rawHTML)
+	for _, leak := range []string{fakeSKToken, fakeGHToken, fakeEnvAssign} {
+		if strings.Contains(htmlText, leak) {
+			t.Errorf("HTML share export leaks %q:\n%s", leak, htmlText)
+		}
+	}
+	if !strings.Contains(htmlText, redactPlaceholder) {
+		t.Errorf("HTML share export missing redaction placeholder")
 	}
 }
 
@@ -180,7 +199,23 @@ func TestExportShareFormatValidation(t *testing.T) {
 	if _, err := os.Stat(out); err == nil {
 		t.Error("output file created despite validation error, want no file")
 	}
-	if _, err := store.ExportShare(header.ID, filepath.Join(t.TempDir(), "o.xyz"), "xyz", ShareOptions{}); err == nil {
+	badOut := filepath.Join(t.TempDir(), "o.xyz")
+	if _, err := store.ExportShare(header.ID, badOut, "xyz", ShareOptions{}); err == nil {
 		t.Fatal("unknown format succeeded, want an error")
+	}
+	if _, err := os.Stat(badOut); err == nil {
+		t.Error("output file created despite unknown format error, want no file")
+	}
+}
+
+type failingWriter struct{ err error }
+
+func (f failingWriter) Write([]byte) (int, error) { return 0, f.err }
+
+func TestWriteMarkdownPropagatesWriteError(t *testing.T) {
+	_, header, entries := shareFixture(t)
+	want := os.ErrPermission
+	if err := WriteMarkdown(failingWriter{err: want}, header, entries, ShareOptions{Redact: true}); err != want {
+		t.Fatalf("WriteMarkdown err = %v, want %v", err, want)
 	}
 }

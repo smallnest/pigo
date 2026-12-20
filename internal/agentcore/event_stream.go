@@ -76,6 +76,22 @@ func (s *EventStream[T, R]) Emit(ctx context.Context, event T) error {
 	}
 }
 
+// TryEmit records the terminal result when IsComplete matches and attempts a
+// non-blocking send onto the event channel. It returns true if the event was
+// delivered to the channel and false if the channel was full (preventing a
+// producer goroutine leak when no consumer is draining Events).
+func (s *EventStream[T, R]) TryEmit(event T) bool {
+	if s.IsComplete != nil && s.IsComplete(event) && s.ExtractResult != nil {
+		s.SetResult(s.ExtractResult(event))
+	}
+	select {
+	case s.ch <- event:
+		return true
+	default:
+		return false
+	}
+}
+
 // SetResult records the final result. Only the first call wins; later calls
 // (including SetError) are no-ops. Safe to call before Close.
 func (s *EventStream[T, R]) SetResult(result R) {
@@ -109,8 +125,14 @@ func (s *EventStream[T, R]) Close() {
 
 // Result blocks until the producer sets a result/error, ctx is cancelled, or
 // the stream closes without a result. It is safe to call concurrently and
-// returns the same outcome on every call.
+// returns the same outcome on every call. An already-recorded result always
+// wins over a cancelled context.
 func (s *EventStream[T, R]) Result(ctx context.Context) (R, error) {
+	select {
+	case <-s.resultCh:
+		return s.result, s.resultErr
+	default:
+	}
 	select {
 	case <-s.resultCh:
 		return s.result, s.resultErr

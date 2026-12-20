@@ -106,3 +106,25 @@ func TestChainShouldStop(t *testing.T) {
 		t.Fatal("next should not run after prev returns true")
 	}
 }
+
+func TestChainBeforeToolCallPreservesUpdatedInput(t *testing.T) {
+	rewritten := []byte(`{"path":"safe.txt"}`)
+	prev := func(context.Context, agentcore.AgentToolCall) *agentcore.BeforeToolCallDecision {
+		return &agentcore.BeforeToolCallDecision{UpdatedInput: rewritten}
+	}
+	var sawArgs string
+	next := func(_ context.Context, call agentcore.AgentToolCall) *agentcore.BeforeToolCallDecision {
+		sawArgs = string(call.Arguments)
+		return &agentcore.BeforeToolCallDecision{Block: false}
+	}
+	dec := ChainBeforeToolCall(prev, next)(context.Background(), agentcore.AgentToolCall{
+		Name:      "read",
+		Arguments: []byte(`{"path":"orig.txt"}`),
+	})
+	if sawArgs != string(rewritten) {
+		t.Fatalf("next saw args %s, want %s", sawArgs, rewritten)
+	}
+	if dec == nil || string(dec.UpdatedInput) != string(rewritten) {
+		t.Fatalf("returned decision dropped UpdatedInput: %+v", dec)
+	}
+}

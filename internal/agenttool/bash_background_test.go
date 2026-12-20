@@ -121,6 +121,37 @@ func TestBashControlUnknownID(t *testing.T) {
 	}
 }
 
+func TestBashJobBufferDrainsAndCaps(t *testing.T) {
+	jobs := NewBashJobStore()
+	job := jobs.create("noisy", func() {})
+	w := job.writer()
+
+	chunk := []byte(strings.Repeat("a", bashJobMaxUnreadBytes+1024))
+	_, _ = w.Write(chunk)
+	_, _ = w.Write([]byte("END"))
+
+	job.mu.Lock()
+	bufLen := job.buf.Len()
+	job.mu.Unlock()
+	if bufLen > bashJobMaxUnreadBytes {
+		t.Fatalf("unread buffer length = %d, want <= %d", bufLen, bashJobMaxUnreadBytes)
+	}
+
+	got := job.readNew()
+	if !strings.HasSuffix(got, "END") {
+		t.Fatalf("expected newest bytes ending with END, got tail %q", got[max(0, len(got)-8):])
+	}
+	if second := job.readNew(); second != "" {
+		t.Fatalf("expected empty buffer after drain, got %d bytes", len(second))
+	}
+	job.mu.Lock()
+	afterLen := job.buf.Len()
+	job.mu.Unlock()
+	if afterLen != 0 {
+		t.Fatalf("expected buf reset to 0 after readNew, got %d", afterLen)
+	}
+}
+
 // run_in_background without a store wired reports it is unavailable.
 func TestBashBackgroundNoStore(t *testing.T) {
 	bash := &BashTool{}

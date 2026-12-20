@@ -103,6 +103,35 @@ func TestReadToolPathTraversal(t *testing.T) {
 	}
 }
 
+func TestReadToolSymlinkEscapeBlocked(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secret, []byte("top secret"), 0o644); err != nil {
+		t.Fatalf("write secret: %v", err)
+	}
+	linkFile := filepath.Join(dir, "leak.txt")
+	if err := os.Symlink(secret, linkFile); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	linkDir := filepath.Join(dir, "leakdir")
+	if err := os.Symlink(outside, linkDir); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+
+	tool := &ReadTool{Root: dir}
+	for _, rel := range []string{"leak.txt", "leakdir/secret.txt"} {
+		res, _ := runRead(t, tool, map[string]any{"path": rel})
+		text := resultText(res)
+		if strings.Contains(text, "top secret") {
+			t.Fatalf("symlink %q escaped the root!", rel)
+		}
+		if !res.IsError || !strings.Contains(text, "outside the workspace root") {
+			t.Errorf("symlink %q: got (isError=%v, %q), want boundary error", rel, res.IsError, text)
+		}
+	}
+}
+
 func TestReadToolDirectory(t *testing.T) {
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "subdir")

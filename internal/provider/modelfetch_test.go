@@ -61,6 +61,15 @@ func TestFetchRemoteModelsAnthropic(t *testing.T) {
 	if len(ids) != 1 || ids[0] != "claude-fable-5" {
 		t.Errorf("ids = %v, want [claude-fable-5]", ids)
 	}
+	// Base URLs already ending in /v1 (like registry's Anthropic DefaultBaseURL)
+	// must not produce /v1/v1/models.
+	gotPath = ""
+	if _, err := FetchRemoteModels(context.Background(), srv.URL+"/v1", "anthropic", "test-key"); err != nil {
+		t.Fatalf("FetchRemoteModels(/v1): %v", err)
+	}
+	if gotPath != "/v1/models" {
+		t.Errorf("path with /v1 base = %q, want /v1/models", gotPath)
+	}
 }
 
 // TestFetchRemoteModelsFailures verifies graceful failure reporting: a missing

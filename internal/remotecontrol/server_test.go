@@ -6,6 +6,7 @@ import (
 	"net/http/cookiejar"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -460,5 +461,48 @@ func TestWSSingleClient(t *testing.T) {
 	}
 	if resp != nil && resp.StatusCode != http.StatusConflict {
 		t.Fatalf("second-client status = %d, want 409", resp.StatusCode)
+	}
+}
+
+func TestWSConcurrentSingleClient(t *testing.T) {
+	_, pairURL := startTestServer(t, &fakeHandler{})
+	base, cred := sessionCred(t, pairURL)
+
+	const n = 12
+	var wg sync.WaitGroup
+	var accepted atomic.Int32
+	conns := make(chan *websocket.Conn, n)
+	start := make(chan struct{})
+
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			conn, _, err := dialWS(t, base, cred)
+			if err != nil {
+				return
+			}
+			// The winning client immediately receives FrameStatus{State: StatusConnected};
+			// losing clients are closed with StatusPolicyViolation.
+			readCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_, _, rerr := conn.Read(readCtx)
+			if rerr == nil {
+				accepted.Add(1)
+				conns <- conn
+				return
+			}
+			_ = conn.Close(websocket.StatusNormalClosure, "")
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(conns)
+	for c := range conns {
+		_ = c.Close(websocket.StatusNormalClosure, "")
+	}
+	if got := accepted.Load(); got != 1 {
+		t.Fatalf("concurrent accepted clients = %d, want 1", got)
 	}
 }

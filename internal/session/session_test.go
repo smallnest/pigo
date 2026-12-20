@@ -841,3 +841,60 @@ func TestLoadedSessionsWithoutInheritanceReadZero(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreRejectsTraversalIDs(t *testing.T) {
+	s := newStore(t)
+	now := time.Date(2026, 7, 17, 0, 0, 0, 0, time.UTC)
+	for _, bad := range []string{"", ".", "..", "../escape", "a/b", `a\b`} {
+		if err := s.Save(SessionHeader{ID: bad, CreatedAt: now, UpdatedAt: now}, sampleMessages()); err == nil {
+			t.Errorf("Save(%q) succeeded, want validation error", bad)
+		}
+		if _, _, err := s.LoadEntries(bad); err == nil {
+			t.Errorf("LoadEntries(%q) succeeded, want validation error", bad)
+		}
+	}
+}
+
+func TestStoreConcurrentSaveAndPerms(t *testing.T) {
+	s := newStore(t)
+	now := time.Date(2026, 7, 17, 0, 0, 0, 0, time.UTC)
+	id := "concurrent-save"
+	done := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		go func() {
+			done <- s.Save(SessionHeader{ID: id, CreatedAt: now, UpdatedAt: now}, sampleMessages())
+		}()
+	}
+	for i := 0; i < 8; i++ {
+		if err := <-done; err != nil {
+			t.Fatalf("concurrent Save error: %v", err)
+		}
+	}
+	info, err := os.Stat(filepath.Join(s.Dir(), FileName(id)))
+	if err != nil {
+		t.Fatalf("stat session file: %v", err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Errorf("session file mode = %o, want 0600", mode)
+	}
+}
+
+func TestForkPreservesCwd(t *testing.T) {
+	s := newStore(t)
+	now := time.Date(2026, 7, 17, 0, 0, 0, 0, time.UTC)
+	src := SessionHeader{ID: NewID(now), CreatedAt: now, UpdatedAt: now, Cwd: "/repo/proj"}
+	if err := s.Save(src, sampleMessages()); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	_, entries, err := s.LoadEntries(src.ID)
+	if err != nil {
+		t.Fatalf("LoadEntries: %v", err)
+	}
+	forked, _, err := s.Fork(src.ID, entries[len(entries)-1].ID, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("Fork: %v", err)
+	}
+	if forked.Cwd != "/repo/proj" {
+		t.Fatalf("forked.Cwd = %q, want %q", forked.Cwd, "/repo/proj")
+	}
+}

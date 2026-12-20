@@ -72,12 +72,20 @@ func FindCutPoint(msgs []agentcore.Message, keepRecentTokens int) CutPointResult
 		accumulated += EstimateTokens(msgs[i])
 		if accumulated >= keepRecentTokens {
 			// Snap to the nearest valid cut point at or after i, so the kept
-			// window starts on a cuttable boundary.
+			// window starts on a cuttable boundary. If the budget was reached
+			// inside a trailing tool result after the last valid cut point,
+			// fall back to the latest valid cut point rather than index 0 so
+			// compaction still makes progress.
+			found := false
 			for _, c := range cutPoints {
 				if c >= i {
 					cutIndex = c
+					found = true
 					break
 				}
+			}
+			if !found {
+				cutIndex = cutPoints[len(cutPoints)-1]
 			}
 			break
 		}

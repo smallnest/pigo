@@ -427,3 +427,17 @@ func TestResolveProviderOpenAIAndNewPresets(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveNamedOpenAIProtocolProviderPreservesName(t *testing.T) {
+	p, name, err := ResolveProvider("any-model", "", "", "groq", func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("ResolveProvider(groq): %v", err)
+	}
+	if name != "groq" || p.Name() != "groq" {
+		t.Fatalf("got (resolved=%q, driver=%q), want (groq, groq)", name, p.Name())
+	}
+	_, err = p.StreamCompletion(t.Context(), CompletionRequest{Model: "any-model"})
+	if err == nil || !strings.Contains(err.Error(), "groq") {
+		t.Fatalf("missing-key error = %v, want error mentioning groq", err)
+	}
+}

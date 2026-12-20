@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/hooks"
 )
 
 // newRemoteTestSession builds a fresh run session over a temp-dir store for the
@@ -86,6 +87,31 @@ func TestBuildConfigInstallsRemoteSeam(t *testing.T) {
 
 	if cfg := s.buildConfig(); cfg.Batch.ToolExecutorConfig.BeforeToolCall == nil {
 		t.Error("BeforeToolCall should be installed when remote control is on")
+	}
+}
+
+// TestBuildConfigChainsRemoteSeamWithHooks verifies enabling /remote-control
+// does not overwrite PreToolUse hooks installed by InstallSeams.
+func TestBuildConfigChainsRemoteSeamWithHooks(t *testing.T) {
+	s := newRemoteTestSession(t)
+	s.dispatcher = hooks.NewDispatcher(hooks.HookSet{
+		hooks.EventPreToolUse: {{
+			Matcher: "bash",
+			Hooks:   []hooks.HookConfig{{Type: hooks.CommandType, Command: "echo blocked >&2; exit 2"}},
+		}},
+	}, s.hookDeps.ProjectDir, nil)
+	if _, err := s.startRemote(); err != nil {
+		t.Fatalf("startRemote: %v", err)
+	}
+	defer s.stopRemote()
+
+	cfg := s.buildConfig()
+	if cfg.Batch.ToolExecutorConfig.BeforeToolCall == nil {
+		t.Fatal("BeforeToolCall is nil")
+	}
+	dec := cfg.Batch.ToolExecutorConfig.BeforeToolCall(t.Context(), agentcore.AgentToolCall{Name: "bash"})
+	if dec == nil || !dec.Block {
+		t.Fatalf("expected PreToolUse hook to survive remote control and block bash, got %+v", dec)
 	}
 }
 

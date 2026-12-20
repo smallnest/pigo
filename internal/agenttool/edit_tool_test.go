@@ -119,6 +119,44 @@ func TestEditToolPathTraversal(t *testing.T) {
 	}
 }
 
+func TestEditToolSymlinkEscapeBlocked(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	target := filepath.Join(outside, "target.txt")
+	if err := os.WriteFile(target, []byte("hello\n"), 0o644); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "link.txt")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	tool := &EditTool{Root: dir}
+	res := runEdit(t, tool, map[string]any{"path": "link.txt", "old_string": "hello", "new_string": "world"})
+	if !res.IsError || !strings.Contains(resultText(res), "outside the workspace root") {
+		t.Errorf("edit symlink: got (isError=%v, %q), want boundary error", res.IsError, resultText(res))
+	}
+	if got, _ := os.ReadFile(target); string(got) != "hello\n" {
+		t.Fatalf("symlink edit modified outside file: %q", got)
+	}
+}
+
+func TestUnifiedDiffLargeFileSingleLineEdit(t *testing.T) {
+	const lines = 15_000
+	var oldBuf, newBuf strings.Builder
+	for i := 0; i < lines; i++ {
+		if i == 7500 {
+			oldBuf.WriteString("old-middle-line\n")
+			newBuf.WriteString("new-middle-line\n")
+		} else {
+			oldBuf.WriteString("same line\n")
+			newBuf.WriteString("same line\n")
+		}
+	}
+	diff := unifiedDiff("big.txt", oldBuf.String(), newBuf.String())
+	if !strings.Contains(diff, "-old-middle-line") || !strings.Contains(diff, "+new-middle-line") {
+		t.Fatalf("expected middle change in diff, got %q", diff)
+	}
+}
+
 func TestEditToolExtraRootsAllowsSkillModification(t *testing.T) {
 	work := t.TempDir()
 	skills := t.TempDir()

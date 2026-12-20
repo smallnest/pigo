@@ -325,9 +325,16 @@ func (d *anthropicCompatDriver) StreamCompletion(ctx context.Context, req Comple
 func encodeAnthropicRequest(req CompletionRequest, models []Model) ([]byte, error) {
 	msgs := make([]map[string]any, 0, len(req.Context.Messages))
 	for _, m := range req.Context.Messages {
-		if enc := encodeAnthropicMessage(m); enc != nil {
-			msgs = append(msgs, enc)
+		enc := encodeAnthropicMessage(m)
+		if enc == nil {
+			continue
 		}
+		if len(msgs) > 0 && msgs[len(msgs)-1]["role"] == "user" && enc["role"] == "user" {
+			prev := msgs[len(msgs)-1]
+			prev["content"] = append(toAnthropicBlocks(prev["content"]), toAnthropicBlocks(enc["content"])...)
+			continue
+		}
+		msgs = append(msgs, enc)
 	}
 	body := map[string]any{
 		"model":    req.Model,
@@ -445,8 +452,10 @@ func encodeAnthropicMessage(m agentcore.Message) map[string]any {
 				}
 				blocks = append(blocks, map[string]any{"type": "text", "text": b.Text})
 			case agentcore.ToolCallContent:
-				var input any
-				_ = json.Unmarshal(b.Arguments, &input)
+				var input map[string]any
+				if err := json.Unmarshal(b.Arguments, &input); err != nil || input == nil {
+					input = map[string]any{}
+				}
 				blocks = append(blocks, map[string]any{
 					"type": "tool_use", "id": b.ID, "name": b.Name, "input": input,
 				})
@@ -459,11 +468,29 @@ func encodeAnthropicMessage(m agentcore.Message) map[string]any {
 		}
 		return map[string]any{"role": "assistant", "content": blocks}
 	case agentcore.ToolResultMessage:
-		return map[string]any{"role": "user", "content": []map[string]any{{
+		block := map[string]any{
 			"type":        "tool_result",
 			"tool_use_id": msg.ToolCallID,
 			"content":     agentcore.ContentToText(msg.Content),
-		}}}
+		}
+		if msg.IsError {
+			block["is_error"] = true
+		}
+		return map[string]any{"role": "user", "content": []map[string]any{block}}
+	default:
+		return nil
+	}
+}
+
+func toAnthropicBlocks(content any) []map[string]any {
+	switch c := content.(type) {
+	case []map[string]any:
+		return c
+	case string:
+		if c == "" {
+			return nil
+		}
+		return []map[string]any{{"type": "text", "text": c}}
 	default:
 		return nil
 	}
@@ -659,8 +686,18 @@ func NewNvidiaProvider(baseURL string, models []Model) Provider {
 // name "openai", so an API key resolves from OPENAI_API_KEY (or the --api-key
 // override bound to that name). Secret values are never logged.
 func NewOpenAICompatibleProvider(baseURL string, models []Model) Provider {
+	return NewNamedOpenAICompatibleProvider("openai", baseURL, models)
+}
+
+// NewNamedOpenAICompatibleProvider builds an OpenAI-compatible provider carrying
+// an explicit provider name (defaulting to "openai" when empty) so missing-key
+// and transport errors attribute to the selected built-in provider.
+func NewNamedOpenAICompatibleProvider(name, baseURL string, models []Model) Provider {
+	if name == "" {
+		name = "openai"
+	}
 	return newOpenAICompat(openAICompatPreset{
-		name:         "openai",
+		name:         name,
 		defaultURL:   "", // no default: caller must supply the endpoint
 		requiresAuth: true,
 	}, baseURL, models)

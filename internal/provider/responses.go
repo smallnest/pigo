@@ -86,7 +86,7 @@ func (d *responsesDriver) StreamCompletion(ctx context.Context, req CompletionRe
 
 	params := buildResponsesParams(req)
 
-	stream := NewAssistantMessageEventStream(0)
+	stream := NewAssistantMessageEventStream(1)
 	go d.pump(ctx, stream, &client, params)
 	return stream, nil
 }
@@ -174,7 +174,9 @@ func (d *responsesDriver) pump(ctx context.Context, stream *AssistantMessageEven
 			msg.StopReason = agentcore.StopReasonToolUse
 		}
 	}
-	stream.Emit(ctx, StreamDoneEvent{Message: msg})
+	if err := stream.Emit(ctx, StreamDoneEvent{Message: msg}); err != nil {
+		stream.TryEmit(StreamDoneEvent{Message: msg})
+	}
 }
 
 // buildPartial assembles a cumulative snapshot message for a streaming partial:
@@ -194,10 +196,11 @@ func (d *responsesDriver) buildPartial(thinking, text string, toolCalls []agentc
 	return msg
 }
 
-// emitError emits a terminal StreamErrorEvent tagged for this provider. Uses a
-// background context so the emit isn't dropped when ctx is already cancelled.
+// emitError emits a terminal StreamErrorEvent tagged for this provider without
+// blocking when no consumer is draining Events (so pump always closes and frees
+// its HTTP stream).
 func (d *responsesDriver) emitError(stream *AssistantMessageEventStream, err error) {
-	stream.Emit(context.Background(), StreamErrorEvent{
+	stream.TryEmit(StreamErrorEvent{
 		Message: agentcore.AssistantMessage{
 			RoleField:    agentcore.RoleAssistant,
 			API:          "openai",

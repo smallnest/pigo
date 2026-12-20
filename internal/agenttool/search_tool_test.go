@@ -162,6 +162,66 @@ func TestSearchPathTraversal(t *testing.T) {
 	}
 }
 
+func TestSearchSymlinkEscapeBlocked(t *testing.T) {
+	dir := seedTree(t)
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secret, []byte("topsecretneedle"), 0o644); err != nil {
+		t.Fatalf("write secret: %v", err)
+	}
+	if err := os.Symlink(secret, filepath.Join(dir, "leak.txt")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "leakdir")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	res := runSearch(t, &GrepTool{Root: dir}, map[string]any{"pattern": "topsecretneedle"})
+	if !strings.HasPrefix(resultText(res), "0 match(es)") {
+		t.Fatalf("grep followed escaping symlink: %q", resultText(res))
+	}
+	for _, tc := range []struct {
+		name string
+		tool agentcore.AgentTool
+		args map[string]any
+	}{
+		{"grep", &GrepTool{Root: dir}, map[string]any{"pattern": "x", "path": "leakdir"}},
+		{"find", &FindTool{Root: dir}, map[string]any{"glob": "*", "path": "leakdir"}},
+		{"ls", &LsTool{Root: dir}, map[string]any{"path": "leakdir"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := runSearch(t, tc.tool, tc.args)
+			if !r.IsError || !strings.Contains(resultText(r), "outside the workspace root") {
+				t.Errorf("expected boundary error, got (isError=%v, %q)", r.IsError, resultText(r))
+			}
+		})
+	}
+}
+
+func TestSearchHonorsCanceledContext(t *testing.T) {
+	dir := seedTree(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, tc := range []struct {
+		name string
+		tool agentcore.AgentTool
+		args map[string]any
+	}{
+		{"grep", &GrepTool{Root: dir}, map[string]any{"pattern": "a"}},
+		{"find", &FindTool{Root: dir}, map[string]any{"glob": "*"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(tc.args)
+			res, err := tc.tool.Execute(ctx, "call-1", raw, nil)
+			if err != nil {
+				t.Fatalf("unexpected go error: %v", err)
+			}
+			if !res.IsError || !strings.Contains(resultText(res), context.Canceled.Error()) {
+				t.Errorf("expected canceled error result, got (isError=%v, %q)", res.IsError, resultText(res))
+			}
+		})
+	}
+}
+
 func TestSearchToolModes(t *testing.T) {
 	for _, tool := range []agentcore.AgentTool{&GrepTool{}, &FindTool{}, &LsTool{}} {
 		if tool.ExecutionMode() != agentcore.ToolExecutionParallel {

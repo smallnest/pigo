@@ -75,6 +75,17 @@ type Env struct {
 // error rather than a silently ineffective boundary. It returns an error rather
 // than exiting so the caller owns exit-code mapping.
 func SetupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, noSkills bool, systemPrompt string, appendSystemPrompt []string, memEnabled bool, policy ToolPolicy) (Env, error) {
+	return setupEnv(model, baseURL, protocol, providerName, apiKey, noTools, noSkills, systemPrompt, appendSystemPrompt, memEnabled, policy, true)
+}
+
+// SetupEnvHermetic is like SetupEnv but skips automatic external plugin
+// discovery from ~/.pigo/plugins so embedded SDK sessions stay hermetic and do
+// not execute arbitrary host binaries by default.
+func SetupEnvHermetic(model, baseURL, protocol, providerName, apiKey string, noTools, noSkills bool, systemPrompt string, appendSystemPrompt []string, memEnabled bool, policy ToolPolicy) (Env, error) {
+	return setupEnv(model, baseURL, protocol, providerName, apiKey, noTools, noSkills, systemPrompt, appendSystemPrompt, memEnabled, policy, false)
+}
+
+func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, noSkills bool, systemPrompt string, appendSystemPrompt []string, memEnabled bool, policy ToolPolicy, discoverPlugins bool) (Env, error) {
 	cwd, _ := os.Getwd()
 	prov, resolvedName, err := provider.ResolveProvider(model, baseURL, protocol, providerName, os.Getenv)
 	if err != nil {
@@ -140,7 +151,7 @@ func SetupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, no
 	// is fault-tolerant: a plugin that fails to start is logged and skipped, and
 	// disabling tools (--no-tools) skips plugin discovery entirely.
 	var mgr *plugin.Manager
-	if !noTools {
+	if !noTools && discoverPlugins {
 		if m, err := plugin.Discover(PluginsDir(), os.Stderr, os.Stderr); err == nil {
 			tools = append(tools, m.Tools()...)
 			mgr = m

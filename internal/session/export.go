@@ -101,10 +101,20 @@ func (s *Store) Import(inPath string, now time.Time) (SessionHeader, []Entry, er
 // so a transcript containing markup or a crafted "</script>" cannot break out of
 // its container or inject active content (defensive against a hostile session).
 func WriteHTML(w io.Writer, header SessionHeader, entries []Entry) error {
+	return WriteHTMLWithOptions(w, header, entries, ShareOptions{Redact: false})
+}
+
+// WriteHTMLWithOptions writes a self-contained HTML transcript applying opts
+// (such as credential redaction when opts.Redact is true) before HTML-escaping.
+func WriteHTMLWithOptions(w io.Writer, header SessionHeader, entries []Entry, opts ShareOptions) error {
+	redact := func(s string) string { return s }
+	if opts.Redact {
+		redact = RedactText
+	}
 	var b strings.Builder
 	b.WriteString(htmlHead(header))
 	for _, e := range entries {
-		b.WriteString(renderEntryHTML(e))
+		b.WriteString(renderEntryHTMLWithRedact(e, redact))
 	}
 	b.WriteString(htmlFoot())
 	_, err := io.WriteString(w, b.String())

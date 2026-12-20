@@ -270,3 +270,59 @@ func TestResolveShell(t *testing.T) {
 	}
 }
 
+func TestBashToolKillsGrandchildOnTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("bash not available on windows")
+	}
+	tool := &BashTool{}
+	start := time.Now()
+	_, gerr := runBash(t, tool, map[string]any{
+		"command":    "sleep 30 & wait",
+		"timeout_ms": 150,
+	}, nil)
+	if gerr == nil {
+		t.Fatal("expected timeout error, got nil")
+	}
+	if !strings.Contains(gerr.Error(), "timed out") {
+		t.Errorf("error = %q, want to mention timed out", gerr.Error())
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Errorf("timeout hung for %s (grandchild process group not killed)", elapsed)
+	}
+}
+
+func TestBoundedOutputCapsLargeStream(t *testing.T) {
+	var updates int
+	bo := newBoundedOutput(bashMaxOutputBytes, func(r agentcore.AgentToolResult) {
+		updates++
+	})
+	head := "HEADMARK"
+	tail := "TAILMARK"
+	_, _ = bo.Write([]byte(head))
+	chunk := make([]byte, 64*1024)
+	for i := range chunk {
+		chunk[i] = 'x'
+	}
+	for i := 0; i < 20; i++ {
+		_, _ = bo.Write(chunk)
+	}
+	_, _ = bo.Write([]byte(tail))
+	out := bo.Flush()
+
+	if len(out) > bashMaxOutputBytes+128 {
+		t.Fatalf("bounded output length = %d, exceeds cap %d", len(out), bashMaxOutputBytes)
+	}
+	if !strings.HasPrefix(out, head) {
+		t.Fatalf("missing head marker: %q", out[:min(16, len(out))])
+	}
+	if !strings.HasSuffix(out, tail) {
+		t.Fatalf("missing tail marker: %q", out[max(0, len(out)-16):])
+	}
+	if !strings.Contains(out, "[truncated ") {
+		t.Fatalf("missing truncation marker")
+	}
+	if updates > 5 {
+		t.Errorf("expected throttled updates, got %d", updates)
+	}
+}
+

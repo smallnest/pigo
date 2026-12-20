@@ -119,3 +119,34 @@ func TestEventStreamSetErrorWins(t *testing.T) {
 		t.Fatalf("want sentinel error, got %v", err)
 	}
 }
+
+// TestEventStreamResultWinsOverCancelledContext verifies an already-recorded
+// result is returned deterministically even when Result receives a cancelled ctx.
+func TestEventStreamResultWinsOverCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 100; i++ {
+		s := NewEventStream[AgentEvent, string](0)
+		s.SetResult("ok")
+		got, err := s.Result(ctx)
+		if err != nil || got != "ok" {
+			t.Fatalf("iter %d: Result(cancelled) = (%q, %v), want (\"ok\", nil)", i, got, err)
+		}
+	}
+}
+
+// TestEventStreamTryEmitNonBlocking verifies TryEmit records the terminal result
+// and returns false without blocking when the buffer is full.
+func TestEventStreamTryEmitNonBlocking(t *testing.T) {
+	s := NewEventStream[AgentEvent, string](0)
+	s.IsComplete = func(e AgentEvent) bool { return e.EventType() == EventAgentEnd }
+	s.ExtractResult = func(AgentEvent) string { return "done" }
+
+	if delivered := s.TryEmit(AgentEndEvent{}); delivered {
+		t.Fatal("expected TryEmit on unbuffered stream with no receiver to return false")
+	}
+	got, err := s.Result(context.Background())
+	if err != nil || got != "done" {
+		t.Fatalf("Result = (%q, %v), want (\"done\", nil)", got, err)
+	}
+}

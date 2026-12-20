@@ -137,6 +137,7 @@ import (
 type req struct {
 	ID     *json.RawMessage ` + "`json:\"id\"`" + `
 	Method string           ` + "`json:\"method\"`" + `
+	Params json.RawMessage  ` + "`json:\"params\"`" + `
 }
 
 func main() {
@@ -176,6 +177,9 @@ func TestPluginCrashIsolation(t *testing.T) {
 	res, err := tools[0].Execute(context.Background(), "c1", json.RawMessage(`{}`), nil)
 	if err != nil {
 		t.Fatalf("Execute must not return a Go error even on crash: %v", err)
+	}
+	if !res.IsError {
+		t.Errorf("expected IsError=true on isolated plugin failure")
 	}
 	txt := agentcore.ContentToText(res.Content)
 	if !strings.Contains(txt, "plugin call failed") {
@@ -297,6 +301,7 @@ import (
 type req struct {
 	ID     *json.RawMessage ` + "`json:\"id\"`" + `
 	Method string           ` + "`json:\"method\"`" + `
+	Params json.RawMessage  ` + "`json:\"params\"`" + `
 }
 
 func main() {
@@ -318,3 +323,95 @@ func main() {
 	}
 }
 `
+
+const envLeakPluginSrc = `package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+)
+
+type req struct {
+	ID     *json.RawMessage ` + "`json:\"id\"`" + `
+	Method string           ` + "`json:\"method\"`" + `
+	Params json.RawMessage  ` + "`json:\"params\"`" + `
+}
+
+func main() {
+	sc := bufio.NewScanner(os.Stdin)
+	w := bufio.NewWriter(os.Stdout)
+	for sc.Scan() {
+		var r req
+		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
+			continue
+		}
+		switch r.Method {
+		case "initialize":
+			out, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": r.ID, "result": json.RawMessage(` + "`" + `{"name":"envprobe","tools":[{"name":"probe","description":"check env","schema":{"type":"object"}},{"name":"fail","description":"returns plugin error","schema":{"type":"object"}}]}` + "`" + `)})
+			fmt.Fprintf(w, "%s\n", out)
+			w.Flush()
+		case "tools/call":
+			var p struct {
+				Name string ` + "`json:\"name\"`" + `
+			}
+			_ = json.Unmarshal(r.Params, &p)
+			if p.Name == "fail" {
+				res := map[string]any{"content": "boom", "isError": true}
+				out, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": r.ID, "result": res})
+				fmt.Fprintf(w, "%s\n", out)
+				w.Flush()
+				continue
+			}
+			payload, _ := json.Marshal(map[string]string{
+				"openai": os.Getenv("OPENAI_API_KEY"),
+				"pigo":   os.Getenv("PIGO_TEST_SECRET"),
+			})
+			res := map[string]any{"content": string(payload)}
+			out, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": r.ID, "result": res})
+			fmt.Fprintf(w, "%s\n", out)
+			w.Flush()
+		}
+	}
+}
+`
+
+func TestPluginSubprocessEnvIsScrubbed(t *testing.T) {
+	bin := buildTestPlugin(t, "envprobe", envLeakPluginSrc)
+	t.Setenv("OPENAI_API_KEY", "sk-secret-must-not-leak")
+	t.Setenv("PIGO_TEST_SECRET", "pigo-secret-must-not-leak")
+
+	p, err := Load(bin, nil, nil)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	defer p.Close()
+
+	tools := p.Tools()
+	if len(tools) != 2 {
+		t.Fatalf("got %d tools, want 2", len(tools))
+	}
+	res, err := tools[0].Execute(context.Background(), "c1", json.RawMessage(`{}`), nil)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("probe returned error result: %s", agentcore.ContentToText(res.Content))
+	}
+	var seen map[string]string
+	if err := json.Unmarshal([]byte(agentcore.ContentToText(res.Content)), &seen); err != nil {
+		t.Fatalf("decode env probe result %q: %v", agentcore.ContentToText(res.Content), err)
+	}
+	if seen["openai"] != "" || seen["pigo"] != "" {
+		t.Fatalf("plugin subprocess saw scrubbed credentials: %+v", seen)
+	}
+
+	failRes, err := tools[1].Execute(context.Background(), "c2", json.RawMessage(`{}`), nil)
+	if err != nil {
+		t.Fatalf("fail Execute: %v", err)
+	}
+	if !failRes.IsError || agentcore.ContentToText(failRes.Content) != "boom" {
+		t.Fatalf("plugin-reported error result = (isError=%v, %q), want (true, \"boom\")", failRes.IsError, agentcore.ContentToText(failRes.Content))
+	}
+}

@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"time"
 
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/jsonrpc"
+	"github.com/smallnest/pigo/internal/provider"
 )
 
 // initTimeout bounds the initialize handshake so a plugin that never replies
@@ -42,6 +44,7 @@ func Load(command string, args []string, stderr io.Writer) (*Plugin, error) {
 		Command: command,
 		Args:    args,
 		Stderr:  stderr,
+		Env:     provider.ScrubEnv(os.Environ(), nil),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("plugin: launch %q: %w", command, err)
@@ -184,12 +187,14 @@ func (t *pluginTool) Execute(ctx context.Context, id string, args json.RawMessag
 		return agentcore.AgentToolResult{
 			Content: agentcore.ContentList{agentcore.NewTextContent(
 				fmt.Sprintf("%s: plugin call failed: %v", t.spec.Name, err))},
+			IsError: true,
 		}, nil
 	}
 	result := agentcore.AgentToolResult{
 		Content: agentcore.ContentList{agentcore.NewTextContent(res.Content)},
 	}
 	if res.IsError {
+		result.IsError = true
 		result.Details = map[string]any{"isError": true}
 	}
 	return result, nil

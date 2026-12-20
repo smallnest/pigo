@@ -182,7 +182,7 @@ func (s *Server) Start() (string, error) {
 	s.ln = ln
 	s.host = host
 	s.port = port
-	s.httpServer = &http.Server{Handler: mux}
+	s.httpServer = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	s.state = stateListening
 	s.pumpCancel = pumpCancel
 	s.pumpDone = pumpDone
@@ -318,6 +318,16 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithCancel(r.Context())
 	s.mu.Lock()
+	if s.state == stateEnded || s.client != nil {
+		reason := "another device is controlling this session"
+		if s.state == stateEnded {
+			reason = "session ended"
+		}
+		s.mu.Unlock()
+		cancel()
+		_ = conn.Close(websocket.StatusPolicyViolation, reason)
+		return
+	}
 	s.client = conn
 	s.clientCtx = ctx
 	s.clientCancel = cancel

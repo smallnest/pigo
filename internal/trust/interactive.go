@@ -37,6 +37,7 @@ var SideEffectTools = map[string]bool{
 	"bash":  true,
 	"write": true,
 	"edit":  true,
+	"task":  true,
 }
 
 // EstablishTrust decides how the launch directory's trust is established before

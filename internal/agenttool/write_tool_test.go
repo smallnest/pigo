@@ -84,6 +84,71 @@ func TestWriteToolPathTraversal(t *testing.T) {
 	}
 }
 
+func TestWriteToolSymlinkEscapeBlocked(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	target := filepath.Join(outside, "target.txt")
+	if err := os.WriteFile(target, []byte("orig"), 0o644); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "link.txt")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "linkdir")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	danglingTarget := filepath.Join(outside, "dangling.txt")
+	if err := os.Symlink(danglingTarget, filepath.Join(dir, "dangling.txt")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+
+	tool := &WriteTool{Root: dir}
+	for _, rel := range []string{"link.txt", "linkdir/new.txt", "dangling.txt"} {
+		res := runWrite(t, tool, map[string]any{"path": rel, "content": "pwned"})
+		if !res.IsError || !strings.Contains(resultText(res), "outside the workspace root") {
+			t.Errorf("write %q: got (isError=%v, %q), want boundary error", rel, res.IsError, resultText(res))
+		}
+	}
+	if got, _ := os.ReadFile(target); string(got) != "orig" {
+		t.Fatalf("symlink write modified outside file: %q", got)
+	}
+	if _, err := os.Stat(danglingTarget); err == nil {
+		t.Fatal("dangling symlink write created outside file!")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "new.txt")); err == nil {
+		t.Fatal("dir symlink write created outside file!")
+	}
+
+	// Symlink-then-dotdot bypasses (POSIX namei semantics):
+	// 1. linkdir/back where linkdir -> outside/sub and outside/sub/back -> ../pwned.txt
+	// 2. escape -> linkdir/../pwned.txt
+	sub := filepath.Join(outside, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatalf("mkdir sub: %v", err)
+	}
+	subLink := filepath.Join(dir, "sublink")
+	if err := os.Symlink(sub, subLink); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if err := os.Symlink(".."+string(filepath.Separator)+"pwned1.txt", filepath.Join(sub, "back")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if err := os.Symlink("sublink"+string(filepath.Separator)+".."+string(filepath.Separator)+"pwned2.txt", filepath.Join(dir, "escape")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	for _, rel := range []string{"sublink/back", "escape"} {
+		res := runWrite(t, tool, map[string]any{"path": rel, "content": "pwned"})
+		if !res.IsError || !strings.Contains(resultText(res), "outside the workspace root") {
+			t.Errorf("symlink-dotdot write %q: got (isError=%v, %q), want boundary error", rel, res.IsError, resultText(res))
+		}
+	}
+	for _, name := range []string{"pwned1.txt", "pwned2.txt"} {
+		if _, err := os.Stat(filepath.Join(outside, name)); err == nil {
+			t.Fatalf("symlink-dotdot write escaped workspace and created %s!", name)
+		}
+	}
+}
+
 func TestWriteToolExtraRootsAllowsSkillAuthoring(t *testing.T) {
 	work := t.TempDir()
 	skills := t.TempDir()

@@ -117,3 +117,26 @@ func TestFindCutPointBudgetNeverReachedKeepsEarliest(t *testing.T) {
 		t.Fatalf("FirstKeptIndex: got %d, want 0 (earliest cut point)", got.FirstKeptIndex)
 	}
 }
+
+func TestFindCutPointOversizedTrailingToolResult(t *testing.T) {
+	huge := strings.Repeat("x", 100_000) // ~25_000 estimated tokens > 20_000 budget
+	msgs := []agentcore.Message{
+		userMsg("u0"),                   // 0
+		assistantMsg("a0", nil, ""),     // 1
+		userMsg("u1"),                   // 2
+		assistantToolCall("t1", "read"), // 3
+		agentcore.ToolResultMessage{
+			RoleField:  agentcore.RoleToolResult,
+			ToolCallID: "t1",
+			ToolName:   "read",
+			Content:    agentcore.ContentList{agentcore.NewTextContent(huge)},
+		}, // 4
+	}
+	got := FindCutPoint(msgs, 20_000)
+	if got.FirstKeptIndex <= 0 {
+		t.Fatalf("FirstKeptIndex = %d, want > 0 so compaction makes progress", got.FirstKeptIndex)
+	}
+	if msgs[got.FirstKeptIndex].Role() == agentcore.RoleToolResult {
+		t.Fatalf("FirstKeptIndex points at toolResult: %d", got.FirstKeptIndex)
+	}
+}

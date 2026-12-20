@@ -87,8 +87,11 @@ func streamAssistantResponse(ctx context.Context, agentCtx *agentcore.AgentConte
 			key = dyn
 		}
 	}
-	// 5. build the provider stream.
-	stream, err := cfg.Stream(ctx, cfg.Model, llm, provider.StreamConfig{
+	// 5. build the provider stream with a derived cancel so any early exit
+	// stops the producer goroutine promptly.
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	defer cancelStream()
+	stream, err := cfg.Stream(streamCtx, cfg.Model, llm, provider.StreamConfig{
 		APIKey:        key,
 		ThinkingLevel: cfg.ThinkingLevel,
 		Extra:         cfg.Extra,

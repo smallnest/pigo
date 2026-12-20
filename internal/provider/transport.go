@@ -115,7 +115,7 @@ func StreamRequest(ctx context.Context, cfg TransportConfig) (*AssistantMessageE
 		return nil, err
 	}
 
-	stream := NewAssistantMessageEventStream(0)
+	stream := NewAssistantMessageEventStream(1)
 	go pump(ctx, stream, resp, cfg.Decoder)
 	return stream, nil
 }
@@ -205,7 +205,7 @@ func pump(ctx context.Context, stream *AssistantMessageEventStream, resp *http.R
 	}
 
 	fail := func(msg string, err error) {
-		stream.Emit(context.Background(), StreamErrorEvent{
+		stream.TryEmit(StreamErrorEvent{
 			Message: agentcore.AssistantMessage{
 				RoleField:    agentcore.RoleAssistant,
 				StopReason:   agentcore.StopReasonError,

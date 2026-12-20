@@ -317,3 +317,9 @@ func TestRegisterTrustCommand(t *testing.T) {
 		t.Errorf("unknown arg = %q, want 'usage'", got)
 	}
 }
+
+func TestSideEffectToolsIncludesTask(t *testing.T) {
+	if !SideEffectTools["task"] {
+		t.Fatal("SideEffectTools must gate task to prevent sub-agent trust bypass")
+	}
+}

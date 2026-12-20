@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -247,5 +249,71 @@ func TestRetryAfterParsing(t *testing.T) {
 	h.Set("Retry-After", "3")
 	if d := retryAfter(h); d != 3*time.Second {
 		t.Errorf("Retry-After 3 = %v, want 3s", d)
+	}
+}
+
+type trackingReadCloser struct {
+	data   []byte
+	read   bool
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (r *trackingReadCloser) Read(p []byte) (int, error) {
+	if !r.read {
+		r.read = true
+		n := copy(p, r.data)
+		return n, nil
+	}
+	return 0, io.EOF
+}
+
+func (r *trackingReadCloser) Close() error {
+	r.once.Do(func() { close(r.closed) })
+	return nil
+}
+
+// TestTransportPumpClosesWithoutDrainingEvents proves pump does not leak when
+// a consumer calls Result directly without ranging over Events on a decode error.
+func TestTransportPumpClosesWithoutDrainingEvents(t *testing.T) {
+	body := &trackingReadCloser{
+		data:   []byte("data: {\"bad\":true}\n\n"),
+		closed: make(chan struct{}),
+	}
+	stream := NewAssistantMessageEventStream(1)
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       body,
+		Header:     make(http.Header),
+	}
+	go pump(context.Background(), stream, resp, &jsonDecoder{})
+
+	final, err := stream.Result(context.Background())
+	if err != nil {
+		t.Fatalf("Result error: %v", err)
+	}
+	if final.StopReason != agentcore.StopReasonError {
+		t.Fatalf("StopReason = %q, want error", final.StopReason)
+	}
+	select {
+	case <-body.closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("pump did not close resp.Body when caller only awaited Result()")
+	}
+	select {
+	case _, ok := <-stream.Events():
+		if ok {
+			// Consume buffered error event, then channel must close.
+			select {
+			case _, ok2 := <-stream.Events():
+				if ok2 {
+					t.Fatal("expected stream.Events() to close after error event")
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("stream.Events() did not close after error event")
+			}
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream.Events() did not close when caller only awaited Result()")
 	}
 }

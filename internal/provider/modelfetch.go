@@ -60,7 +60,11 @@ func FetchRemoteModels(ctx context.Context, baseURL, protocol, apiKey string) ([
 	}
 	switch canonical {
 	case ProtocolAnthropic:
-		path = "/v1/models"
+		if strings.HasSuffix(base, "/v1") {
+			path = "/models"
+		} else {
+			path = "/v1/models"
+		}
 		auth = func(req *http.Request, key string) {
 			req.Header.Set("x-api-key", key)
 			req.Header.Set("anthropic-version", anthropicAPIVersion)
