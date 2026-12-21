@@ -345,9 +345,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.MouseReleaseMsg:
+		wasDragging := m.draggingScrollbar
 		m.draggingScrollbar = false
-		if m.sel.active {
+		if !wasDragging && m.sel.active && msg.Button == tea.MouseLeft {
 			m.sel.cursor = point{msg.X, msg.Y}
+			if m.sel.anchor == m.sel.cursor {
+				m.transcript.toggleAtRow(m.sel.anchor.y)
+				return m, nil
+			}
+			if text := m.selectedText(); text != "" {
+				return m, tea.SetClipboard(text)
+			}
 		}
 		return m, nil
 
@@ -743,8 +751,8 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		return m.interruptOrQuit()
 	case "ctrl+o":
-		// Toggle the newest tool result or thought block, then reflow it inline.
-		m.transcript.toggleLastCollapsible()
+		// Expand all collapsed activity summaries and details, or collapse them all.
+		m.transcript.toggleCollapsibles()
 		return m, nil
 	case "ctrl+d":
 		// Ctrl+D quits only when idle; mid-run it is ignored so a run is never

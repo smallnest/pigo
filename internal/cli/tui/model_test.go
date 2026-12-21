@@ -142,6 +142,35 @@ func TestModelSelectionCopy(t *testing.T) {
 	}
 }
 
+func TestModelDragSelectionCopiesOnRelease(t *testing.T) {
+	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 40, Height: 12})
+	m.transcript.addUser("hello world")
+
+	rows := strings.Split(m.renderContent(), "\n")
+	y, x := -1, -1
+	for i, row := range rows {
+		plain := stripANSI(row)
+		if idx := strings.Index(plain, "hello world"); idx >= 0 {
+			y = i
+			x = ui.Width(plain[:idx])
+			break
+		}
+	}
+	if y < 0 {
+		t.Fatal("rendered screen did not contain the transcript text")
+	}
+
+	m = apply(t, m, tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: y})
+	m = apply(t, m, tea.MouseMotionMsg{Button: tea.MouseLeft, X: x + 11, Y: y})
+	_, cmd := m.Update(tea.MouseReleaseMsg{Button: tea.MouseLeft, X: x + 11, Y: y})
+	if cmd == nil {
+		t.Fatal("releasing a drag selection should emit a clipboard command")
+	}
+	if got := fmt.Sprintf("%s", cmd()); got != "hello world" {
+		t.Errorf("copied %q, want %q", got, "hello world")
+	}
+}
+
 // TestModelCtrlCFallsBackToQuit verifies Ctrl+C with no selection keeps its
 // interrupt/quit role (idle → quit).
 func TestModelCtrlCFallsBackToQuit(t *testing.T) {

@@ -258,8 +258,8 @@ func TestTranscriptThoughtIsCollapsedAndToggleable(t *testing.T) {
 		t.Fatalf("collapsed thought should hide continuation:\n%s", collapsed)
 	}
 
-	if !tr.toggleLastCollapsible() {
-		t.Fatal("toggleLastCollapsible should toggle a thought block")
+	if !tr.toggleCollapsibles() {
+		t.Fatal("toggleCollapsibles should toggle a thought block")
 	}
 	expanded := stripANSI(tr.renderAll())
 	if !strings.Contains(expanded, "✻ first line of reasoning") ||
@@ -295,14 +295,87 @@ func TestTranscriptActivitySummaryAndExpansion(t *testing.T) {
 		t.Fatalf("collapsed activity should hide details:\n%s", collapsed)
 	}
 
-	if !tr.toggleLastCollapsible() {
-		t.Fatal("toggleLastCollapsible should toggle the activity")
+	if !tr.toggleCollapsibles() {
+		t.Fatal("toggleCollapsibles should toggle the activity")
 	}
 	expanded := stripANSI(tr.renderAll())
 	for _, want := range []string{"Thought for 2s, ran 2 shell commands", "inspect the response", "choose the next step", "bash(pwd)", "bash(ls)"} {
 		if !strings.Contains(expanded, want) {
 			t.Fatalf("expanded activity missing %q:\n%s", want, expanded)
 		}
+	}
+}
+
+func TestTranscriptCtrlOExpandsEveryActivitySummary(t *testing.T) {
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(96, 40)
+
+	tr.startActivity()
+	tr.addToolCard(&toolCard{name: "bash", response: []respNode{{text: "first summary detail"}}, state: cardSuccess})
+	tr.finalizeActivity(time.Second, "first thought")
+	tr.finalizeTurn(agentcore.AssistantMessage{})
+
+	tr.startActivity()
+	tr.addToolCard(&toolCard{name: "read_file", response: []respNode{{text: "second summary detail"}}, state: cardSuccess})
+	tr.finalizeActivity(time.Second, "second thought")
+	tr.finalizeTurn(agentcore.AssistantMessage{})
+
+	if !tr.toggleCollapsibles() {
+		t.Fatal("toggleCollapsibles should toggle all activity summaries")
+	}
+	expanded := stripANSI(tr.renderAll())
+	for _, want := range []string{"first summary detail", "first thought", "second summary detail", "second thought"} {
+		if !strings.Contains(expanded, want) {
+			t.Fatalf("expanded transcript missing %q:\n%s", want, expanded)
+		}
+	}
+}
+
+func TestMouseClickTogglesIndividualActivitySummary(t *testing.T) {
+	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.transcript.startActivity()
+	m.transcript.addToolCard(&toolCard{
+		name:     "bash",
+		response: []respNode{{text: "first detail"}},
+		state:    cardSuccess,
+	})
+	m.transcript.finalizeActivity(time.Second, "first thought")
+	m.transcript.finalizeTurn(agentcore.AssistantMessage{})
+	m.transcript.startActivity()
+	m.transcript.addToolCard(&toolCard{
+		name:     "bash",
+		response: []respNode{{text: "second detail"}},
+		state:    cardSuccess,
+	})
+	m.transcript.finalizeActivity(time.Second, "second thought")
+	m.transcript.finalizeTurn(agentcore.AssistantMessage{})
+	m.relayout()
+
+	rows := strings.Split(stripANSI(m.renderContent()), "\n")
+	firstSummary := -1
+	for i, row := range rows {
+		if strings.Contains(row, "Thought for 1s, ran 1 shell command") {
+			firstSummary = i
+			break
+		}
+	}
+	if firstSummary < 0 {
+		t.Fatalf("first activity summary not visible:\n%s", strings.Join(rows, "\n"))
+	}
+
+	m = apply(t, m, tea.MouseClickMsg{Button: tea.MouseLeft, X: 3, Y: firstSummary})
+	m = apply(t, m, tea.MouseReleaseMsg{Button: tea.MouseLeft, X: 3, Y: firstSummary})
+	if !m.transcript.blocks[0].activity.expanded {
+		t.Fatal("clicking the first summary should expand its activity")
+	}
+	if m.transcript.blocks[1].activity.expanded {
+		t.Fatal("clicking the first summary should not expand the second activity")
+	}
+
+	m = apply(t, m, tea.MouseClickMsg{Button: tea.MouseLeft, X: 3, Y: firstSummary})
+	m = apply(t, m, tea.MouseReleaseMsg{Button: tea.MouseLeft, X: 3, Y: firstSummary})
+	if m.transcript.blocks[0].activity.expanded {
+		t.Fatal("second click should collapse the first activity")
 	}
 }
 

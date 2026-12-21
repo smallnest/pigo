@@ -14,9 +14,10 @@ import (
 // status), a selection is expressed in screen cells (0-based, top-left origin)
 // and spans any region uniformly — dragging across transcript output or the
 // input line both work. The left mouse button starts a selection at the press
-// cell and extends it on drag; the selection persists after release so Ctrl+C
-// can copy it. A plain click (no drag) leaves an empty selection, which clears
-// any prior highlight and lets Ctrl+C fall back to its interrupt/quit role.
+// cell and extends it on drag; releasing a non-empty drag copies it to the
+// clipboard (OSC 52), while the highlight stays visible so Ctrl+C can copy it
+// again. A plain click (no drag) leaves an empty selection, which clears any
+// prior highlight and lets Ctrl+C fall back to its interrupt/quit role.
 
 // maxCol is a sentinel column that reaches past the end of any rendered row, so
 // a multi-row selection's interior rows select through to their line end.

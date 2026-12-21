@@ -176,8 +176,7 @@ func (t *transcript) startActivity() {
 }
 
 // addThought appends a collapsed reasoning block. The full reasoning text stays
-// in the transcript and can be expanded with Ctrl+O when it is the newest
-// collapsible block.
+// in the transcript and expands with Ctrl+O.
 func (t *transcript) addThought(text string) {
 	if strings.TrimSpace(text) == "" {
 		return
@@ -269,33 +268,106 @@ func (t *transcript) update(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// toggleLastCollapsible expands or collapses the newest tool result or thought
-// block. Keeping this policy in the transcript makes Ctrl+O behave consistently
-// across tool calls and model reasoning.
-func (t *transcript) toggleLastCollapsible() bool {
-	for i := len(t.blocks) - 1; i >= 0; i-- {
+// toggleCollapsibles expands or collapses every collapsible transcript block
+// together. If any block is collapsed, one Ctrl+O reveals all of them; once all
+// are expanded, the next press collapses them again. This keeps earlier activity
+// summaries reachable even when a run produced several tool rounds.
+func (t *transcript) toggleCollapsibles() bool {
+	expand := false
+	found := false
+	for i := range t.blocks {
 		switch t.blocks[i].role {
 		case roleActivity:
 			if t.blocks[i].activity == nil {
 				continue
 			}
-			t.blocks[i].activity.expanded = !t.blocks[i].activity.expanded
-			t.reflow()
-			return true
+			found = true
+			if !t.blocks[i].activity.expanded {
+				expand = true
+			}
 		case roleTool:
 			if t.blocks[i].card == nil {
 				continue
 			}
-			t.blocks[i].card.expanded = !t.blocks[i].card.expanded
-			t.reflow()
-			return true
+			found = true
+			if !t.blocks[i].card.expanded {
+				expand = true
+			}
 		case roleThought:
-			t.blocks[i].expanded = !t.blocks[i].expanded
-			t.reflow()
-			return true
+			found = true
+			if !t.blocks[i].expanded {
+				expand = true
+			}
+		}
+	}
+	if !found {
+		return false
+	}
+	for i := range t.blocks {
+		switch t.blocks[i].role {
+		case roleActivity:
+			if t.blocks[i].activity != nil {
+				t.blocks[i].activity.expanded = expand
+			}
+		case roleTool:
+			if t.blocks[i].card != nil {
+				t.blocks[i].card.expanded = expand
+			}
+		case roleThought:
+			t.blocks[i].expanded = expand
+		}
+	}
+	t.reflow()
+	return true
+}
+
+// toggleAtRow toggles the collapsible block whose header or summary occupies
+// the given visible transcript row. It is used by mouse clicks and maps the
+// viewport row back through the current scroll offset.
+func (t *transcript) toggleAtRow(row int) bool {
+	if row < 0 || row >= t.vp.Height() {
+		return false
+	}
+	target := t.vp.YOffset() + row
+	line := 0
+	for i := range t.blocks {
+		rendered := t.renderBlock(t.blocks[i], i == t.activeAssistant)
+		if rendered == "" {
+			continue
+		}
+		if line > 0 {
+			line++
+		}
+		if target == line {
+			return t.toggleBlock(i)
+		}
+		line += strings.Count(rendered, "\n") + 1
+		if target < line {
+			return false
 		}
 	}
 	return false
+}
+
+func (t *transcript) toggleBlock(index int) bool {
+	switch t.blocks[index].role {
+	case roleActivity:
+		if t.blocks[index].activity == nil {
+			return false
+		}
+		t.blocks[index].activity.expanded = !t.blocks[index].activity.expanded
+	case roleTool:
+		if t.blocks[index].card == nil {
+			return false
+		}
+		t.blocks[index].card.expanded = !t.blocks[index].card.expanded
+	case roleThought:
+		t.blocks[index].expanded = !t.blocks[index].expanded
+	default:
+		return false
+	}
+	t.reflow()
+	return true
 }
 
 // scrollToRow positions the viewport so the scrollbar thumb aligns with the

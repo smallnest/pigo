@@ -79,7 +79,7 @@ func renderBanner(theme Theme, opts Options, cwd string) string {
 	}
 
 	var info strings.Builder
-	info.WriteString(title.Render("pigo") + "  " + theme.System.Render("Terminal AI coding assistant") + "\n\n")
+	info.WriteString(title.Render("pigo") + "  " + theme.System.Render("Terminal AI coding agent") + "\n\n")
 	for i, r := range rows {
 		if i > 0 {
 			info.WriteByte('\n')
