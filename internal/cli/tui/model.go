@@ -400,6 +400,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.remoteEcho(msg.delta)
 		return m, m.pumpNext()
 
+	case turnStartMsg:
+		m.transcript.startActivity()
+		return m, m.pumpNext()
+
 	case statusSequenceMsg:
 		if !m.statusEnabled || msg.sequence == "" {
 			return m, m.pumpNext()
@@ -407,6 +411,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.pumpNext(), tea.Raw(msg.sequence))
 
 	case turnEndMsg:
+		m.transcript.finalizeActivity(msg.thoughtDuration, thinkingFromContent(msg.msg.Content))
 		m.transcript.finalizeTurn(msg.msg)
 		// Surface a failed or empty turn so a provider/API error is never silent.
 		// The loop delivers request failures (e.g. a 4xx from the endpoint) as a

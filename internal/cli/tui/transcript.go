@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
@@ -30,6 +32,7 @@ const (
 	roleSystem
 	roleTool
 	roleThought
+	roleActivity
 	// roleBanner is the startup logo + config splash. Its text is pre-rendered
 	// (already colored, already laid out) and emitted verbatim, so reflow neither
 	// wraps it nor overrides its colors with a role style.
@@ -45,6 +48,14 @@ type transcriptBlock struct {
 	role     blockRole
 	text     string
 	card     *toolCard
+	activity *activityBlock
+	expanded bool
+}
+
+type activityBlock struct {
+	thought  string
+	tools    []*toolCard
+	duration time.Duration
 	expanded bool
 }
 
@@ -71,6 +82,7 @@ type transcript struct {
 
 	blocks          []transcriptBlock
 	activeAssistant int
+	activeActivity  int
 
 	// follow is the stick-to-bottom intent: while true, every reflow snaps the
 	// viewport to the newest line so streamed output stays visible. It is set
@@ -90,6 +102,7 @@ func newTranscript(theme Theme) transcript {
 		vp:              vp,
 		theme:           theme,
 		activeAssistant: -1,
+		activeActivity:  -1,
 	}
 }
 
@@ -143,7 +156,22 @@ func (t *transcript) addBanner(text string) {
 // state change (toolEndMsg) or expand toggle (Ctrl+O) followed by reflow
 // re-renders it in place.
 func (t *transcript) addToolCard(c *toolCard) {
+	if t.activeActivity >= 0 && t.activeActivity < len(t.blocks) &&
+		t.blocks[t.activeActivity].activity != nil {
+		t.blocks[t.activeActivity].activity.tools = append(t.blocks[t.activeActivity].activity.tools, c)
+		t.reflow()
+		return
+	}
 	t.blocks = append(t.blocks, transcriptBlock{role: roleTool, card: c})
+	t.reflow()
+}
+
+func (t *transcript) startActivity() {
+	t.blocks = append(t.blocks, transcriptBlock{
+		role:     roleActivity,
+		activity: &activityBlock{},
+	})
+	t.activeActivity = len(t.blocks) - 1
 	t.reflow()
 }
 
@@ -180,7 +208,7 @@ func (t *transcript) finalizeTurn(msg agentcore.AssistantMessage) {
 		if text != "" {
 			t.blocks[t.activeAssistant].text = text
 		}
-		if thought != "" {
+		if thought != "" && t.activeActivity < 0 {
 			index := t.activeAssistant
 			t.blocks = append(t.blocks, transcriptBlock{})
 			copy(t.blocks[index+1:], t.blocks[index:])
@@ -188,7 +216,7 @@ func (t *transcript) finalizeTurn(msg agentcore.AssistantMessage) {
 			t.activeAssistant++
 		}
 	} else if thought != "" || text != "" {
-		if thought != "" {
+		if thought != "" && t.activeActivity < 0 {
 			t.blocks = append(t.blocks, transcriptBlock{role: roleThought, text: thought})
 		}
 		if text != "" {
@@ -196,7 +224,29 @@ func (t *transcript) finalizeTurn(msg agentcore.AssistantMessage) {
 		}
 	}
 	t.activeAssistant = -1
+	t.activeActivity = -1
 	t.reflow()
+}
+
+func (t *transcript) finalizeActivity(duration time.Duration, thought string) {
+	if t.activeActivity < 0 || t.activeActivity >= len(t.blocks) {
+		return
+	}
+	activity := t.blocks[t.activeActivity].activity
+	if activity == nil {
+		return
+	}
+	if thought != "" {
+		activity.thought = thought
+	}
+	activity.duration = duration
+	if activity.thought == "" && len(activity.tools) == 0 {
+		t.blocks = append(t.blocks[:t.activeActivity], t.blocks[t.activeActivity+1:]...)
+		if t.activeAssistant > t.activeActivity {
+			t.activeAssistant--
+		}
+		t.activeActivity = -1
+	}
 }
 
 func thinkingFromContent(content agentcore.ContentList) string {
@@ -225,6 +275,13 @@ func (t *transcript) update(msg tea.Msg) tea.Cmd {
 func (t *transcript) toggleLastCollapsible() bool {
 	for i := len(t.blocks) - 1; i >= 0; i-- {
 		switch t.blocks[i].role {
+		case roleActivity:
+			if t.blocks[i].activity == nil {
+				continue
+			}
+			t.blocks[i].activity.expanded = !t.blocks[i].activity.expanded
+			t.reflow()
+			return true
 		case roleTool:
 			if t.blocks[i].card == nil {
 				continue
@@ -426,10 +483,14 @@ func (t *transcript) reflow() {
 func (t *transcript) renderAll() string {
 	var b strings.Builder
 	for i, blk := range t.blocks {
-		if i > 0 {
+		rendered := t.renderBlock(blk, i == t.activeAssistant)
+		if rendered == "" {
+			continue
+		}
+		if b.Len() > 0 {
 			b.WriteString("\n\n")
 		}
-		b.WriteString(t.renderBlock(blk, i == t.activeAssistant))
+		b.WriteString(rendered)
 	}
 	return b.String()
 }
@@ -444,6 +505,9 @@ func (t *transcript) renderAll() string {
 func (t transcript) renderBlock(blk transcriptBlock, streaming bool) string {
 	if blk.role == roleTool && blk.card != nil {
 		return blk.card.render(t.theme, t.width)
+	}
+	if blk.role == roleActivity && blk.activity != nil {
+		return t.renderActivity(blk.activity)
 	}
 	switch blk.role {
 	case roleBanner:
@@ -460,6 +524,76 @@ func (t transcript) renderBlock(blk transcriptBlock, streaming bool) string {
 			return t.renderMarked("●", t.theme.Success, t.theme.Assistant, blk.text, false)
 		}
 		return t.renderMarked("●", t.theme.Success, t.theme.Assistant, blk.text, true)
+	}
+}
+
+func (t transcript) renderActivity(activity *activityBlock) string {
+	summary := activitySummary(activity)
+	if summary == "" {
+		return ""
+	}
+	if !activity.expanded {
+		return t.renderMarked("✻", t.theme.Spinner, t.theme.System, summary, false)
+	}
+	parts := []string{t.renderMarked("✻", t.theme.Spinner, t.theme.System, summary, false)}
+	if strings.TrimSpace(activity.thought) != "" {
+		parts = append(parts, t.renderMarked(" ", t.theme.Spinner, t.theme.System, activity.thought, false))
+	}
+	for _, card := range activity.tools {
+		expanded := *card
+		expanded.expanded = true
+		parts = append(parts, expanded.render(t.theme, t.width))
+	}
+	return strings.Join(parts, "\n")
+}
+
+func activitySummary(activity *activityBlock) string {
+	var parts []string
+	if activity.thought != "" {
+		parts = append(parts, "Thought for "+formatThoughtDuration(activity.duration))
+	}
+	shells := 0
+	other := 0
+	for _, card := range activity.tools {
+		if isShellTool(card.name) {
+			shells++
+		} else {
+			other++
+		}
+	}
+	if shells > 0 {
+		parts = append(parts, fmt.Sprintf("ran %d shell command%s", shells, pluralSuffix(shells)))
+	}
+	if other > 0 {
+		parts = append(parts, fmt.Sprintf("ran %d tool%s", other, pluralSuffix(other)))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, ", ")
+}
+
+func formatThoughtDuration(duration time.Duration) string {
+	seconds := int(duration.Round(time.Second) / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	return fmt.Sprintf("%ds", seconds)
+}
+
+func pluralSuffix(count int) string {
+	if count == 1 {
+		return ""
+	}
+	return "s"
+}
+
+func isShellTool(name string) bool {
+	switch strings.ToLower(name) {
+	case "bash", "bash_output", "kill_bash", "shell":
+		return true
+	default:
+		return false
 	}
 }
 

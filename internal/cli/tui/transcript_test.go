@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -35,6 +36,7 @@ func apply(t *testing.T, m tea.Model, msg tea.Msg) Model {
 func TestTranscriptStreamingConcat(t *testing.T) {
 	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 40, Height: 12})
 
+	m = apply(t, m, turnStartMsg{})
 	m = apply(t, m, textDeltaMsg{delta: "Hello "})
 	m = apply(t, m, textDeltaMsg{delta: "world"})
 	m = apply(t, m, turnEndMsg{msg: agentcore.AssistantMessage{
@@ -263,6 +265,44 @@ func TestTranscriptThoughtIsCollapsedAndToggleable(t *testing.T) {
 	if !strings.Contains(expanded, "✻ first line of reasoning") ||
 		!strings.Contains(expanded, "second line of reasoning") {
 		t.Fatalf("expanded thought missing full text:\n%s", expanded)
+	}
+}
+
+func TestTranscriptActivitySummaryAndExpansion(t *testing.T) {
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(96, 40)
+	tr.startActivity()
+	tr.addToolCard(&toolCard{
+		name:     "bash",
+		input:    map[string]any{"command": "pwd"},
+		response: []respNode{{text: "first"}, {text: "second"}},
+		state:    cardSuccess,
+	})
+	tr.addToolCard(&toolCard{
+		name:     "bash",
+		input:    map[string]any{"command": "ls"},
+		response: []respNode{{text: "third"}},
+		state:    cardSuccess,
+	})
+	tr.finalizeActivity(2*time.Second, "inspect the response\nchoose the next step")
+
+	collapsed := stripANSI(tr.renderAll())
+	if !strings.Contains(collapsed, "Thought for 2s, ran 2 shell commands") {
+		t.Fatalf("activity summary missing:\n%s", collapsed)
+	}
+	if strings.Contains(collapsed, "inspect the response") ||
+		strings.Contains(collapsed, "bash(pwd)") {
+		t.Fatalf("collapsed activity should hide details:\n%s", collapsed)
+	}
+
+	if !tr.toggleLastCollapsible() {
+		t.Fatal("toggleLastCollapsible should toggle the activity")
+	}
+	expanded := stripANSI(tr.renderAll())
+	for _, want := range []string{"Thought for 2s, ran 2 shell commands", "inspect the response", "choose the next step", "bash(pwd)", "bash(ls)"} {
+		if !strings.Contains(expanded, want) {
+			t.Fatalf("expanded activity missing %q:\n%s", want, expanded)
+		}
 	}
 }
 

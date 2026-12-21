@@ -1,6 +1,10 @@
 package tui
 
-import "github.com/smallnest/pigo/internal/agentcore"
+import (
+	"time"
+
+	"github.com/smallnest/pigo/internal/agentcore"
+)
 
 // This file defines the tea.Msg types the event bridge (bridge.go) produces from
 // a run's AgentEvents (US-004, SPEC 5.1). Each raw runtime signal is converted to
@@ -18,9 +22,13 @@ type textDeltaMsg struct{ delta string }
 // turnEndMsg fires once per completed turn with the final assistant message and
 // the tool results produced during it.
 type turnEndMsg struct {
-	msg     agentcore.AssistantMessage
-	results []agentcore.ToolResultMessage
+	msg             agentcore.AssistantMessage
+	results         []agentcore.ToolResultMessage
+	thoughtDuration time.Duration
 }
+
+// turnStartMsg begins one collapsible assistant activity group.
+type turnStartMsg struct{}
 
 // toolStartMsg is emitted before a tool runs. input holds the decoded call
 // arguments when they are a JSON object; it is nil otherwise (the raw Args are

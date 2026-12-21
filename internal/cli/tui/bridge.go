@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -42,12 +43,14 @@ func newEventChan() chan tea.Msg {
 // out of pump so the callback→msg conversion can be unit-tested without a real
 // provider run (see bridge_test.go).
 func newStreamHandler(ch chan tea.Msg, extra func(agentcore.AgentEvent)) runtime.StreamHandler {
+	var turnStarted time.Time
+	var turnDuration time.Duration
 	return runtime.StreamHandler{
 		OnText: func(delta string) {
 			ch <- textDeltaMsg{delta: delta}
 		},
 		OnTurnEnd: func(msg agentcore.AssistantMessage, results []agentcore.ToolResultMessage) {
-			ch <- turnEndMsg{msg: msg, results: results}
+			ch <- turnEndMsg{msg: msg, results: results, thoughtDuration: turnDuration}
 		},
 		OnEvent: func(ev agentcore.AgentEvent) {
 			// Deliver observer events (plugin notifier, SessionEnd/PreCompact hook)
@@ -56,6 +59,14 @@ func newStreamHandler(ch chan tea.Msg, extra func(agentcore.AgentEvent)) runtime
 				extra(ev)
 			}
 			switch e := ev.(type) {
+			case agentcore.TurnStartEvent:
+				turnStarted = time.Now()
+				turnDuration = 0
+				ch <- turnStartMsg{}
+			case agentcore.TurnEndEvent:
+				if !turnStarted.IsZero() {
+					turnDuration = time.Since(turnStarted)
+				}
 			case agentcore.ToolExecutionStartEvent:
 				ch <- toolStartMsg{id: e.ToolCallID, name: e.ToolName, input: argsToMap(e.Args)}
 			case agentcore.ToolExecutionUpdateEvent:
