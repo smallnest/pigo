@@ -169,7 +169,7 @@ func (t *transcript) addToolCard(c *toolCard) {
 func (t *transcript) startActivity() {
 	t.blocks = append(t.blocks, transcriptBlock{
 		role:     roleActivity,
-		activity: &activityBlock{},
+		activity: &activityBlock{expanded: true},
 	})
 	t.activeActivity = len(t.blocks) - 1
 	t.reflow()
@@ -189,6 +189,9 @@ func (t *transcript) addThought(text string) {
 // the first delta of a turn. The re-flow auto-sticks to the bottom when the user
 // has not scrolled up.
 func (t *transcript) appendDelta(delta string) {
+	if strings.TrimSpace(delta) != "" {
+		t.collapseActivities()
+	}
 	if t.activeAssistant < 0 {
 		t.blocks = append(t.blocks, transcriptBlock{role: roleAssistant})
 		t.activeAssistant = len(t.blocks) - 1
@@ -203,6 +206,9 @@ func (t *transcript) appendDelta(delta string) {
 func (t *transcript) finalizeTurn(msg agentcore.AssistantMessage) {
 	text := agentcore.ContentToText(msg.Content)
 	thought := thinkingFromContent(msg.Content)
+	if strings.TrimSpace(text) != "" {
+		t.collapseActivities()
+	}
 	if t.activeAssistant >= 0 {
 		if text != "" {
 			t.blocks[t.activeAssistant].text = text
@@ -225,6 +231,14 @@ func (t *transcript) finalizeTurn(msg agentcore.AssistantMessage) {
 	t.activeAssistant = -1
 	t.activeActivity = -1
 	t.reflow()
+}
+
+func (t *transcript) collapseActivities() {
+	for i := range t.blocks {
+		if t.blocks[i].role == roleActivity && t.blocks[i].activity != nil {
+			t.blocks[i].activity.expanded = false
+		}
+	}
 }
 
 func (t *transcript) finalizeActivity(duration time.Duration, thought string) {
@@ -612,9 +626,7 @@ func (t transcript) renderActivity(activity *activityBlock) string {
 		parts = append(parts, t.renderMarked(" ", t.theme.Spinner, t.theme.System, activity.thought, false))
 	}
 	for _, card := range activity.tools {
-		expanded := *card
-		expanded.expanded = true
-		parts = append(parts, expanded.render(t.theme, t.width))
+		parts = append(parts, card.render(t.theme, t.width))
 	}
 	return strings.Join(parts, "\n")
 }

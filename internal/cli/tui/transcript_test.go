@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -286,6 +287,15 @@ func TestTranscriptActivitySummaryAndExpansion(t *testing.T) {
 	})
 	tr.finalizeActivity(2*time.Second, "inspect the response\nchoose the next step")
 
+	initial := stripANSI(tr.renderAll())
+	for _, want := range []string{"Thought for 2s, ran 2 shell commands", "inspect the response", "choose the next step", "bash(pwd)", "bash(ls)"} {
+		if !strings.Contains(initial, want) {
+			t.Fatalf("activity should start expanded and include %q:\n%s", want, initial)
+		}
+	}
+
+	// Streaming response text collapses the activity to its summary.
+	tr.appendDelta("answer")
 	collapsed := stripANSI(tr.renderAll())
 	if !strings.Contains(collapsed, "Thought for 2s, ran 2 shell commands") {
 		t.Fatalf("activity summary missing:\n%s", collapsed)
@@ -306,6 +316,75 @@ func TestTranscriptActivitySummaryAndExpansion(t *testing.T) {
 	}
 }
 
+func TestTranscriptFinalizeTurnWithTextCollapsesAllActivities(t *testing.T) {
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(96, 40)
+
+	tr.startActivity()
+	tr.addToolCard(&toolCard{name: "bash", response: []respNode{{text: "first detail"}}, state: cardSuccess})
+	tr.finalizeActivity(time.Second, "first thought")
+	tr.finalizeTurn(agentcore.AssistantMessage{})
+
+	tr.startActivity()
+	tr.addToolCard(&toolCard{name: "read_file", response: []respNode{{text: "second detail"}}, state: cardSuccess})
+	tr.finalizeActivity(time.Second, "second thought")
+	tr.finalizeTurn(agentcore.AssistantMessage{Content: agentcore.ContentList{
+		agentcore.NewTextContent("final answer"),
+	}})
+
+	out := stripANSI(tr.renderAll())
+	for _, want := range []string{
+		"Thought for 1s, ran 1 shell command",
+		"Thought for 1s, ran 1 tool",
+		"● final answer",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("rendered transcript missing %q:\n%s", want, out)
+		}
+	}
+	for _, hidden := range []string{"first detail", "first thought", "second detail", "second thought"} {
+		if strings.Contains(out, hidden) {
+			t.Fatalf("final response should collapse activity details, found %q:\n%s", hidden, out)
+		}
+	}
+}
+
+func TestTranscriptActivityCapsEachToolOutputAtTenLines(t *testing.T) {
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(120, 80)
+	tr.startActivity()
+	for _, prefix := range []string{"one", "two"} {
+		var b strings.Builder
+		for i := 0; i < maxToolOutputLines+5; i++ {
+			fmt.Fprintf(&b, "%s-line-%02d\n", prefix, i)
+		}
+		tr.addToolCard(&toolCard{
+			name:     "bash",
+			input:    map[string]any{"command": prefix},
+			response: parseToolResult(b.String()),
+			state:    cardSuccess,
+		})
+	}
+	tr.finalizeActivity(time.Second, "check both tools")
+
+	out := stripANSI(tr.renderAll())
+	for _, prefix := range []string{"one", "two"} {
+		for i := 0; i < maxToolOutputLines-1; i++ {
+			want := fmt.Sprintf("%s-line-%02d", prefix, i)
+			if !strings.Contains(out, want) {
+				t.Errorf("each tool should show its own first %d lines, missing %q:\n%s", maxToolOutputLines-1, want, out)
+			}
+		}
+		hidden := fmt.Sprintf("%s-line-%02d", prefix, maxToolOutputLines-1)
+		if strings.Contains(out, hidden) {
+			t.Errorf("each tool output should be capped at %d lines, found %q:\n%s", maxToolOutputLines, hidden, out)
+		}
+	}
+	if got := strings.Count(out, "\n    ..."); got != 2 {
+		t.Errorf("each tool should have its own ellipsis row, got %d:\n%s", got, out)
+	}
+}
+
 func TestTranscriptCtrlOExpandsEveryActivitySummary(t *testing.T) {
 	tr := newTranscript(DefaultTheme())
 	tr.setSize(96, 40)
@@ -319,6 +398,7 @@ func TestTranscriptCtrlOExpandsEveryActivitySummary(t *testing.T) {
 	tr.addToolCard(&toolCard{name: "read_file", response: []respNode{{text: "second summary detail"}}, state: cardSuccess})
 	tr.finalizeActivity(time.Second, "second thought")
 	tr.finalizeTurn(agentcore.AssistantMessage{})
+	tr.appendDelta("answer")
 
 	if !tr.toggleCollapsibles() {
 		t.Fatal("toggleCollapsibles should toggle all activity summaries")
@@ -349,6 +429,7 @@ func TestMouseClickTogglesIndividualActivitySummary(t *testing.T) {
 	})
 	m.transcript.finalizeActivity(time.Second, "second thought")
 	m.transcript.finalizeTurn(agentcore.AssistantMessage{})
+	m.transcript.collapseActivities()
 	m.relayout()
 
 	rows := strings.Split(stripANSI(m.renderContent()), "\n")

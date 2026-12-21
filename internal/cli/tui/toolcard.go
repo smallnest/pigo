@@ -42,8 +42,8 @@ type respNode struct {
 // object); response is the parsed result tree, populated on completion; diff
 // holds a unified diff the tool reported in its result metadata (edit today),
 // rendered as its own colored result block instead of plain response text.
-// expanded flips the response and diff between a capped preview and the full
-// output.
+// expanded flips this tool's response and diff between a capped preview and
+// the full output.
 type toolCard struct {
 	id       string
 	name     string
@@ -62,14 +62,10 @@ type compactOutputRow struct {
 	style lipgloss.Style
 }
 
-// collapsedResponseLines is how many response lines a card shows before it is
-// expanded; past this the preview is truncated and a Ctrl+O hint is appended.
-const collapsedResponseLines = 5
-
-// collapsedDiffLines is the same cap for the diff block. It is larger than
-// the response cap because a hunk spends lines on file headers, the @@ marker
-// and context around the actual change.
-const collapsedDiffLines = 12
+// maxToolOutputLines is the maximum number of physical output lines shown for
+// each collapsed tool card, including the ellipsis row when content is
+// truncated.
+const maxToolOutputLines = 10
 
 const (
 	// toolMarker begins every tool invocation row.
@@ -106,9 +102,9 @@ func (c toolCard) styledIcon(theme Theme) string {
 // a status-colored marker with the tool name and primary argument, then the
 // response tree under a ⎿ result gutter and - when the tool reported a diff
 // (edit) - a colored diff block under the same gutter. When not expanded the
-// response is capped to collapsedResponseLines (the diff to
-// collapsedDiffLines) with a "(Ctrl+O for more)" hint; when expanded every
-// line is shown.
+// response and diff are capped together to maxToolOutputLines with an
+// ellipsis; when expanded every line is shown. Each tool card has its own
+// budget.
 func (c toolCard) render(theme Theme, width int) string {
 	var lines []string
 
@@ -126,39 +122,28 @@ func (c toolCard) render(theme Theme, width int) string {
 	}
 	lines = append(lines, icon+" "+theme.ToolHeader.Render(header))
 
+	var output []string
 	if len(c.response) > 0 {
-		resp := c.response
-		truncated := false
-		if !c.expanded && len(resp) > collapsedResponseLines {
-			resp = resp[:collapsedResponseLines]
-			truncated = true
-		}
-		rows := make([]compactOutputRow, 0, len(resp))
-		for _, n := range resp {
+		rows := make([]compactOutputRow, 0, len(c.response))
+		for _, n := range c.response {
 			rows = append(rows, compactOutputRow{text: n.text, depth: n.depth, style: theme.ToolBody})
 		}
-		lines = append(lines, renderCompactOutput(theme, width, rows)...)
-		if truncated {
-			lines = append(lines, toolResultHang+theme.System.Render("↳ (Ctrl+O for more)"))
-		}
+		output = append(output, renderCompactOutput(theme, width, rows)...)
 	}
 
 	if c.diff != "" {
 		dl := strings.Split(strings.TrimRight(c.diff, "\n"), "\n")
-		truncated := false
-		if !c.expanded && len(dl) > collapsedDiffLines {
-			dl = dl[:collapsedDiffLines]
-			truncated = true
-		}
 		rows := make([]compactOutputRow, 0, len(dl))
 		for _, ln := range dl {
 			rows = append(rows, compactOutputRow{text: ln, style: diffLineStyle(theme, ln)})
 		}
-		lines = append(lines, renderCompactOutput(theme, width, rows)...)
-		if truncated {
-			lines = append(lines, toolResultHang+theme.System.Render("↳ (Ctrl+O for more)"))
-		}
+		output = append(output, renderCompactOutput(theme, width, rows)...)
 	}
+
+	if !c.expanded && len(output) > maxToolOutputLines {
+		output = append(output[:maxToolOutputLines-1], toolResultHang+theme.System.Render("..."))
+	}
+	lines = append(lines, output...)
 
 	return strings.Join(lines, "\n")
 }
