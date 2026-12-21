@@ -45,7 +45,7 @@ pigo 可以读写文件、执行命令、检索代码、抓取网页，并借助
 - **两种模式**：无头 `-p` 一次性执行（适合脚本 / CI），或直接进入交互式 REPL。
 - **多 Provider**：OpenRouter（默认）、本地 Ollama、NVIDIA NIM、Anthropic、任意 OpenAI 兼容端点。
 - **内置工具集**：`read` / `write` / `edit` / `grep` / `find` / `bash`（支持 `run_in_background` 后台执行，配套 `bash_output` / `kill_bash`）/ `todo` / `webfetch`。
-- **会话续跑**：`--list-sessions` / `--resume` / `--continue`，无头与 REPL 均可续跑。
+- **会话管理**：`--resume` / `--continue` / `--name` / `--fork-session` 支持按 id、名称或路径续跑、交互式选择与分叉；TUI/REPL 内置 `/resume`、`/rename`、`/branch`、`/clear`，会话按项目归属并恢复模型与连接配置。
 - **stream-json 输出**：逐行 JSON 事件，首个事件携带 `session_id`，便于调用方关联。
 - **系统提示词分层组装**：base 指令 + 环境块 + `AGENTS.md`（general→specific）+ `--append-system-prompt`。
 - **项目信任**：副作用工具（bash/write/edit）在未信任目录需确认，`--approve` 一次性授权。
@@ -164,8 +164,10 @@ pigo -m ollama/qwen2.5-coder -u http://localhost:11434/v1 -p "解释 main.go 做
 | `--allowed-tools` | | `nil` | 工具白名单：只把这些工具交给模型；可重复、可逗号分隔、大小写不敏感；为空表示不限制 |
 | `--disallowed-tools` | | `nil` | 工具黑名单：从模型的工具集中移除这些工具；同名冲突时**优先于** `--allowed-tools` |
 | `--list-sessions` | `-l` | `false` | 列出已存储的会话并退出 |
-| `--resume` | `-r` | `""` | 续跑指定 id 的会话 |
-| `--continue` | `-c` | `false` | 续跑最近一次的会话 |
+| `--resume` | `-r` | `""` | 续跑指定 id、名称或 JSONL 路径的会话；不带参数时列出当前项目会话供交互选择 |
+| `--continue` | `-c` | `false` | 续跑当前项目最近更新的会话 |
+| `--name` | | `""` | 命名当前会话（之后可用 `--resume <name>` 续跑） |
+| `--fork-session` | | `false` | 配合 `--resume` / `--continue`：复制为新会话 id，原会话保持不变 |
 | `--approve` | `-a` | `false` | 为本次运行信任工作目录：跳过首次信任提示，副作用工具免逐次确认 |
 | `--no-skills` | | `false` | 禁用技能发现（不加载 `~/.agents/skills` 为 `/skill-name` 命令） |
 | `--no-prompt-templates` | | `false` | 禁用提示词模板发现（不加载 `~/.pigo/{commands,prompts}`、`.pigo/prompts`、config `prompts`、`--prompt-template`）；内置斜杠命令不受影响 |
@@ -412,10 +414,32 @@ pigo -p "列出所有 Go 文件" --output-format stream-json
 pigo
 
 # 会话管理
-pigo --list-sessions              # 列出会话
-pigo --resume 20260720-1530-abcd  # 续跑指定会话（无头/REPL 均可）
-pigo --continue                   # 续跑最近一次会话
+pigo --list-sessions                     # 列出所有项目的会话
+pigo --resume                            # 列出当前项目会话并交互选择
+pigo --resume 20260720-1530-abcd         # 按 id 续跑（无头/REPL 均可）
+pigo --resume auth-refactor              # 按名称续跑（先查当前项目）
+pigo --resume ~/backup/session.jsonl     # 导入并续跑指定的 JSONL 文件
+pigo --continue                          # 续跑当前项目最近更新的会话
+pigo --name bugfix-123 -p "修复登录问题"   # 创建时命名会话
+pigo --resume bugfix-123 --fork-session  # 从已有会话分叉出新会话
 ```
+
+### 会话模型
+
+会话保存在 `~/.pigo/sessions/<session-id>.jsonl`。文件头（`SessionHeader`）记录会话名称、工作目录、模型、Provider、命名连接、base URL、协议、推理强度、系统提示词以及当前活动分支（active leaf）。续跑时按以下优先级恢复运行配置：**显式 CLI 参数 > 恢复会话中保存的配置 > `config.toml` > 默认值**。API Key 等密钥不会写入会话文件。
+
+会话按项目归属：使用 `sha256(abs cwd)` 的前 12 位十六进制作为项目 id（与记忆/dream 规则一致），因此同一目录下 `--continue` 和 `/resume` 默认只列出本项目会话；需要跨项目查找时使用 `--resume <id|name>` 或 `/resume --all`。同名会话在项目内优先，重名时会报错并列出候选，而不是静默选择。
+
+交互模式（REPL 与 TUI）中的会话命令：
+
+| 命令 | 说明 |
+|------|------|
+| `/resume` | 列出当前项目会话（最近更新在前）；`/resume --all` 列出全部；`/resume <n\|id\|name>` 切换 |
+| `/rename [name]` | 查看或设置当前会话名称（不改变更新时间） |
+| `/branch [name]` | 从当前活动分支复制并切换到一个新会话，原会话保持不变 |
+| `/clear [name]` | 保存当前会话并打开一个空白新会话；带参数时把该名称留在旧会话，不带参数时把当前名称移到新会话 |
+
+切换会话时会同步恢复上下文、活动分支、模型/连接配置、hook 绑定与遥测状态；TUI 的 transcript、工具卡片、子 Agent 面板和 recap 状态不会串到新会话。
 
 ### GitHub PR Review Webhook
 
@@ -430,7 +454,7 @@ Opt-in 模式：GitHub webhook 收到 PR `ready_for_review` 事件后，自动�
 - webhook secret 通过**环境变量名间接引用**（`--github-webhook-secret-env`），高熵值（`openssl rand -hex 32`），与 GitHub webhook 配置中的 secret 一致；
 - 事件验签（HMAC-SHA256）、按 delivery id 去重防重放；只处理 `pull_request` 的 `ready_for_review` action，其余事件 202 忽略。
 
-REPL 中的内置斜杠命令包括 `/model`、`/models`、`/think`、`/help`、`/compact`、`/fork`、`/clone`、`/tree`、`/rewind`、`/export`、`/import`、`/copy`、`/session`、`/recap`、`/status`、`/exit` 等。其中 `/think [off|minimal|low|medium|high|xhigh|max]` 可在运行时查看或切换推理强度（reasoning effort），空参展示当前级别，切换后自下一轮生效。`/rewind [n]` 是编辑回滚（对标 Claude Code 的 Esc-Esc）：空参列出各轮产生的还原点，`/rewind n` 会把 write/edit 工具改动的文件恢复到该轮之前的内容，并同时把对话回退到那一轮之前（暂不含 bash 改动的文件）。`/recap` 会调用当前模型生成一条不超过 400 字符的单行会话概况，且不会修改对话历史或写入会话文件；TUI 默认在终端失焦、至少完成 3 轮且距最近一轮约 3 分钟后自动生成，回到终端时显示。`/status` 一次性展示运行时模型配置、上下文占用与压缩、项目环境（信任 / 技能 / 插件）、凭据连通性，以及遥测数据（累计与最近一次 run 的轮次、工具耗时、上下文利用率）。
+REPL 中的内置斜杠命令包括 `/model`、`/models`、`/think`、`/help`、`/compact`、`/fork`、`/clone`、`/tree`、`/rewind`、`/export`、`/import`、`/copy`、`/session`、`/resume`、`/rename`、`/branch`、`/clear`、`/recap`、`/status`、`/exit` 等。其中 `/think [off|minimal|low|medium|high|xhigh|max]` 可在运行时查看或切换推理强度（reasoning effort），空参展示当前级别，切换后自下一轮生效。`/rewind [n]` 是编辑回滚（对标 Claude Code 的 Esc-Esc）：空参列出各轮产生的还原点，`/rewind n` 会把 write/edit 工具改动的文件恢复到该轮之前的内容，并同时把对话回退到那一轮之前（暂不含 bash 改动的文件）。`/resume`、`/rename`、`/branch`、`/clear` 的语义见[会话模型](#会话模型)。`/recap` 会调用当前模型生成一条不超过 400 字符的单行会话概况，且不会修改对话历史或写入会话文件；TUI 默认在终端失焦、至少完成 3 轮且距最近一轮约 3 分钟后自动生成，回到终端时显示。`/status` 一次性展示运行时模型配置、上下文占用与压缩、项目环境（信任 / 技能 / 插件）、凭据连通性，以及遥测数据（累计与最近一次 run 的轮次、工具耗时、上下文利用率）。
 
 在交互终端输入时，pigo 会用灰色文字提示最近匹配的输入或斜杠命令；
 输入 `/model ` 时还会从最近使用的模型和内置模型目录中匹配。按 `Tab`
@@ -601,6 +625,7 @@ pigo 向 hook 命令的 stdin 写入**单行 JSON**。只包含可观察、非�
   "event_type": "PreToolUse",
   "session_id": "0f9d…",
   "project_dir": "/path/to/repo",
+  "transcript_path": "/Users/me/.pigo/sessions/0f9d….jsonl",
   "tool_name": "bash",
   "tool_input": { "command": "rm -rf /" }
 }
@@ -611,6 +636,7 @@ pigo 向 hook 命令的 stdin 写入**单行 JSON**。只包含可观察、非�
 | `event_type` | 事件名（见上表） |
 | `session_id` | 会话 id（子 Agent 无会话时省略） |
 | `project_dir` | 当前工作目录 |
+| `transcript_path` | 会话 JSONL 文件路径（可用于审计或外部工具读取完整转录） |
 | `tool_name` / `tool_input` | 工具名与入参（Pre/PostToolUse） |
 | `tool_response` | 工具返回（PostToolUse） |
 | `prompt` | 用户输入（UserPromptSubmit） |

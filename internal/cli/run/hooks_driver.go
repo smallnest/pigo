@@ -43,7 +43,7 @@ func InstallDriverHooks(ctx context.Context, cfg *runtime.RunConfig, set hooks.H
 		return nil, onEvent
 	}
 	DispatchSessionStart(ctx, d, cfg, deps, source)
-	n := hooks.NewHookNotifier(d, deps.SessionID, deps.ProjectDir)
+	n := hooks.NewHookNotifier(d, deps.SessionID, deps.ProjectDir, deps.TranscriptPath)
 	return d, chainEvent(onEvent, n.Handle)
 }
 

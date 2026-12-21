@@ -255,7 +255,8 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 	// layer disables hooks with a warning rather than aborting an interactive
 	// session. deps.dispatcher stays nil when no hooks are configured (FR-18), so
 	// streamRun skips all hook work.
-	deps.hookDeps = run.HookDeps{SessionID: deps.header.ID, ProjectDir: deps.cwd, WarnLog: out}
+	transcriptPath, _ := deps.store.Path(deps.header.ID)
+	deps.hookDeps = run.HookDeps{SessionID: deps.header.ID, ProjectDir: deps.cwd, TranscriptPath: transcriptPath, WarnLog: out}
 	trusted := deps.trust != nil && deps.trust.IsTrusted(deps.cwd)
 	if set, err := run.ResolveHookSet(deps.cwd, trusted); err != nil {
 		fmt.Fprintf(out, "pigo: hooks disabled: %v\n", err)
@@ -454,6 +455,22 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 			// swapping deps.header / deps.agentCtx in place — which a slash Action
 			// closure cannot do. The guard keeps "/important" from matching.
 			runImport(out, &deps, line)
+			continue
+		}
+		if line == "/resume" || strings.HasPrefix(line, "/resume ") {
+			runResume(out, &deps, line)
+			continue
+		}
+		if line == "/rename" || strings.HasPrefix(line, "/rename ") {
+			runRename(out, &deps, line)
+			continue
+		}
+		if line == "/branch" || strings.HasPrefix(line, "/branch ") {
+			runBranch(out, &deps, line)
+			continue
+		}
+		if line == "/clear" || strings.HasPrefix(line, "/clear ") {
+			runClear(out, &deps, line)
 			continue
 		}
 		if line == "/copy" {
@@ -685,7 +702,7 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 	// (plugin notifier + telemetry). Nil when no hooks are configured.
 	var hookEvent func(agentcore.AgentEvent)
 	if deps.dispatcher != nil {
-		hookEvent = hooks.NewHookNotifier(deps.dispatcher, deps.hookDeps.SessionID, deps.hookDeps.ProjectDir).Handle
+		hookEvent = hooks.NewHookNotifier(deps.dispatcher, deps.hookDeps.SessionID, deps.hookDeps.ProjectDir, deps.hookDeps.TranscriptPath).Handle
 	}
 	turnError := ""
 	_, err = runtime.DrainStream(ctx, stream, runtime.StreamHandler{
@@ -820,24 +837,24 @@ func runForkClone(out io.Writer, deps *replDeps, line string) {
 
 	fields := strings.Fields(line)
 	cmd := fields[0]
+	sourceID := deps.header.ID
 
 	var leafID string
 	if cmd == "/clone" {
 		// Clone the whole conversation at the current active leaf.
 		leafID = deps.curLeaf
-		if leafID == "" {
-			leafID = entries[len(entries)-1].ID
-		}
 	} else { // /fork
-		// Collect the historical user messages, in order, with their entry index.
+		// Collect the historical user messages on the ACTIVE conversation path
+		// (not sibling branches), in order, with their entry index.
+		path := session.PathToLeaf(entries, deps.curLeaf)
 		type userMsg struct {
 			idx  int // index into entries
 			text string
 		}
 		var users []userMsg
-		for i, e := range entries {
+		for _, e := range path {
 			if u, ok := e.Message.(agentcore.UserMessage); ok {
-				users = append(users, userMsg{idx: i, text: agentcore.ContentToText(u.Content)})
+				users = append(users, userMsg{idx: entryIndexByID(entries, e.ID), text: agentcore.ContentToText(u.Content)})
 			}
 		}
 		if len(users) == 0 {
@@ -862,7 +879,7 @@ func runForkClone(out io.Writer, deps *replDeps, line string) {
 		leafID = entries[users[n-1].idx].ParentID
 	}
 
-	newHeader, path, err := deps.store.Fork(deps.header.ID, leafID, time.Now().UTC())
+	newHeader, path, err := deps.store.ForkWithOptions(sourceID, session.ForkOptions{LeafID: leafID, Now: time.Now().UTC()})
 	if err != nil {
 		fmt.Fprintf(out, "pigo: fork failed: %v\n", err)
 		return
@@ -871,34 +888,30 @@ func runForkClone(out io.Writer, deps *replDeps, line string) {
 	// Swap the live session to the new branch: rebuild the flat message list from
 	// the copied path and point the REPL at the new header. Subsequent prompts
 	// grow the branch, never the original.
-	msgs := make(agentcore.MessageList, len(path))
-	for i, e := range path {
-		msgs[i] = e.Message
-	}
-	deps.header = newHeader
-	deps.agentCtx.Messages = msgs
-	// The new file already holds the copied path verbatim, so mark it all
-	// persisted and set the active leaf to the copied tip.
-	deps.persisted = len(path)
-	deps.curLeaf = ""
+	leaf := ""
 	if len(path) > 0 {
-		deps.curLeaf = path[len(path)-1].ID
+		leaf = path[len(path)-1].ID
 	}
-	// A side thread branched from the old conversation is meaningless against the
-	// new branch, so drop it (#281).
-	deps.lastBtw = nil
-	deps.lastBtwBase = 0
-	// Reset telemetry for the new session, since cumulative stats should not bleed
-	// across conversations.
-	if deps.telemetry != nil {
-		deps.telemetry.Reset()
+	res := session.Resumed{Header: newHeader, Entries: path, Messages: messagesFromEntries(path), LeafID: leaf}
+	if aerr := applyResumedSession(deps, res); aerr != nil {
+		fmt.Fprintf(out, "pigo: fork created as %s but runtime restore failed: %v\n", newHeader.ID, aerr)
+		return
 	}
 
 	action := "cloned"
 	if cmd == "/fork" {
 		action = "forked"
 	}
-	fmt.Fprintf(out, "%s session %s → %s (%d messages)\n", action, newHeader.ParentSession, newHeader.ID, len(msgs))
+	fmt.Fprintf(out, "%s session %s → %s (%d messages)\n", action, sourceID, newHeader.ID, len(path))
+}
+
+func entryIndexByID(entries []session.Entry, id string) int {
+	for i, e := range entries {
+		if e.ID == id {
+			return i
+		}
+	}
+	return 0
 }
 
 // runTree handles the /tree command (US-007, #123): the branch-navigation view
@@ -951,6 +964,11 @@ func runTree(out io.Writer, deps *replDeps, line string) {
 	for i, e := range path {
 		msgs[i] = e.Message
 	}
+	if err := deps.store.SetActiveLeaf(deps.header.ID, target.ID); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(out, "pigo: cannot persist active branch: %v\n", err)
+		return
+	}
+	deps.header.SetActiveLeaf(target.ID)
 	deps.agentCtx.Messages = msgs
 	deps.curLeaf = target.ID
 	deps.persisted = len(msgs)
@@ -1003,7 +1021,7 @@ func runImport(out io.Writer, deps *replDeps, line string) {
 		fmt.Fprintln(out, "usage: /import <path.jsonl>")
 		return
 	}
-	newHeader, entries, err := deps.store.Import(path, time.Now().UTC())
+	newHeader, _, err := deps.store.Import(path, time.Now().UTC())
 	if err != nil {
 		fmt.Fprintf(out, "pigo: import failed: %v\n", err)
 		return
@@ -1011,27 +1029,16 @@ func runImport(out io.Writer, deps *replDeps, line string) {
 	// Swap the live session to the imported one: rebuild the flat message list and
 	// point the REPL at the new header. The imported file already holds the entries
 	// verbatim, so mark them all persisted and set the active leaf to the tip.
-	msgs := make(agentcore.MessageList, len(entries))
-	for i, e := range entries {
-		msgs[i] = e.Message
+	res, err := deps.store.LoadResumed(newHeader.ID)
+	if err != nil {
+		fmt.Fprintf(out, "pigo: import succeeded but reload failed: %v\n", err)
+		return
 	}
-	deps.header = newHeader
-	deps.agentCtx.Messages = msgs
-	deps.persisted = len(entries)
-	deps.curLeaf = ""
-	if len(entries) > 0 {
-		deps.curLeaf = entries[len(entries)-1].ID
+	if err := applyResumedSession(deps, res); err != nil {
+		fmt.Fprintf(out, "pigo: import created as %s but runtime restore failed: %v\n", newHeader.ID, err)
+		return
 	}
-	// A side thread branched from the previous conversation no longer applies to
-	// the imported one, so drop it (#281).
-	deps.lastBtw = nil
-	deps.lastBtwBase = 0
-	// Reset telemetry for the imported session, since cumulative stats should not
-	// bleed across conversations.
-	if deps.telemetry != nil {
-		deps.telemetry.Reset()
-	}
-	fmt.Fprintf(out, "imported %d entries from %s → session %s\n", len(entries), path, newHeader.ID)
+	fmt.Fprintf(out, "imported %d entries from %s → session %s\n", len(res.Entries), path, newHeader.ID)
 }
 
 // runCopy handles the /copy command (US-009, #125): it copies the most recent
@@ -1081,6 +1088,12 @@ func runSession(out io.Writer, deps *replDeps) {
 		}
 	}
 	fmt.Fprintf(out, "session:      %s\n", deps.header.ID)
+	if deps.header.Name != "" {
+		fmt.Fprintf(out, "name:         %s\n", deps.header.Name)
+	}
+	if deps.header.Cwd != "" {
+		fmt.Fprintf(out, "cwd:          %s\n", deps.header.Cwd)
+	}
 	fmt.Fprintf(out, "messages:     %d\n", len(msgs))
 	fmt.Fprintf(out, "tokens (est): %d\n", tokens)
 	model := deps.live.Model

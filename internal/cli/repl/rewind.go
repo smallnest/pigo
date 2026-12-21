@@ -11,8 +11,10 @@
 package repl
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -99,6 +101,11 @@ func runRewind(out io.Writer, deps *replDeps, line string) {
 // was the session's first). It reports whether the switch succeeded.
 func rewindConversation(out io.Writer, deps *replDeps, leafID string) bool {
 	if leafID == "" {
+		if err := deps.store.SetActiveLeaf(deps.header.ID, ""); err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(out, "pigo: cannot persist active branch: %v\n", err)
+			return false
+		}
+		deps.header.SetActiveLeaf("")
 		deps.agentCtx.Messages = nil
 		deps.curLeaf = ""
 		deps.persisted = 0
@@ -114,6 +121,11 @@ func rewindConversation(out io.Writer, deps *replDeps, leafID string) bool {
 		fmt.Fprintf(out, "pigo: restore point's conversation node is no longer in the tree; files were restored but the conversation was left unchanged\n")
 		return false
 	}
+	if err := deps.store.SetActiveLeaf(deps.header.ID, leafID); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(out, "pigo: cannot persist active branch: %v\n", err)
+		return false
+	}
+	deps.header.SetActiveLeaf(leafID)
 	msgs := make(agentcore.MessageList, len(path))
 	for i, e := range path {
 		msgs[i] = e.Message

@@ -68,6 +68,21 @@ type SessionHeader struct {
 	// re-establish the run configuration on resume. Optional.
 	Model    string `json:"model,omitempty"`
 	Provider string `json:"provider,omitempty"`
+	// Name is the user-facing session name set by --name or /rename. Empty
+	// means the session is presented by its ID. Optional and additive.
+	Name string `json:"name,omitempty"`
+	// Connection records the named provider connection (if any) the session ran
+	// through, so a resume can restore the same transport selection when the
+	// connection still exists in config.toml. Optional; never stores a secret.
+	Connection string `json:"connection,omitempty"`
+	// BaseURL and Protocol record the resolved endpoint and wire protocol. They
+	// are persisted so resuming a custom endpoint does not silently fall back to
+	// a different vendor. Optional and additive.
+	BaseURL  string `json:"baseUrl,omitempty"`
+	Protocol string `json:"protocol,omitempty"`
+	// ThinkingLevel records the reasoning-effort level used by the session so a
+	// resume restores it alongside the model. Optional and additive.
+	ThinkingLevel string `json:"thinkingLevel,omitempty"`
 	// SystemPrompt is the system prompt the session ran under. Persisted so the
 	// resumed context is faithful. Optional.
 	SystemPrompt string `json:"systemPrompt,omitempty"`
@@ -82,6 +97,11 @@ type SessionHeader struct {
 	// omit it and still load; a session with an empty Cwd is treated as
 	// unattributed and never matches a project-scoped distill.
 	Cwd string `json:"cwd,omitempty"`
+	// ActiveLeaf is the entry id the active conversation ends at. A nil pointer
+	// is the legacy/unset case and resumes at the last entry; a pointer to ""
+	// records an explicitly empty active conversation (for example after
+	// /rewind past the first turn). Optional and additive.
+	ActiveLeaf *string `json:"activeLeaf,omitempty"`
 	// ContextFrom is the id of the session this one inherited its collapsed
 	// context from (#480, "infinite context"). Empty when the session started
 	// with no inherited checkpoint. Optional and additive: older schemas (v1/v2/v3)
@@ -108,6 +128,46 @@ type Entry struct {
 	Timestamp time.Time
 	// Message is the wrapped agent message (user / assistant / toolResult / …).
 	Message agentcore.Message
+}
+
+// Resumed is the complete state needed to re-enter an existing session: its
+// header, the full on-disk entry tree, the linear message list along the active
+// leaf, and that leaf's id. Drivers (REPL, TUI, headless) consume one shape so
+// resume behaves identically across every front-end.
+type Resumed struct {
+	Header   SessionHeader
+	Entries  []Entry
+	Messages agentcore.MessageList
+	LeafID   string
+}
+
+// SetActiveLeaf records id as the session's active leaf pointer. Empty string is
+// a deliberate "empty conversation" marker, distinct from an unset leaf.
+func (h *SessionHeader) SetActiveLeaf(id string) {
+	leaf := id
+	h.ActiveLeaf = &leaf
+}
+
+// ActiveLeafID resolves the entry the active conversation ends at. An explicit
+// empty marker yields ""; otherwise a dangling or unset leaf falls back to the
+// last entry in file order, which is the tip of the most recently appended
+// branch. An empty session yields "".
+func ActiveLeafID(h SessionHeader, entries []Entry) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	if h.ActiveLeaf != nil {
+		id := *h.ActiveLeaf
+		if id == "" {
+			return ""
+		}
+		for _, e := range entries {
+			if e.ID == id {
+				return id
+			}
+		}
+	}
+	return entries[len(entries)-1].ID
 }
 
 // entryWire is the on-disk JSON shape of an Entry: the message is carried as a
@@ -347,6 +407,9 @@ func NewStore(dir string) (*Store, error) {
 	if dir == "" {
 		return nil, fmt.Errorf("session: store dir must not be empty")
 	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("session: create store dir: %w", err)
 	}
@@ -355,6 +418,11 @@ func NewStore(dir string) (*Store, error) {
 
 // Dir returns the store's root directory.
 func (s *Store) Dir() string { return s.dir }
+
+// Path returns the on-disk path for a session id inside the store. It validates
+// the id so callers exposing the path (for example hooks' transcript_path) can
+// never escape the store directory.
+func (s *Store) Path(id string) (string, error) { return s.safePath(id) }
 
 // validateSessionID rejects ids that could escape the store directory.
 func validateSessionID(id string) error {
@@ -381,8 +449,21 @@ func (s *Store) Save(header SessionHeader, messages agentcore.MessageList) error
 	if header.ID == "" {
 		return fmt.Errorf("session: header ID must not be empty")
 	}
+	entries := make([]Entry, len(messages))
+	now := time.Now().UTC()
+	parentID := ""
+	for i, m := range messages {
+		e := Entry{ID: newEntryID(), ParentID: parentID, Timestamp: now, Message: m}
+		entries[i] = e
+		parentID = e.ID
+	}
+	leaf := ""
+	if len(entries) > 0 {
+		leaf = entries[len(entries)-1].ID
+	}
+	header.SetActiveLeaf(leaf)
 	return s.atomicWrite(header.ID, func(w io.Writer) error {
-		return writeSession(w, header, messages)
+		return writeSessionEntries(w, header, entries)
 	})
 }
 
@@ -439,30 +520,9 @@ func (s *Store) atomicWrite(id string, write func(w io.Writer) error) error {
 	return nil
 }
 
-// writeSession emits the header line followed by one entry line per message.
-// Each message is wrapped in an Entry: ids are generated fresh and ParentID is
-// chained to the previous entry so a linear session is persisted as a linear
-// tree (schema v3). The chain is what PathToLeaf later walks.
-func writeSession(w io.Writer, header SessionHeader, messages agentcore.MessageList) error {
-	enc := json.NewEncoder(w)
-	if err := enc.Encode(header); err != nil {
-		return fmt.Errorf("session: encode header: %w", err)
-	}
-	now := time.Now().UTC()
-	parentID := ""
-	for i, m := range messages {
-		e := Entry{ID: newEntryID(), ParentID: parentID, Timestamp: now, Message: m}
-		if err := enc.Encode(e); err != nil {
-			return fmt.Errorf("session: encode message[%d]: %w", i, err)
-		}
-		parentID = e.ID
-	}
-	return nil
-}
-
 // writeSessionEntries emits the header line followed by the given entries
 // verbatim, preserving their ids and parentIds. It is the whole-tree counterpart
-// to writeSession (which synthesizes a fresh linear chain from a MessageList).
+// to Save (which synthesizes a fresh linear chain from a MessageList).
 func writeSessionEntries(w io.Writer, header SessionHeader, entries []Entry) error {
 	enc := json.NewEncoder(w)
 	if err := enc.Encode(header); err != nil {
@@ -491,6 +551,27 @@ func (s *Store) Load(id string) (SessionHeader, agentcore.MessageList, error) {
 		msgs[i] = e.Message
 	}
 	return header, msgs, nil
+}
+
+// LoadResumed returns the complete state for re-entering a session: the header,
+// all entries in the on-disk tree, the linear message path along the active
+// leaf, and that leaf's id. Using the active path (instead of every entry in
+// file order) keeps sibling branches out of the resumed conversation.
+func (s *Store) LoadResumed(id string) (Resumed, error) {
+	header, entries, err := s.LoadEntries(id)
+	if err != nil {
+		return Resumed{}, err
+	}
+	leaf := ActiveLeafID(header, entries)
+	var path []Entry
+	if leaf != "" {
+		path = PathToLeaf(entries, leaf)
+	}
+	msgs := make(agentcore.MessageList, len(path))
+	for i, e := range path {
+		msgs[i] = e.Message
+	}
+	return Resumed{Header: header, Entries: entries, Messages: msgs, LeafID: leaf}, nil
 }
 
 // LoadEntries reads a session file and returns its header plus the tree entries
@@ -678,10 +759,37 @@ func (s *Store) AppendBranch(header SessionHeader, parentLeafID string, messages
 		parent = e.ID
 		leaf = e.ID
 	}
+	if leaf != "" {
+		header.SetActiveLeaf(leaf)
+	}
 	if err := s.SaveEntries(header, entries); err != nil {
 		return "", err
 	}
 	return leaf, nil
+}
+
+// SetActiveLeaf persists the session's active leaf without changing its entries.
+// An empty leafID records an explicitly empty active conversation; a non-empty
+// id must name an existing entry.
+func (s *Store) SetActiveLeaf(id, leafID string) error {
+	header, entries, err := s.LoadEntries(id)
+	if err != nil {
+		return err
+	}
+	if leafID != "" {
+		found := false
+		for _, e := range entries {
+			if e.ID == leafID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("session: leaf %q not found in session %s", leafID, id)
+		}
+	}
+	header.SetActiveLeaf(leafID)
+	return s.SaveEntries(header, entries)
 }
 
 // Fork creates a new session whose contents are the linear path from the root
@@ -703,24 +811,61 @@ func (s *Store) AppendBranch(header SessionHeader, parentLeafID string, messages
 // empty leafID copies nothing but the header (an empty new session rooted at the
 // source), which is the correct behavior for forking before the very first
 // message.
-func (s *Store) Fork(sourceID, leafID string, now time.Time) (SessionHeader, []Entry, error) {
+type ForkOptions struct {
+	// LeafID is the source leaf whose root-to-leaf path is copied. Empty means
+	// an empty path (the /fork-before-first-message case).
+	LeafID string
+	// Name optionally names the new session.
+	Name string
+	// Now is the new session's creation/update timestamp; zero uses time.Now.
+	Now time.Time
+}
+
+// ForkWithOptions is the general form of Fork: it copies the root-to-leaf path
+// verbatim into a fresh, independent session, records the source as
+// ParentSession, and optionally assigns a name while inheriting the source's
+// runtime configuration and project attribution.
+func (s *Store) ForkWithOptions(sourceID string, opts ForkOptions) (SessionHeader, []Entry, error) {
 	srcHeader, entries, err := s.LoadEntries(sourceID)
 	if err != nil {
 		return SessionHeader{}, nil, err
 	}
-	path := PathToLeaf(entries, leafID)
-	newHeader := SessionHeader{
-		ID:            NewID(now),
-		CreatedAt:     now,
-		UpdatedAt:     now,
-		Model:         srcHeader.Model,
-		Provider:      srcHeader.Provider,
-		SystemPrompt:  srcHeader.SystemPrompt,
-		Cwd:           srcHeader.Cwd,
-		ParentSession: sourceID,
+	now := opts.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
 	}
+	path := PathToLeaf(entries, opts.LeafID)
+	newHeader := SessionHeader{
+		ID:               NewID(now),
+		CreatedAt:        now,
+		UpdatedAt:        now,
+		Model:            srcHeader.Model,
+		Provider:         srcHeader.Provider,
+		Name:             strings.TrimSpace(opts.Name),
+		Connection:       srcHeader.Connection,
+		BaseURL:          srcHeader.BaseURL,
+		Protocol:         srcHeader.Protocol,
+		ThinkingLevel:    srcHeader.ThinkingLevel,
+		SystemPrompt:     srcHeader.SystemPrompt,
+		Cwd:              srcHeader.Cwd,
+		ParentSession:    sourceID,
+		ContextFrom:      srcHeader.ContextFrom,
+		ContextWatermark: srcHeader.ContextWatermark,
+	}
+	leaf := ""
+	if len(path) > 0 {
+		leaf = path[len(path)-1].ID
+	}
+	newHeader.SetActiveLeaf(leaf)
 	if err := s.SaveEntries(newHeader, path); err != nil {
 		return SessionHeader{}, nil, err
 	}
 	return newHeader, path, nil
+}
+
+// Fork creates a new session whose contents are the linear path from the root
+// down to leafID in the source session, copied verbatim. The new session gets
+// a fresh id and records ParentSession = sourceID.
+func (s *Store) Fork(sourceID, leafID string, now time.Time) (SessionHeader, []Entry, error) {
+	return s.ForkWithOptions(sourceID, ForkOptions{LeafID: leafID, Now: now})
 }

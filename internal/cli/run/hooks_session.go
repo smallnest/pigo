@@ -37,10 +37,11 @@ func DispatchSessionStart(ctx context.Context, d *hooks.Dispatcher, cfg *runtime
 		return
 	}
 	dec := d.Dispatch(ctx, "SessionStart", "", hooks.HookInput{
-		EventType:  "SessionStart",
-		SessionID:  deps.SessionID,
-		ProjectDir: deps.ProjectDir,
-		Source:     source,
+		EventType:      "SessionStart",
+		SessionID:      deps.SessionID,
+		ProjectDir:     deps.ProjectDir,
+		TranscriptPath: deps.TranscriptPath,
+		Source:         source,
 	})
 	if dec.AdditionalContext != "" && cfg != nil {
 		if cfg.Reminders == nil {

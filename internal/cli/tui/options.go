@@ -17,9 +17,14 @@ type Options struct {
 	Model        string
 	ProviderName string
 	Provider     provider.Provider
-	BaseURL      string
-	APIKey       string
-	Protocol     string
+	// Connection is the named provider connection (if any) recorded on a fresh
+	// session header.
+	Connection string
+	BaseURL    string
+	APIKey     string
+	Protocol   string
+	// Name optionally names a fresh session (--name).
+	Name string
 	// Version is the running build version (main.version), shown in the startup
 	// banner. Empty or "dev"/"unknown" renders as-is with no update hint.
 	Version string

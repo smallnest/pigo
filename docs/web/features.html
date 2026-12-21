@@ -188,11 +188,15 @@ repo/backend/api/         # ← 在此运行 pigo，两份都会加载，api 最
            data-zh="<strong>默认安全：</strong>在你主动授信之前，指令文件与 hooks 都被视为不可信代码 —— 与 Claude Code 对工作区信任采用的威胁模型一致。"></div>
 
       <h2 id="sessions" data-en="Session resume, fork &amp; clone" data-zh="会话续跑、Fork 与 Clone"></h2>
-      <p data-en="Every session is persisted to disk as it runs — the full message history, tool calls, and results. Resume the most recent one with <code>-r</code>, or manage sessions live from the TUI: <code>/fork</code> branches a new line of work from the current point (the original stays intact), <code>/clone</code> duplicates a session, and <code>/tree</code> shows the branch structure so you can compare alternate approaches side by side."
-         data-zh="每个会话在运行时都会持久化到磁盘 —— 完整的消息历史、工具调用与结果。用 <code>-r</code> 续跑最近的会话，或在 TUI 中实时管理会话：<code>/fork</code> 从当前节点分叉出一条新的工作线（原会话保持不变），<code>/clone</code> 复制会话，<code>/tree</code> 展示分支结构，方便你并排比较不同方案。"></p>
-      <pre><code>pigo -r                # 续跑最近会话
-&gt; /fork                # 从当前节点分叉：试方案 A
-&gt; /tree                # 查看会话树
+      <p data-en="Every session is persisted to disk as it runs — full message history, tool calls, and results — and attributed to the project directory it ran in. Resume the current project's most recent session with <code>-c</code>, open a project-scoped picker with a bare <code>-r</code>, or resume by id, name, or transcript path. Name a session with <code>--name</code> and fork a copy with <code>--fork-session</code>. Inside the TUI/REPL, <code>/resume</code> switches sessions, <code>/rename</code> labels the current one, <code>/branch</code> copies the active branch into a new session (the original stays intact), and <code>/clear</code> saves the conversation before opening a blank one. <code>/fork</code>, <code>/clone</code>, and <code>/tree</code> manage the versioned branch tree so you can compare alternate approaches side by side. Resuming restores the saved model, provider connection, endpoint, protocol, and thinking level — explicit CLI flags always win."
+         data-zh="每个会话在运行时都会持久化到磁盘 —— 完整的消息历史、工具调用与结果，并归属到其运行所在的项目目录。用 <code>-c</code> 续跑当前项目最近的会话，用不带参数的 <code>-r</code> 打开项目内会话选择器，或按 id、名称、转录路径续跑。可用 <code>--name</code> 命名会话、用 <code>--fork-session</code> 复制出新会话。在 TUI/REPL 中，<code>/resume</code> 切换会话，<code>/rename</code> 设置名称，<code>/branch</code> 把当前分支复制到新会话（原会话保持不变），<code>/clear</code> 保存当前对话后再开启空白会话；<code>/fork</code>、<code>/clone</code> 与 <code>/tree</code> 管理带版本的会话树，方便并排比较不同方案。续跑会恢复保存的模型、Provider 连接、端点、协议与推理强度 —— 显式 CLI 参数始终优先。"></p>
+      <pre><code>pigo -c                    # 续跑当前项目最近会话
+pigo -r auth-refactor      # 按名称续跑
+pigo -r                    # 交互式选择项目内会话
+&gt; /rename auth-refactor    # 命名当前会话
+&gt; /branch try-interface    # 复制当前分支到新会话
+&gt; /tree                    # 查看会话树
+&gt; /clear                   # 保存当前会话并清空开始新会话
 ● main
 ├─ fork-a  尝试重构为接口
 └─ fork-b  尝试保留 switch ←</code></pre>

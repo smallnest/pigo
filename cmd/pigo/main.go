@@ -44,6 +44,7 @@ import (
 	"github.com/smallnest/pigo/internal/dream"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/selfupdate"
+	"github.com/smallnest/pigo/internal/session"
 	"github.com/smallnest/pigo/internal/webhook"
 )
 
@@ -86,6 +87,19 @@ type cliOptions struct {
 	githubWebhookRepo      string
 	resumeID               string
 	continueLast           bool
+	// resumePicker is true when --resume was passed without a value, selecting
+	// the interactive session picker.
+	resumePicker bool
+	// name optionally names the session created or resumed (--name). Resuming by
+	// a name later uses --resume <name>.
+	name string
+	// forkSession copies a resumed session into a new id instead of appending to
+	// the original (--fork-session, combined with --resume/--continue).
+	forkSession bool
+	// explicit records which flags were passed on the command line, so session
+	// runtime config can take precedence over config.toml but never over explicit
+	// CLI flags (CLI > resumed session > config.toml > defaults).
+	explicit map[string]bool
 	// approve grants the launch directory session-level trust up front (mirrors pi's
 	// --approve/-a): the first-launch trust prompt is skipped and side-effect
 	// tools (bash/write/edit) run without per-call confirmation for this run.
@@ -177,6 +191,78 @@ type cliOptions struct {
 	disallowedTools []string
 }
 
+// wasSet reports whether name was explicitly provided on the command line.
+func (o cliOptions) wasSet(name string) bool {
+	return o.explicit != nil && o.explicit[name]
+}
+
+// resumePickerSentinel is substituted for a bare --resume/-r so pflag (which
+// otherwise requires a value) preserves the "open the picker" intent.
+const resumePickerSentinel = "\x00pigo-resume-picker\x00"
+
+// preprocessResumeArgs rewrites a bare --resume/-r (at the end of argv or
+// followed by another flag) into --resume=<sentinel>, leaving --resume <value>
+// untouched so a session id, name, or path is consumed normally. It consults fs
+// so a value position belonging to another flag (e.g. -p --resume) is never
+// mistaken for the --resume option.
+func preprocessResumeArgs(fs *flag.FlagSet, args []string) []string {
+	out := make([]string, 0, len(args)+1)
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			out = append(out, args[i:]...)
+			break
+		}
+		if a == "-" || !strings.HasPrefix(a, "-") {
+			out = append(out, a)
+			continue
+		}
+		if strings.HasPrefix(a, "--") {
+			name := strings.TrimPrefix(a, "--")
+			hasValue := false
+			if eq := strings.IndexByte(name, '='); eq >= 0 {
+				name = name[:eq]
+				hasValue = true
+			}
+			f := fs.Lookup(name)
+			if f == nil {
+				out = append(out, a)
+				continue
+			}
+			if name == "resume" && !hasValue && (i+1 >= len(args) || strings.HasPrefix(args[i+1], "-")) {
+				out = append(out, "--resume="+resumePickerSentinel)
+				continue
+			}
+			out = append(out, a)
+			if f.NoOptDefVal == "" && !hasValue && i+1 < len(args) {
+				i++
+				out = append(out, args[i])
+			}
+			continue
+		}
+		if a == "-r" {
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				out = append(out, "--resume="+resumePickerSentinel)
+				continue
+			}
+			out = append(out, a, args[i+1])
+			i++
+			continue
+		}
+		// Other shorthand flags: when the first letter names a value-taking
+		// flag, skip its following value so it cannot be mistaken for --resume.
+		name := strings.TrimPrefix(a, "-")
+		out = append(out, a)
+		if len(name) == 1 {
+			if f := fs.ShorthandLookup(name); f != nil && f.NoOptDefVal == "" && i+1 < len(args) {
+				i++
+				out = append(out, args[i])
+			}
+		}
+	}
+	return out
+}
+
 func main() {
 	// Session subcommands (pigo session export|list, issue #570) dispatch early
 	// like the package-management ones: they are standalone actions that never
@@ -233,8 +319,10 @@ func main() {
 	flag.StringArrayVar(&opts.allowedTools, "allowed-tools", nil, "restrict the model to these tools (repeatable, comma-separated, case-insensitive); empty means no restriction and --disallowed-tools wins on conflict")
 	flag.StringArrayVar(&opts.disallowedTools, "disallowed-tools", nil, "remove these tools from the model's set (repeatable, comma-separated, case-insensitive); takes precedence over --allowed-tools")
 	flag.BoolVarP(&opts.listSessions, "list-sessions", "l", false, "list stored interactive sessions and exit")
-	flag.StringVarP(&opts.resumeID, "resume", "r", "", "resume the interactive session with this id")
-	flag.BoolVarP(&opts.continueLast, "continue", "c", false, "resume the most recent interactive session")
+	flag.StringVarP(&opts.resumeID, "resume", "r", "", "resume a session by id, name, or transcript path; bare --resume opens the session picker")
+	flag.BoolVarP(&opts.continueLast, "continue", "c", false, "resume the most recent session in the current project")
+	flag.StringVar(&opts.name, "name", "", "name this session (resume later with --resume <name>)")
+	flag.BoolVar(&opts.forkSession, "fork-session", false, "with --resume/--continue, copy the session to a new id and leave the original unchanged")
 	flag.BoolVarP(&opts.approve, "approve", "a", false, "trust the working directory for this run: skip the first-launch trust prompt and run side-effect tools without per-call confirmation")
 	flag.BoolVar(&opts.noSkills, "no-skills", false, "disable skill discovery (do not load skills under ~/.agents/skills as /skill-name commands)")
 	flag.BoolVar(&opts.noPromptTemplates, "no-prompt-templates", false, "disable prompt-template discovery (do not load ~/.pigo/{commands,prompts}, .pigo/prompts, config prompts, or --prompt-template); built-in slash commands are unaffected")
@@ -258,7 +346,19 @@ func main() {
 		flag.PrintDefaults()
 		cli.PrintProviderHelp(out)
 	}
-	flag.Parse()
+	if err := flag.CommandLine.Parse(preprocessResumeArgs(flag.CommandLine, os.Args[1:])); err != nil {
+		fmt.Fprintf(os.Stderr, "pigo: %v\n", err)
+		os.Exit(2)
+	}
+	opts.explicit = make(map[string]bool, 32)
+	flag.CommandLine.Visit(func(f *flag.Flag) { opts.explicit[f.Name] = true })
+	if opts.resumeID == resumePickerSentinel {
+		opts.resumeID = ""
+		opts.resumePicker = true
+	}
+	if opts.explicit["resume"] && opts.resumeID == "" {
+		opts.resumePicker = true
+	}
 
 	// --cwd switches the process working directory before anything cwd-derived is
 	// resolved (tool roots, trust, hooks, project config, git info). Doing it here
@@ -292,18 +392,7 @@ func main() {
 	// carries only a NAME; the literal secret lives in
 	// $PIGO_HOME/.credentials.yaml (0600). A missing reference warns rather
 	// than aborts — the provider may authenticate from the ambient environment.
-	if opts.credentialRef != "" && opts.apiKey == "" {
-		path := provider.CredentialFilePath()
-		if provider.CredentialFilePermissionsWarn(path) {
-			fmt.Fprintf(os.Stderr, "pigo: warning: %s is readable by group/other; chmod 600 recommended\n", path)
-		}
-		key, err := provider.ResolveCredentialReference(path, opts.credentialRef)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "pigo: credential %q: %v\n", opts.credentialRef, err)
-		} else {
-			opts.apiKey = key
-		}
-	}
+	resolveCredentialReference(&opts, os.Stderr)
 
 	// --version is a standalone action: print build metadata and exit.
 	if opts.showVersion {
@@ -489,6 +578,102 @@ func applyProviderConnection(opts *cliOptions, cfg config.FileConfig, changed fu
 	}
 }
 
+// resolveCredentialReference resolves opts.credentialRef into opts.apiKey when
+// no direct key is already present. The literal secret is read from
+// $PIGO_HOME/.credentials.yaml (0600); a missing reference warns rather than
+// aborting because the provider may still authenticate from the environment.
+func resolveCredentialReference(opts *cliOptions, errOut io.Writer) {
+	if opts.credentialRef == "" || opts.apiKey != "" {
+		return
+	}
+	path := provider.CredentialFilePath()
+	if provider.CredentialFilePermissionsWarn(path) {
+		fmt.Fprintf(errOut, "pigo: warning: %s is readable by group/other; chmod 600 recommended\n", path)
+	}
+	key, err := provider.ResolveCredentialReference(path, opts.credentialRef)
+	if err != nil {
+		fmt.Fprintf(errOut, "pigo: credential %q: %v\n", opts.credentialRef, err)
+		return
+	}
+	opts.apiKey = key
+}
+
+// sessionProvidesField reports whether a resumed session header carries a
+// non-empty value for a CLI flag name. It lets a resumed session override
+// config.toml for that field while still yielding to an explicit CLI flag.
+func sessionProvidesField(h session.SessionHeader, name string) bool {
+	switch name {
+	case "model":
+		return h.Model != ""
+	case "base-url":
+		return h.BaseURL != ""
+	case "protocol":
+		return h.Protocol != ""
+	case "provider":
+		return h.Provider != ""
+	case "connection":
+		return h.Connection != ""
+	case "thinking-level":
+		return h.ThinkingLevel != ""
+	default:
+		return false
+	}
+}
+
+// applyResumedSessionConfig overlays a resumed session's non-secret runtime
+// configuration onto opts for every field the user did not set explicitly on
+// the command line. Precedence is CLI flag > resumed session > config.toml >
+// built-in default. When the session names a connection that still exists in
+// config.toml, its profile is re-applied for credentials and model metadata
+// without overwriting fields the session already recorded.
+func applyResumedSessionConfig(opts *cliOptions, h session.SessionHeader) {
+	prevProvider := opts.provider
+	prevConnection := opts.connection
+
+	if h.Connection != "" && !opts.wasSet("connection") {
+		opts.connection = h.Connection
+	}
+	if h.BaseURL != "" && !opts.wasSet("base-url") {
+		opts.baseURL = h.BaseURL
+	}
+	if h.Protocol != "" && !opts.wasSet("protocol") {
+		opts.protocol = h.Protocol
+	}
+	if h.ThinkingLevel != "" && !opts.wasSet("thinking-level") {
+		opts.thinkingLevel = h.ThinkingLevel
+	}
+	if h.Model != "" && !opts.wasSet("model") {
+		opts.model = h.Model
+	}
+	if h.Provider != "" && !opts.wasSet("provider") && !opts.wasSet("connection") {
+		// A config.toml provider key belongs to the configured provider; do not
+		// carry it to a different resumed provider. A named session connection
+		// can re-supply credentials through its profile below.
+		if !opts.wasSet("api-key") && prevProvider != "" && h.Provider != prevProvider {
+			opts.apiKey = ""
+			opts.credentialRef = ""
+		}
+		// An explicit custom endpoint is defined by protocol + base URL; leave
+		// the provider empty so ResolveProvider takes the protocol branch instead
+		// of conflicting with a generic provider spec (e.g. openai/resp_api).
+		if h.Protocol != "" && h.BaseURL != "" {
+			opts.provider = ""
+		} else {
+			opts.provider = h.Provider
+		}
+	}
+	if opts.connection != "" && opts.connection != prevConnection && !opts.wasSet("connection") {
+		if cfg, err := config.LoadFileConfig(config.FileConfigPath()); err == nil {
+			applyProviderConnection(opts, cfg, func(name string) bool {
+				if opts.wasSet(name) {
+					return true
+				}
+				return sessionProvidesField(h, name)
+			})
+		}
+	}
+}
+
 // dispatch runs the resolved command and returns a process exit code, writing
 // diagnostics to errOut. It is the run-assembly seam: every path (list, REPL,
 // headless, subagent-rpc) is reached from here, so the CLI's behavior can be
@@ -526,19 +711,113 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 		return 0
 	}
 
-	// --continue resolves to the most recently updated session id.
+	if opts.forkSession && opts.resumeID == "" && !opts.continueLast && !opts.resumePicker {
+		fmt.Fprintln(errOut, "pigo: --fork-session requires --resume or --continue")
+		return 2
+	}
+
+	cwd, _ := os.Getwd()
+
+	// --continue resolves to the most recently updated session in the current
+	// project (unlike --resume <id>, which may reach any project).
 	resumeID := opts.resumeID
-	if opts.continueLast && resumeID == "" {
-		id, err := headless.MostRecentSessionID()
+	if opts.continueLast && resumeID == "" && !opts.resumePicker {
+		id, err := headless.MostRecentProjectSessionID(cwd)
 		if err != nil {
 			fmt.Fprintf(errOut, "pigo: %v\n", err)
 			return 1
 		}
 		if id == "" {
-			fmt.Fprintln(errOut, "pigo: no sessions to continue")
+			fmt.Fprintf(errOut, "pigo: no sessions to continue in this project (%s)\n", cwd)
 			return 1
 		}
 		resumeID = id
+	}
+
+	// Bare --resume opens an interactive picker over the current project's
+	// sessions (falling back to all sessions when the project has none).
+	if opts.resumePicker {
+		if !ui.StdinIsTerminal() || !ui.StdoutIsTerminal() {
+			fmt.Fprintln(errOut, "pigo: --resume needs a session id, name, or path when not interactive")
+			return 2
+		}
+		store, err := headless.SessionStore()
+		if err != nil {
+			fmt.Fprintf(errOut, "pigo: %v\n", err)
+			return 1
+		}
+		headers, err := store.ListForProject(cwd)
+		if err != nil {
+			fmt.Fprintf(errOut, "pigo: %v\n", err)
+			return 1
+		}
+		if len(headers) == 0 {
+			headers, err = store.List()
+			if err != nil {
+				fmt.Fprintf(errOut, "pigo: %v\n", err)
+				return 1
+			}
+		}
+		if len(headers) == 0 {
+			fmt.Fprintln(errOut, "pigo: no sessions to resume")
+			return 1
+		}
+		chosen, err := headless.PickSession(os.Stdin, out, headers)
+		if err != nil {
+			fmt.Fprintf(errOut, "pigo: %v\n", err)
+			return 2
+		}
+		resumeID = chosen.ID
+	}
+
+	// Resolve the resume target (id, name, or transcript path) and apply its
+	// non-secret runtime config before SetupEnv resolves the provider. Explicit
+	// CLI flags always win over the resumed session, which wins over config.toml.
+	if resumeID != "" {
+		target, err := headless.ResolveSessionRef(resumeID, cwd)
+		if err != nil {
+			fmt.Fprintf(errOut, "pigo: cannot resume %q: %v\n", resumeID, err)
+			return 1
+		}
+		applyResumedSessionConfig(&opts, target)
+		resolveCredentialReference(&opts, errOut)
+		opts.model = provider.CanonicalizeModel(opts.model)
+		resumeID = target.ID
+
+		store, err := headless.SessionStore()
+		if err != nil {
+			fmt.Fprintf(errOut, "pigo: %v\n", err)
+			return 1
+		}
+		if opts.forkSession {
+			res, err := store.LoadResumed(target.ID)
+			if err != nil {
+				fmt.Fprintf(errOut, "pigo: cannot fork session %s: %v\n", target.ID, err)
+				return 1
+			}
+			newHeader, path, err := store.ForkWithOptions(target.ID, session.ForkOptions{
+				LeafID: res.LeafID,
+				Name:   strings.TrimSpace(opts.name),
+				Now:    time.Now().UTC(),
+			})
+			if err != nil {
+				fmt.Fprintf(errOut, "pigo: fork failed: %v\n", err)
+				return 1
+			}
+			if newHeader.Name == "" {
+				if derived := session.DefaultBranchName(path); derived != "" {
+					if renamed, rerr := store.Rename(newHeader.ID, derived); rerr == nil {
+						newHeader = renamed
+					}
+				}
+			}
+			resumeID = newHeader.ID
+		} else if name := strings.TrimSpace(opts.name); name != "" && name != target.Name {
+			if _, err := store.Rename(target.ID, name); err != nil {
+				fmt.Fprintf(errOut, "pigo: rename failed: %v\n", err)
+				return 1
+			}
+		}
 	}
 
 	// No prompt + an interactive terminal → start the interactive UI. By default
@@ -578,9 +857,11 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 				Model:             opts.model,
 				ProviderName:      env.ProviderName,
 				Provider:          env.Provider,
+				Connection:        opts.connection,
 				BaseURL:           opts.baseURL,
 				APIKey:            opts.apiKey,
 				Protocol:          opts.protocol,
+				Name:              opts.name,
 				Version:           version,
 				ThinkingLevel:     thinking,
 				ContextWindow:     opts.contextWindow,
@@ -606,9 +887,11 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 			Model:             opts.model,
 			ProviderName:      env.ProviderName,
 			Provider:          env.Provider,
+			Connection:        opts.connection,
 			BaseURL:           opts.baseURL,
 			APIKey:            opts.apiKey,
 			Protocol:          opts.protocol,
+			Name:              opts.name,
 			ThinkingLevel:     thinking,
 			ContextWindow:     opts.contextWindow,
 			MaxOutputTokens:   opts.maxOutputTokens,
@@ -651,8 +934,12 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 		Mode:            mode,
 		Env:             env,
 		Prompt:          opts.prompt,
+		Name:            opts.name,
 		Model:           opts.model,
 		APIKey:          opts.apiKey,
+		Connection:      opts.connection,
+		BaseURL:         opts.baseURL,
+		Protocol:        opts.protocol,
 		ThinkingLevel:   opts.thinkingLevel,
 		ContextWindow:   opts.contextWindow,
 		MaxOutputTokens: opts.maxOutputTokens,

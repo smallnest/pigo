@@ -81,14 +81,23 @@ func (s *Store) Import(inPath string, now time.Time) (SessionHeader, []Entry, er
 		return SessionHeader{}, nil, err
 	}
 	newHeader := SessionHeader{
-		ID:            NewID(now),
-		CreatedAt:     now,
-		UpdatedAt:     now,
-		Model:         srcHeader.Model,
-		Provider:      srcHeader.Provider,
-		SystemPrompt:  srcHeader.SystemPrompt,
-		ParentSession: srcHeader.ID,
+		ID:               NewID(now),
+		CreatedAt:        now,
+		UpdatedAt:        now,
+		Model:            srcHeader.Model,
+		Provider:         srcHeader.Provider,
+		Name:             srcHeader.Name,
+		Connection:       srcHeader.Connection,
+		BaseURL:          srcHeader.BaseURL,
+		Protocol:         srcHeader.Protocol,
+		ThinkingLevel:    srcHeader.ThinkingLevel,
+		SystemPrompt:     srcHeader.SystemPrompt,
+		Cwd:              srcHeader.Cwd,
+		ParentSession:    srcHeader.ID,
+		ContextFrom:      srcHeader.ContextFrom,
+		ContextWatermark: srcHeader.ContextWatermark,
 	}
+	newHeader.SetActiveLeaf(ActiveLeafID(srcHeader, entries))
 	if err := s.SaveEntries(newHeader, entries); err != nil {
 		return SessionHeader{}, nil, err
 	}

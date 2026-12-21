@@ -362,8 +362,9 @@ func RegisterLiveCommands(reg *runtime.SlashRegistry, live *cli.LiveConfig, cred
 			return b.String()
 		},
 	})
-	// /exit, /quit, /compact, /fork, /clone, /tree, /export, /import, /copy,
-	// /session, /recap and /status are intercepted by the REPL loop before slash resolution
+	// /exit, /quit, /compact, /fork, /clone, /tree, /export, /import, /resume,
+	// /rename, /branch, /clear, /copy, /session, /recap and /status are intercepted
+	// by the REPL/TUI before slash resolution
 	// (they must return from the loop, run an agent stream, or read/swap the active
 	// session/leaf — none of which an Action closure can do). They are registered
 	// here only so /help lists them; their Action is never actually reached.
@@ -373,6 +374,10 @@ func RegisterLiveCommands(reg *runtime.SlashRegistry, live *cli.LiveConfig, cred
 		{"compact", "summarize and compact the conversation context now"},
 		{"fork", "branch from a historical message into a new session: /fork [n]"},
 		{"clone", "duplicate the current session into an independent branch"},
+		{"branch", "branch the current conversation into a new session: /branch [name]"},
+		{"resume", "switch to another session: /resume [n|id|name] [--all]"},
+		{"rename", "name the current session: /rename <name>"},
+		{"clear", "save this session and start fresh: /clear [name-for-old-session]"},
 		{"tree", "show the session branch tree; switch active branch: /tree [n]"},
 		{"rewind", "roll files and the conversation back to before an earlier turn: /rewind [n]"},
 		{"export", "export the session to a file: /export [path.jsonl|path.html]"},

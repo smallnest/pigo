@@ -5,6 +5,7 @@
 //
 //	pigo session export <id> [--format md|json|html] [--output path]
 //	                         [--no-redact] [--include-system-prompt]
+//	pigo session list [--all|--project]
 //
 // The Markdown format is the shareable default: credential-shaped strings are
 // redacted (default on) and the system prompt is dropped (opt-in with
@@ -17,6 +18,7 @@ package sessioncmd
 import (
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/smallnest/pigo/internal/cli/headless"
@@ -30,16 +32,40 @@ func Run(cmd string, args []string, out, errOut io.Writer) int {
 	case "export":
 		return runExport(args, out, errOut)
 	case "list":
-		return runList(out, errOut)
+		return runList(args, out, errOut)
 	default:
 		fmt.Fprintf(errOut, "pigo session: unknown command %q (want export or list)\n", cmd)
 		return 2
 	}
 }
 
-// runList mirrors pigo --list-sessions under the session subcommand.
-func runList(out, errOut io.Writer) int {
-	if err := headless.PrintSessions(out); err != nil {
+// runList lists stored sessions. --project restricts to the current working
+// directory's project; --all (the default) lists every project.
+func runList(args []string, out, errOut io.Writer) int {
+	project := false
+	for _, a := range args {
+		switch a {
+		case "--all":
+			project = false
+		case "--project":
+			project = true
+		default:
+			fmt.Fprintf(errOut, "pigo session list: unknown argument %q (want --all or --project)\n", a)
+			return 2
+		}
+	}
+	var err error
+	if project {
+		cwd, cwdErr := os.Getwd()
+		if cwdErr != nil {
+			fmt.Fprintf(errOut, "pigo session list: %v\n", cwdErr)
+			return 1
+		}
+		err = headless.PrintSessionsForProject(out, cwd)
+	} else {
+		err = headless.PrintSessions(out)
+	}
+	if err != nil {
 		fmt.Fprintf(errOut, "pigo session list: %v\n", err)
 		return 1
 	}
@@ -92,6 +118,10 @@ func runExport(args []string, out, errOut io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(errOut, "pigo session export: %v\n", err)
 		return 1
+	}
+	cwd, _ := os.Getwd()
+	if resolved, rerr := store.Resolve(id, cwd); rerr == nil {
+		id = resolved.ID
 	}
 
 	opts := session.ShareOptions{Redact: !noRedact, IncludeSystemPrompt: includeSys}

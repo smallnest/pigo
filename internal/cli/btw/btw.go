@@ -270,7 +270,7 @@ func chainBtwEvent(host cli.Host) func(agentcore.AgentEvent) {
 		return notifier
 	}
 	deps := host.HookDeps()
-	hookEvent := hooks.NewHookNotifier(d, deps.SessionID, deps.ProjectDir).Handle
+	hookEvent := hooks.NewHookNotifier(d, deps.SessionID, deps.ProjectDir, deps.TranscriptPath).Handle
 	if notifier == nil {
 		return hookEvent
 	}

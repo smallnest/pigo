@@ -941,6 +941,21 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 		m.relayout()
 		return m, nil
 	}
+	// /resume, /rename, /branch, and /clear switch or mutate the active session
+	// and reset per-session view state — operations a string→string Action
+	// closure cannot perform.
+	if line == "/resume" || strings.HasPrefix(line, "/resume ") {
+		return m.runResumeCommand(line)
+	}
+	if line == "/rename" || strings.HasPrefix(line, "/rename ") {
+		return m.runRenameCommand(line)
+	}
+	if line == "/branch" || strings.HasPrefix(line, "/branch ") {
+		return m.runBranchCommand(line)
+	}
+	if line == "/clear" || strings.HasPrefix(line, "/clear ") {
+		return m.runClearCommand(line)
+	}
 	// /recap is intercepted before registry resolution (like /session): it reads
 	// the live conversation and runs an isolated request without mutating or
 	// persisting the session.

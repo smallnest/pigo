@@ -30,6 +30,17 @@ func StdoutIsTerminal() bool {
 	return fi.Mode()&os.ModeCharDevice != 0
 }
 
+// StdinIsTerminal reports whether stdin is an interactive terminal. It gates
+// prompts that need a user choice (for example the --resume session picker) so
+// pipeline/CI invocations fail with a usage error instead of blocking.
+func StdinIsTerminal() bool {
+	fi, err := os.Stdin.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeCharDevice != 0
+}
+
 // Enabled reports whether ANSI color should be emitted. Color is on only when
 // stdout is an interactive terminal and NO_COLOR is unset (mirrors the
 // https://no-color.org convention). This keeps piped/redirected output and CI

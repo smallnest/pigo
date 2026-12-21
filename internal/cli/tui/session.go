@@ -16,6 +16,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -87,6 +88,10 @@ type runSession struct {
 	// onEvent is the observer chain delivered to every run: the plugin notifier
 	// (US-017) with the SessionEnd/PreCompact hook notifier chained after it.
 	onEvent func(agentcore.AgentEvent)
+	// pluginOnEvent is the plugin-only part of onEvent, retained so a session
+	// switch can rebuild the chain with a new hook notifier bound to the new
+	// session id and transcript path.
+	pluginOnEvent func(agentcore.AgentEvent)
 
 	// curLeaf is the id of the on-disk entry the next turn descends from; persisted
 	// is the number of agentCtx.Messages already written. persist() appends only
@@ -153,24 +158,25 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		curLeaf  string
 	)
 	if opts.ResumeID != "" {
-		h, entries, err := store.LoadEntries(opts.ResumeID)
+		res, err := store.LoadResumed(opts.ResumeID)
 		if err != nil {
 			return nil, nil, err
 		}
-		msgs := make(agentcore.MessageList, len(entries))
-		for i, e := range entries {
-			msgs[i] = e.Message
+		header = res.Header
+		if opts.Name != "" && opts.Name != header.Name {
+			renamed, rerr := store.Rename(header.ID, opts.Name)
+			if rerr != nil {
+				return nil, nil, rerr
+			}
+			header = renamed
 		}
-		if len(entries) > 0 {
-			curLeaf = entries[len(entries)-1].ID
-		}
-		header = h
-		sysPrompt := h.SystemPrompt
+		curLeaf = res.LeafID
+		sysPrompt := header.SystemPrompt
 		if sysPrompt == "" {
 			sysPrompt = opts.SysPrompt
 		}
-		agentCtx = &agentcore.AgentContext{SystemPrompt: sysPrompt, Messages: msgs, Tools: opts.Tools}
-		history = msgs
+		agentCtx = &agentcore.AgentContext{SystemPrompt: sysPrompt, Messages: res.Messages, Tools: opts.Tools}
+		history = res.Messages
 	} else {
 		agentCtx = &agentcore.AgentContext{SystemPrompt: opts.SysPrompt, Tools: opts.Tools}
 		// Stamp the launch directory onto a fresh session (#526/#524) so the
@@ -178,13 +184,18 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		// under the right scope, mirroring headless/REPL. An unresolvable cwd
 		// yields "" (session stays unattributed) rather than aborting.
 		header = session.SessionHeader{
-			ID:           session.NewID(now),
-			CreatedAt:    now,
-			UpdatedAt:    now,
-			Model:        opts.Model,
-			Provider:     opts.ProviderName,
-			SystemPrompt: opts.SysPrompt,
-			Cwd:          cwd,
+			ID:            session.NewID(now),
+			CreatedAt:     now,
+			UpdatedAt:     now,
+			Name:          strings.TrimSpace(opts.Name),
+			Model:         opts.Model,
+			Provider:      opts.ProviderName,
+			Connection:    opts.Connection,
+			BaseURL:       opts.BaseURL,
+			Protocol:      opts.Protocol,
+			ThinkingLevel: string(opts.ThinkingLevel),
+			SystemPrompt:  opts.SysPrompt,
+			Cwd:           cwd,
 		}
 	}
 
@@ -192,6 +203,7 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		Model:         opts.Model,
 		ProviderName:  opts.ProviderName,
 		Provider:      opts.Provider,
+		Connection:    opts.Connection,
 		BaseURL:       opts.BaseURL,
 		Protocol:      opts.Protocol,
 		ThinkingLevel: opts.ThinkingLevel,
@@ -203,6 +215,10 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		}(),
 		MaxOutputTokens: opts.MaxOutputTokens,
 		ServiceTier:     opts.ServiceTier,
+	}
+	if opts.ResumeID != "" {
+		cli.ApplySessionDefaults(live, header)
+		creds.SetOverride(live.ProviderName, opts.APIKey)
 	}
 
 	// Project trust (US-018, #134): load the persisted trust store for the
@@ -247,12 +263,14 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 	// --approve (Options.Approve) or the shared trust store; project-layer hooks
 	// only apply when trusted (FR-14). A malformed hook layer disables hooks with a
 	// warning rather than failing the TUI launch.
-	s.hookDeps = run.HookDeps{SessionID: header.ID, ProjectDir: cwd, WarnLog: os.Stderr}
+	transcriptPath, _ := store.Path(header.ID)
+	s.hookDeps = run.HookDeps{SessionID: header.ID, ProjectDir: cwd, TranscriptPath: transcriptPath, WarnLog: os.Stderr}
 	trusted := opts.Approve || (mgr != nil && mgr.IsTrusted(cwd))
 	var baseOnEvent func(agentcore.AgentEvent)
 	if n := plugin.NewEventNotifier(opts.Plugins, os.Stderr); n != nil {
 		baseOnEvent = n.Handle
 	}
+	s.pluginOnEvent = baseOnEvent
 	if set, err := run.ResolveHookSet(cwd, trusted); err != nil {
 		fmt.Fprintf(os.Stderr, "pigo: hooks disabled: %v\n", err)
 		s.onEvent = baseOnEvent
@@ -264,12 +282,54 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		ssCfg := runtime.RunConfig{Reminders: s.reminders}
 		run.DispatchSessionStart(context.Background(), d, &ssCfg, s.hookDeps, sessionStartSource(opts))
 		s.reminders = ssCfg.Reminders
-		n := hooks.NewHookNotifier(d, s.hookDeps.SessionID, s.hookDeps.ProjectDir)
+		n := hooks.NewHookNotifier(d, s.hookDeps.SessionID, s.hookDeps.ProjectDir, s.hookDeps.TranscriptPath)
 		s.onEvent = chainTUIEvent(baseOnEvent, n.Handle)
 	} else {
 		s.onEvent = baseOnEvent
 	}
 	return s, history, nil
+}
+
+// bindHookSession rebinds the hook deps and event observer chain to a session
+// after a switch, so later runs carry the new session id and transcript path.
+func (s *runSession) bindHookSession(id string) {
+	s.hookDeps.SessionID = id
+	if p, err := s.store.Path(id); err == nil {
+		s.hookDeps.TranscriptPath = p
+	} else {
+		s.hookDeps.TranscriptPath = ""
+	}
+	if s.dispatcher != nil {
+		n := hooks.NewHookNotifier(s.dispatcher, s.hookDeps.SessionID, s.hookDeps.ProjectDir, s.hookDeps.TranscriptPath)
+		s.onEvent = chainTUIEvent(s.pluginOnEvent, n.Handle)
+	} else {
+		s.onEvent = s.pluginOnEvent
+	}
+}
+
+// switchResumed swaps the run session onto an already-loaded resumed state,
+// updating header, context, active leaf, runtime config, hook binding, and
+// per-session telemetry. It returns an error without mutating state if the
+// restored runtime config cannot be resolved.
+func (s *runSession) switchResumed(res session.Resumed) error {
+	if err := cli.RestoreSessionRuntime(s.live, res.Header, nil); err != nil {
+		return err
+	}
+	s.header = res.Header
+	s.agentCtx.Messages = res.Messages
+	if res.Header.SystemPrompt != "" {
+		s.agentCtx.SystemPrompt = res.Header.SystemPrompt
+	}
+	s.curLeaf = res.LeafID
+	s.persisted = len(res.Messages)
+	s.compacted = false
+	s.bindHookSession(res.Header.ID)
+	s.lastBtw = nil
+	s.lastBtwBase = 0
+	if s.telemetry != nil {
+		s.telemetry.Reset()
+	}
+	return nil
 }
 
 // sessionStartSource maps the resolved run options to the SessionStart source
@@ -472,8 +532,7 @@ func (s *runSession) persist() error {
 	// /compact handling.
 	if s.compacted || s.persisted > len(s.agentCtx.Messages) {
 		s.header.UpdatedAt = time.Now().UTC()
-		s.header.Model = s.live.Model
-		s.header.Provider = s.live.ProviderName
+		cli.StampRuntimeConfig(&s.header, s.live)
 		if err := s.store.Save(s.header, s.agentCtx.Messages); err != nil {
 			return err
 		}
@@ -490,8 +549,7 @@ func (s *runSession) persist() error {
 		return nil
 	}
 	s.header.UpdatedAt = time.Now().UTC()
-	s.header.Model = s.live.Model
-	s.header.Provider = s.live.ProviderName
+	cli.StampRuntimeConfig(&s.header, s.live)
 	leaf, err := s.store.AppendBranch(s.header, s.curLeaf, tail)
 	if err != nil {
 		return err

@@ -14,10 +14,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	flag "github.com/spf13/pflag"
 
 	"github.com/smallnest/pigo/internal/cli/config"
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/provider"
+	"github.com/smallnest/pigo/internal/session"
 )
 
 // --- dispatch seam ---
@@ -78,6 +82,162 @@ func TestDispatchBadOutputFormat(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "yaml") {
 		t.Errorf("errOut = %q, want it to name the bad format", errOut.String())
+	}
+}
+
+func TestDispatchForkSessionRequiresResumeTarget(t *testing.T) {
+	var out, errOut bytes.Buffer
+	code := dispatch(context.Background(), cliOptions{forkSession: true, prompt: "hi"}, &out, &errOut)
+	if code != 2 {
+		t.Fatalf("exit code = %d, want 2", code)
+	}
+	if !strings.Contains(errOut.String(), "--fork-session requires --resume or --continue") {
+		t.Errorf("errOut = %q", errOut.String())
+	}
+}
+
+func TestDispatchResumeUnknownSessionFailsCleanly(t *testing.T) {
+	t.Setenv("PIGO_HOME", t.TempDir())
+	var out, errOut bytes.Buffer
+	code := dispatch(context.Background(), cliOptions{resumeID: "does-not-exist", prompt: "hi"}, &out, &errOut)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1 (errOut=%q)", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "cannot resume") {
+		t.Errorf("errOut = %q, want a resume diagnostic", errOut.String())
+	}
+}
+
+func TestDispatchListSessionsShowsNameAndModel(t *testing.T) {
+	t.Setenv("PIGO_HOME", t.TempDir())
+	store, err := session.NewStore(filepath.Join(os.Getenv("PIGO_HOME"), "sessions"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	h := session.SessionHeader{
+		ID: "s1", Name: "auth-refactor", Model: "claude-sonnet", Provider: "anthropic",
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.Save(h, nil); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	var out, errOut bytes.Buffer
+	code := dispatch(context.Background(), cliOptions{listSessions: true}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("exit code = %d, errOut=%q", code, errOut.String())
+	}
+	for _, want := range []string{"auth-refactor (s1)", "claude-sonnet (anthropic)"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("listing missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestPreprocessResumeArgs(t *testing.T) {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	var resume, prompt, model string
+	var approve bool
+	fs.StringVarP(&resume, "resume", "r", "", "")
+	fs.StringVarP(&prompt, "print", "p", "", "")
+	fs.StringVarP(&model, "model", "m", "", "")
+	fs.BoolVarP(&approve, "approve", "a", false, "")
+
+	sentinel := "--resume=" + resumePickerSentinel
+	tests := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{name: "bare resume at end", args: []string{"--resume"}, want: []string{sentinel}},
+		{name: "bare shorthand at end", args: []string{"-r"}, want: []string{sentinel}},
+		{name: "resume before flag", args: []string{"--resume", "--approve"}, want: []string{sentinel, "--approve"}},
+		{name: "resume with value", args: []string{"--resume", "auth"}, want: []string{"--resume", "auth"}},
+		{name: "resume equals value", args: []string{"--resume=auth"}, want: []string{"--resume=auth"}},
+		{name: "shorthand with value", args: []string{"-r", "auth"}, want: []string{"-r", "auth"}},
+		{name: "resume as prompt value", args: []string{"-p", "--resume"}, want: []string{"-p", "--resume"}},
+		{name: "resume as long flag value", args: []string{"--print", "--resume"}, want: []string{"--print", "--resume"}},
+		{name: "double dash stops scanning", args: []string{"--", "--resume"}, want: []string{"--", "--resume"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := preprocessResumeArgs(fs, tt.args)
+			if strings.Join(got, "\x1f") != strings.Join(tt.want, "\x1f") {
+				t.Errorf("preprocessResumeArgs(%v) = %v, want %v", tt.args, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestApplyResumedSessionConfigPrecedence(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	// CLI --model wins; session values fill the unset fields over defaults.
+	opts := cliOptions{
+		model:    "cli-model",
+		explicit: map[string]bool{"model": true},
+	}
+	h := session.SessionHeader{
+		Model:         "session-model",
+		Provider:      "anthropic",
+		Connection:    "work",
+		BaseURL:       "https://session.example",
+		ThinkingLevel: "high",
+	}
+	applyResumedSessionConfig(&opts, h)
+	if opts.model != "cli-model" {
+		t.Errorf("model = %q, want explicit CLI model to win", opts.model)
+	}
+	if opts.provider != "anthropic" || opts.baseURL != "https://session.example" ||
+		opts.thinkingLevel != "high" || opts.connection != "work" {
+		t.Errorf("session fields not restored: %+v", opts)
+	}
+}
+
+func TestApplyResumedSessionConfigCustomProtocolBeatsProviderName(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	opts := cliOptions{model: "openrouter/free", provider: "openrouter"}
+	h := session.SessionHeader{
+		Model:    "gpt-5",
+		Provider: "openai",
+		BaseURL:  "https://custom.example/v1",
+		Protocol: "openai/resp_api",
+	}
+	applyResumedSessionConfig(&opts, h)
+	if opts.provider != "" {
+		t.Errorf("provider = %q, want empty so the protocol branch resolves the custom endpoint", opts.provider)
+	}
+	if opts.protocol != "openai/resp_api" || opts.baseURL != "https://custom.example/v1" {
+		t.Errorf("custom endpoint not restored: %+v", opts)
+	}
+}
+
+func TestApplyResumedSessionConfigReappliesConnectionProfile(t *testing.T) {
+	cfgHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	dir := filepath.Join(cfgHome, "pigo")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `[connections.work]
+provider = "deepseek"
+model = "deepseek-chat"
+base_url = "https://work.example/v1"
+protocol = "openai/resp_api"
+api_key = "sk-work"
+`
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := cliOptions{model: "openrouter/free", explicit: map[string]bool{}}
+	h := session.SessionHeader{
+		Model:      "deepseek-chat",
+		Provider:   "deepseek",
+		Connection: "work",
+	}
+	applyResumedSessionConfig(&opts, h)
+	if opts.connection != "work" || opts.apiKey != "sk-work" || opts.baseURL != "https://work.example/v1" ||
+		opts.protocol != "openai/resp_api" || opts.provider != "deepseek" {
+		t.Errorf("connection profile not restored: %+v", opts)
 	}
 }
 

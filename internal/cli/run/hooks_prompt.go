@@ -37,10 +37,11 @@ func DispatchUserPromptSubmit(ctx context.Context, d *hooks.Dispatcher, cfg *run
 		return false, ""
 	}
 	dec := d.Dispatch(ctx, "UserPromptSubmit", "", hooks.HookInput{
-		EventType:  "UserPromptSubmit",
-		SessionID:  deps.SessionID,
-		ProjectDir: deps.ProjectDir,
-		Prompt:     prompt,
+		EventType:      "UserPromptSubmit",
+		SessionID:      deps.SessionID,
+		ProjectDir:     deps.ProjectDir,
+		TranscriptPath: deps.TranscriptPath,
+		Prompt:         prompt,
 	})
 	if dec.Block {
 		return true, hookReason(dec.Reason, "UserPromptSubmit")

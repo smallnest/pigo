@@ -31,8 +31,12 @@ type RunParams struct {
 	Mode            runtime.HeadlessMode
 	Env             run.Env
 	Prompt          string
+	Name            string
 	Model           string
 	APIKey          string
+	Connection      string
+	BaseURL         string
+	Protocol        string
 	ThinkingLevel   string
 	ContextWindow   int
 	MaxOutputTokens int
@@ -60,11 +64,30 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 		return 1
 	}
 
+	// Resolve the effective reasoning-effort level through the layered config
+	// chain (default < global < project < env < --thinking-level flag) before
+	// opening the session so the resolved level is recorded on the header.
+	thinking, err := run.ResolveThinkingLevel(p.ThinkingLevel)
+	if err != nil {
+		fmt.Fprintf(errOut, "pigo: %v\n", err)
+		return 2
+	}
+
 	// Back the headless run with a session so its id appears in the first
 	// stream-json event and the run can be resumed with --resume/--continue,
 	// matching the interactive REPL and pi/Claude Code. A resumed session seeds
 	// its prior messages ahead of the new prompt.
-	priorMsgs, hs, err := openHeadlessSession(p.ResumeID, p.Model, env.ProviderName, env.SysPrompt)
+	priorMsgs, hs, err := openHeadlessSessionWithConfig(sessionOpenConfig{
+		ResumeID:      p.ResumeID,
+		Name:          p.Name,
+		Model:         p.Model,
+		ProviderName:  env.ProviderName,
+		Connection:    p.Connection,
+		BaseURL:       p.BaseURL,
+		Protocol:      p.Protocol,
+		ThinkingLevel: string(thinking),
+		SystemPrompt:  env.SysPrompt,
+	})
 	if err != nil {
 		fmt.Fprintf(errOut, "pigo: %v\n", err)
 		return 1
@@ -74,14 +97,6 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 		SystemPrompt: hs.header.SystemPrompt,
 		Messages:     messages,
 		Tools:        env.Tools,
-	}
-
-	// Resolve the effective reasoning-effort level through the layered config
-	// chain (default < global < project < env < --thinking-level flag).
-	thinking, err := run.ResolveThinkingLevel(p.ThinkingLevel)
-	if err != nil {
-		fmt.Fprintf(errOut, "pigo: %v\n", err)
-		return 2
 	}
 
 	// Resolve the API key by provider name from the environment (never logged).
@@ -119,7 +134,8 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 		fmt.Fprintf(errOut, "pigo: %v\n", herr)
 		return 2
 	}
-	hookDeps := run.HookDeps{SessionID: hs.header.ID, ProjectDir: env.Cwd, WarnLog: errOut}
+	transcriptPath, _ := hs.store.Path(hs.header.ID)
+	hookDeps := run.HookDeps{SessionID: hs.header.ID, ProjectDir: env.Cwd, TranscriptPath: transcriptPath, WarnLog: errOut}
 	// Deliver agent lifecycle events to any subscribed plugin (US-017, #133).
 	// NewEventNotifier returns nil when no plugin subscribes, so the base handler
 	// stays nil in the common no-plugin case.

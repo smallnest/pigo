@@ -42,7 +42,8 @@ func TestHookInputNoSecretFields(t *testing.T) {
 	// struct is a whitelist, so marshaling can only emit its declared fields.
 	in := HookInput{
 		EventType: "PreToolUse", SessionID: "s", ProjectDir: "/p", ToolName: "bash",
-		ToolInput: json.RawMessage(`{"cmd":"ls"}`), Prompt: "hi", Message: "m",
+		TranscriptPath: "/tmp/pigo-sessions/s.jsonl",
+		ToolInput:      json.RawMessage(`{"cmd":"ls"}`), Prompt: "hi", Message: "m",
 	}
 	data, err := json.Marshal(in)
 	if err != nil {

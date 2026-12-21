@@ -12,6 +12,17 @@ interactive REPL/TUI.
 ## [Unreleased]
 
 ### Added
+- **Claude Code-style session management**: sessions are attributed to their
+  project (`sha256(abs cwd)` project id, shared with memory/dream), named with
+  `--name`, and resumed by id, name, or transcript path. A bare `--resume`
+  opens a project-scoped picker; `--continue` resumes the current project's
+  most recent session; `--fork-session` copies a resumed conversation to a new
+  id without touching the original. Session headers persist the name,
+  connection, base URL, protocol, thinking level, system prompt, and active
+  leaf, and resume restores non-secret runtime config with precedence
+  CLI > session > `config.toml` > defaults. REPL and TUI gain `/resume`,
+  `/rename`, `/branch`, and `/clear`; switching resets per-session view state.
+  Hook payloads now include `transcript_path` for every event.
 - **Tool-level admission control**: `--allowed-tools` / `--disallowed-tools`
   (repeatable, comma-separated, case-insensitive) narrow the tool set handed to
   the model, filling the gap between the full set and `--no-tools`. Deny wins

@@ -26,9 +26,10 @@ import (
 // and the writer that receives isolation warnings. WarnLog may be nil (defaults
 // to os.Stderr), matching the plugin.EventNotifier convention.
 type HookDeps struct {
-	SessionID  string
-	ProjectDir string
-	WarnLog    io.Writer
+	SessionID      string
+	ProjectDir     string
+	TranscriptPath string
+	WarnLog        io.Writer
 }
 
 // InstallHooks builds the Dispatcher for a run from the resolved hook set and
@@ -97,11 +98,12 @@ func InstallSeams(cfg *runtime.RunConfig, d *hooks.Dispatcher, deps HookDeps) {
 func preToolCallHook(d *hooks.Dispatcher, deps HookDeps) agentcore.BeforeToolCallFunc {
 	return func(ctx context.Context, call agentcore.AgentToolCall) *agentcore.BeforeToolCallDecision {
 		dec := d.Dispatch(ctx, hooks.EventPreToolUse, call.Name, hooks.HookInput{
-			EventType:  hooks.EventPreToolUse,
-			SessionID:  deps.SessionID,
-			ProjectDir: deps.ProjectDir,
-			ToolName:   call.Name,
-			ToolInput:  call.Arguments,
+			EventType:      hooks.EventPreToolUse,
+			SessionID:      deps.SessionID,
+			ProjectDir:     deps.ProjectDir,
+			TranscriptPath: deps.TranscriptPath,
+			ToolName:       call.Name,
+			ToolInput:      call.Arguments,
 		})
 		if dec.Block {
 			content := agentcore.ContentList{agentcore.NewTextContent(hookReason(dec.Reason, call.Name))}
@@ -126,12 +128,13 @@ func postToolCallHook(d *hooks.Dispatcher, deps HookDeps) agentcore.AfterToolCal
 			resp = b
 		}
 		dec := d.Dispatch(ctx, "PostToolUse", call.Name, hooks.HookInput{
-			EventType:    "PostToolUse",
-			SessionID:    deps.SessionID,
-			ProjectDir:   deps.ProjectDir,
-			ToolName:     call.Name,
-			ToolInput:    call.Arguments,
-			ToolResponse: resp,
+			EventType:      "PostToolUse",
+			SessionID:      deps.SessionID,
+			ProjectDir:     deps.ProjectDir,
+			TranscriptPath: deps.TranscriptPath,
+			ToolName:       call.Name,
+			ToolInput:      call.Arguments,
+			ToolResponse:   resp,
 		})
 		feedback := joinHookText(dec.Reason, dec.AdditionalContext)
 		if feedback == "" {

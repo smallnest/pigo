@@ -45,10 +45,11 @@ func stopHook(d *hooks.Dispatcher, deps HookDeps, event string, maxBlocks int) f
 	consecutive := 0
 	return func(ctx context.Context, _ *agentcore.AgentContext) *runtime.StopDecision {
 		dec := d.Dispatch(ctx, event, "", hooks.HookInput{
-			EventType:  event,
-			SessionID:  deps.SessionID,
-			ProjectDir: deps.ProjectDir,
-			StopReason: "end_turn",
+			EventType:      event,
+			SessionID:      deps.SessionID,
+			ProjectDir:     deps.ProjectDir,
+			TranscriptPath: deps.TranscriptPath,
+			StopReason:     "end_turn",
 		})
 		if !dec.Block {
 			consecutive = 0

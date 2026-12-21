@@ -9,10 +9,12 @@
 package cli
 
 import (
+	"os"
 	"time"
 
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/provider"
+	"github.com/smallnest/pigo/internal/session"
 )
 
 // LiveConfig is the mutable run configuration a control command may change
@@ -21,6 +23,7 @@ type LiveConfig struct {
 	Model        string
 	ProviderName string
 	Provider     provider.Provider
+	Connection   string
 	BaseURL      string
 	Protocol     string
 	// ThinkingLevel is the reasoning-effort level applied to each turn. It is
@@ -42,6 +45,99 @@ type LiveConfig struct {
 	// successful fetch; never persisted.
 	FetchedModels []string
 	FetchedAt     time.Time
+}
+
+// ApplySessionDefaults fills runtime fields that are still empty from a resumed
+// session header and resolves a provider best-effort when the caller did not
+// supply one. It is the fallback for embedders that open a session directly,
+// without going through cmd/pigo's flag/session precedence resolution; explicit
+// non-empty live fields always win.
+func ApplySessionDefaults(live *LiveConfig, h session.SessionHeader) {
+	if live == nil {
+		return
+	}
+	if live.Model == "" {
+		live.Model = h.Model
+	}
+	if live.ProviderName == "" {
+		live.ProviderName = h.Provider
+	}
+	if live.Connection == "" {
+		live.Connection = h.Connection
+	}
+	if live.BaseURL == "" {
+		live.BaseURL = h.BaseURL
+	}
+	if live.Protocol == "" {
+		live.Protocol = h.Protocol
+	}
+	if live.ThinkingLevel == "" && h.ThinkingLevel != "" {
+		live.ThinkingLevel = agentcore.ThinkingLevel(h.ThinkingLevel)
+	}
+	if live.Provider != nil || live.Model == "" {
+		return
+	}
+	providerName := live.ProviderName
+	if live.Protocol != "" && live.BaseURL != "" {
+		providerName = ""
+	}
+	if prov, resolved, err := provider.ResolveProvider(live.Model, live.BaseURL, live.Protocol, providerName, os.Getenv); err == nil {
+		live.Provider = prov
+		live.ProviderName = resolved
+	}
+}
+
+// RestoreSessionRuntime copies a resumed session's non-secret runtime
+// configuration onto live and rebuilds the provider transport when it changed.
+// Explicit custom endpoints (protocol + base URL both set) are resolved by
+// protocol rather than by the recorded provider name, because a protocol
+// selector like openai/resp_api resolves to the generic "openai" driver and
+// would otherwise conflict with the openai registry spec's Chat Completions
+// protocol on resume.
+func RestoreSessionRuntime(live *LiveConfig, h session.SessionHeader, env func(string) string) error {
+	if live == nil {
+		return nil
+	}
+	changed := false
+	if h.Model != "" && h.Model != live.Model {
+		live.Model = h.Model
+		changed = true
+	}
+	if h.BaseURL != "" && h.BaseURL != live.BaseURL {
+		live.BaseURL = h.BaseURL
+		changed = true
+	}
+	if h.Protocol != "" && h.Protocol != live.Protocol {
+		live.Protocol = h.Protocol
+		changed = true
+	}
+	if h.Provider != "" && h.Provider != live.ProviderName {
+		live.ProviderName = h.Provider
+		changed = true
+	}
+	if h.ThinkingLevel != "" {
+		if lvl := agentcore.ThinkingLevel(h.ThinkingLevel); lvl != live.ThinkingLevel {
+			live.ThinkingLevel = lvl
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	if env == nil {
+		env = os.Getenv
+	}
+	providerName := live.ProviderName
+	if live.Protocol != "" && live.BaseURL != "" {
+		providerName = ""
+	}
+	prov, resolved, err := provider.ResolveProvider(live.Model, live.BaseURL, live.Protocol, providerName, env)
+	if err != nil {
+		return err
+	}
+	live.Provider = prov
+	live.ProviderName = resolved
+	return nil
 }
 
 // DefaultContextWindow is the fallback context-token budget used when a model's

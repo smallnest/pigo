@@ -92,6 +92,30 @@ func TestNotification(t *testing.T) {
 	}
 }
 
+// TestTranscriptPathOnObserverEvents verifies the transcript_path field is
+// carried on SessionEnd/PreCompact/Notification payloads so hooks can locate
+// the session's JSONL file.
+func TestTranscriptPathOnObserverEvents(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "capture.json")
+	set := HookSet{
+		"SessionEnd":   {{Matcher: "*", Hooks: []HookConfig{{Command: "cat >> " + out}}}},
+		"PreCompact":   {{Matcher: "*", Hooks: []HookConfig{{Command: "cat >> " + out}}}},
+		"Notification": {{Matcher: "*", Hooks: []HookConfig{{Command: "cat >> " + out}}}},
+	}
+	d := NewDispatcher(set, dir, nil)
+	n := NewHookNotifier(d, "sess-2", dir, "/tmp/pigo-sessions/sess-2.jsonl")
+	n.Handle(agentcore.AgentEndEvent{Messages: []agentcore.AgentMessage{
+		agentcore.AssistantMessage{RoleField: agentcore.RoleAssistant, StopReason: agentcore.StopReasonEndTurn},
+	}})
+	n.Handle(agentcore.CompactionEvent{Reason: "threshold"})
+	n.Notify("hello")
+	got := readCapture(t, out)
+	if strings.Count(got, `"transcript_path":"/tmp/pigo-sessions/sess-2.jsonl"`) != 3 {
+		t.Fatalf("transcript_path missing from observer payloads:\n%s", got)
+	}
+}
+
 // TestNotifierNilSafe: a nil dispatcher yields a nil notifier whose methods are
 // safe no-ops; an empty Notify message is dropped.
 func TestNotifierNilSafe(t *testing.T) {

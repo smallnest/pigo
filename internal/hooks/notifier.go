@@ -28,19 +28,25 @@ import (
 // merged decision is intentionally discarded — these events have no in-flight
 // action to veto.
 type HookNotifier struct {
-	d          *Dispatcher
-	sessionID  string
-	projectDir string
+	d              *Dispatcher
+	sessionID      string
+	projectDir     string
+	transcriptPath string
 }
 
 // NewHookNotifier returns a notifier over d, or nil when d is nil (no hooks) so
 // the caller can skip the OnEvent wiring entirely. sessionID and projectDir
-// populate every emitted HookInput.
-func NewHookNotifier(d *Dispatcher, sessionID, projectDir string) *HookNotifier {
+// populate every emitted HookInput; the optional transcriptPath is the session
+// JSONL file path.
+func NewHookNotifier(d *Dispatcher, sessionID, projectDir string, transcriptPath ...string) *HookNotifier {
 	if d == nil {
 		return nil
 	}
-	return &HookNotifier{d: d, sessionID: sessionID, projectDir: projectDir}
+	path := ""
+	if len(transcriptPath) > 0 {
+		path = transcriptPath[0]
+	}
+	return &HookNotifier{d: d, sessionID: sessionID, projectDir: projectDir, transcriptPath: path}
 }
 
 // Handle maps an observed event to its observer hook and fires it. Events with
@@ -53,17 +59,19 @@ func (n *HookNotifier) Handle(ev agentcore.AgentEvent) {
 	switch e := ev.(type) {
 	case agentcore.AgentEndEvent:
 		n.dispatch("SessionEnd", HookInput{
-			EventType:  "SessionEnd",
-			SessionID:  n.sessionID,
-			ProjectDir: n.projectDir,
-			StopReason: sessionEndReason(e.Messages),
+			EventType:      "SessionEnd",
+			SessionID:      n.sessionID,
+			ProjectDir:     n.projectDir,
+			TranscriptPath: n.transcriptPath,
+			StopReason:     sessionEndReason(e.Messages),
 		})
 	case agentcore.CompactionEvent:
 		n.dispatch("PreCompact", HookInput{
-			EventType:  "PreCompact",
-			SessionID:  n.sessionID,
-			ProjectDir: n.projectDir,
-			Trigger:    compactionTrigger(e.Reason),
+			EventType:      "PreCompact",
+			SessionID:      n.sessionID,
+			ProjectDir:     n.projectDir,
+			TranscriptPath: n.transcriptPath,
+			Trigger:        compactionTrigger(e.Reason),
 		})
 	}
 }
@@ -77,10 +85,11 @@ func (n *HookNotifier) Notify(message string) {
 		return
 	}
 	n.dispatch("Notification", HookInput{
-		EventType:  "Notification",
-		SessionID:  n.sessionID,
-		ProjectDir: n.projectDir,
-		Message:    message,
+		EventType:      "Notification",
+		SessionID:      n.sessionID,
+		ProjectDir:     n.projectDir,
+		TranscriptPath: n.transcriptPath,
+		Message:        message,
 	})
 }
 

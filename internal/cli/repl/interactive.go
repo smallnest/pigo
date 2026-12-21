@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,9 +42,14 @@ type Options struct {
 	Model        string
 	ProviderName string
 	Provider     provider.Provider
-	BaseURL      string
-	APIKey       string
-	Protocol     string
+	// Connection is the named provider connection (if any) recorded on a fresh
+	// session header and reused when reporting status.
+	Connection string
+	BaseURL    string
+	APIKey     string
+	Protocol   string
+	// Name optionally names a fresh session (--name).
+	Name string
 	// ThinkingLevel is the resolved reasoning-effort level (US-023): it seeds the
 	// live run config so every REPL turn requests it, until a control command
 	// changes it.
@@ -121,33 +127,39 @@ func Run(opts Options) error {
 		// Interactive resume always appends a fresh user message before running,
 		// so a session that ended normally (trailing assistant reply) is resumable
 		// here. Load the raw session and rebuild the context directly.
-		h, entries, err := store.LoadEntries(opts.ResumeID)
+		res, err := store.LoadResumed(opts.ResumeID)
 		if err != nil {
 			return err
 		}
-		msgs := make(agentcore.MessageList, len(entries))
-		for i, e := range entries {
-			msgs[i] = e.Message
+		header = res.Header
+		if opts.Name != "" && opts.Name != header.Name {
+			renamed, err := store.Rename(header.ID, opts.Name)
+			if err != nil {
+				return err
+			}
+			header = renamed
 		}
-		if len(entries) > 0 {
-			curLeaf = entries[len(entries)-1].ID
-		}
-		header = h
-		agentCtx = &agentcore.AgentContext{SystemPrompt: h.SystemPrompt, Messages: msgs, Tools: opts.Tools}
-		history = msgs
+		curLeaf = res.LeafID
+		agentCtx = &agentcore.AgentContext{SystemPrompt: header.SystemPrompt, Messages: res.Messages, Tools: opts.Tools}
+		history = res.Messages
 		if agentCtx.SystemPrompt == "" {
 			agentCtx.SystemPrompt = opts.SysPrompt
 		}
 	} else {
 		agentCtx = &agentcore.AgentContext{SystemPrompt: opts.SysPrompt, Tools: opts.Tools}
 		header = session.SessionHeader{
-			ID:           session.NewID(now),
-			CreatedAt:    now,
-			UpdatedAt:    now,
-			Model:        opts.Model,
-			Provider:     opts.ProviderName,
-			SystemPrompt: opts.SysPrompt,
-			Cwd:          cwd,
+			ID:            session.NewID(now),
+			CreatedAt:     now,
+			UpdatedAt:     now,
+			Name:          strings.TrimSpace(opts.Name),
+			Model:         opts.Model,
+			Provider:      opts.ProviderName,
+			Connection:    opts.Connection,
+			BaseURL:       opts.BaseURL,
+			Protocol:      opts.Protocol,
+			ThinkingLevel: string(opts.ThinkingLevel),
+			SystemPrompt:  opts.SysPrompt,
+			Cwd:           cwd,
 		}
 	}
 
@@ -159,6 +171,7 @@ func Run(opts Options) error {
 		Model:         opts.Model,
 		ProviderName:  opts.ProviderName,
 		Provider:      opts.Provider,
+		Connection:    opts.Connection,
 		BaseURL:       opts.BaseURL,
 		Protocol:      opts.Protocol,
 		ThinkingLevel: opts.ThinkingLevel,
@@ -170,6 +183,9 @@ func Run(opts Options) error {
 		}(),
 		MaxOutputTokens: opts.MaxOutputTokens,
 		ServiceTier:     opts.ServiceTier,
+	}
+	if opts.ResumeID != "" {
+		cli.ApplySessionDefaults(live, header)
 	}
 
 	// Project trust (US-018, #134): load the persisted trust store for the
