@@ -183,7 +183,14 @@ func NewModel(opts Options) Model {
 		BaseURL:       opts.BaseURL,
 		Protocol:      opts.Protocol,
 		ThinkingLevel: opts.ThinkingLevel,
-		ContextWindow: cli.DefaultContextWindow,
+		ContextWindow: func() int {
+			if opts.ContextWindow > 0 {
+				return opts.ContextWindow
+			}
+			return cli.DefaultContextWindow
+		}(),
+		MaxOutputTokens: opts.MaxOutputTokens,
+		ServiceTier:     opts.ServiceTier,
 	}
 	return Model{
 		opts:       opts,

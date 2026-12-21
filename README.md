@@ -223,6 +223,64 @@ deepseek-main: sk-xxx
 
 **默认模型**：在 `~/.config/pigo/config.toml` 写 `model = "zai"`（裸 Provider 名，取其默认模型）或具体 id 如 `model = "glm-4.7"`，启动即生效；命令行 `--model` 仍可临时覆盖。对应 Provider 的 API Key 环境变量需提前设好（如智谱 `ZAI_API_KEY`、DeepSeek `DEEPSEEK_API_KEY`）。缺 Key 的报错会指明应设置的环境变量名。
 
+**命名 Connection 配置**：推荐把每家厂商的模型、endpoint、协议、凭证和模型能力放在同一个 connection 下。connection 名称可用于顶层 `connection` 或 `--connection`。连接字段优先于顶层配置，命令行参数优先级最高：
+
+```toml
+connection = "company-gateway"
+
+[connections.deepseek-main]
+provider = "deepseek"
+model = "deepseek-chat"
+api_key_env = "DEEPSEEK_API_KEY"
+
+[connections.company-gateway]
+provider = "openai-chat"
+model = "internal-coder"
+base_url = "https://llm.example.com/v1"
+protocol = "openai"
+api_key_env = "COMPANY_LLM_API_KEY"
+
+[connections.company-gateway.models.internal-coder]
+context_window = 128000
+max_output_tokens = 16384
+reasoning_effort = "high"
+service_tier = "default"
+```
+
+内置 provider 直接使用注册表里的默认 endpoint 和协议。自定义 connection 适用于 OpenAI 或 Anthropic 兼容网关，只需填写 `provider`、`model`、`base_url`、`protocol` 和 `api_key_env`。也可以用 `api_key` 或 `credential`，其中 `credential` 仍引用 `~/.pigo/.credentials.yaml`，避免把密钥写入配置文件。旧版 `[providers.<name>]` 仍兼容，并会自动映射为同名 connection。
+
+连接管理命令会复用运行时的连接解析逻辑：
+
+```text
+pigo provider list
+pigo provider status
+pigo provider models company-gateway
+pigo provider check company-gateway
+```
+
+`status` 只显示凭证是否已配置，不输出密钥。`models` 使用连接的模型发现接口，`check` 验证连接的模型端点是否可访问。
+
+### 初始化与配置诊断
+
+首次使用可以运行引导式初始化：
+
+```bash
+pigo init
+pigo init --provider deepseek --model deepseek-chat
+pigo init --provider custom --protocol openai --base-url https://llm.example.com/v1 --model internal-coder
+```
+
+`pigo init` 生成推荐的 `[connections.<name>]` 配置，默认保存 `api_key_env`，不会把 API key 写入配置文件。覆盖已有配置前会创建 `.bak` 备份，也可以使用 `--force` 跳过覆盖确认。
+
+检查配置可以运行：
+
+```bash
+pigo doctor
+pigo doctor --fix
+```
+
+`pigo doctor` 默认只读，检查 TOML、文件权限、连接、provider、协议、模型元数据和记忆相关参数。`--fix` 只修复可以确定判断的问题，并在重写配置前创建备份。损坏的 TOML、未知 provider、未知配置字段和缺失凭证需要人工处理。
+
 **按模型名推断的前缀对照**（仅推断能唯一确定 Provider 的前缀；`llama-*`、`qwq-*`、`gemma-*`、`mixtral-*` 等被多家网关服务的家族，以及形如 `provider/model` 的 routed id，不推断，回落到 OpenRouter 默认）：
 
 | 模型名前缀 | 推断的 Provider |
@@ -255,6 +313,8 @@ deepseek-main: sk-xxx
 
 Key 解析顺序：OAuth token → `--api-key` → 环境变量 → 配置文件。其他 Provider（google/deepseek/xai/groq/mistral 等）遵循 `<PROVIDER>_API_KEY` 约定。
 
+完整的内置 provider 列表可通过 `pigo --help` 查看。配置中使用 `[connections.<name>]` 可以为同一台机器保存多个厂商或同一厂商的多个 endpoint，切换时只需要修改 `connection` 或传入 `--connection <name>`。`[providers.<name>]` 继续作为兼容格式。
+
 **使用例子：**
 
 ```bash
@@ -281,7 +341,7 @@ pigo -P anthropic -m claude-3-5-sonnet-20241022 -p "..."
 | `read` | 按路径读取文本文件，支持行 offset/limit，输出带行号，超大文件截断 |
 | `write` | 创建或覆盖文件，按需创建父目录 |
 | `edit` | 精确字符串替换（`old_string` 需唯一，除非 `replace_all`），返回 diff |
-| `grep` | 正则检索文件内容，支持 glob 过滤，跳过 `.gitignore` 路径 |
+| `grep` | 正则检索文件内容，支持 glob 过滤，跳过 `.gitignore` 路径；系统有 `rg` 时优先使用 ripgrep，失败自动回退内置实现 |
 | `find` | 按文件名 glob 查找文件，跳过 `.gitignore` 路径 |
 | `bash` | 执行 shell 命令，流式 stdout/stderr，支持超时与取消；`run_in_background` 可转入后台 |
 | `bash_output` | 读取后台 bash 任务的增量输出 |

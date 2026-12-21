@@ -89,6 +89,100 @@ system_prompt = "be terse"
 	}
 }
 
+func TestLoadFileConfig_ProviderProfiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	content := `
+provider = "deepseek"
+
+[providers.deepseek]
+model = "deepseek-chat"
+api_key_env = "DEEPSEEK_API_KEY"
+
+[providers.company]
+model = "internal-coder"
+base_url = "https://llm.example.com/v1"
+protocol = "openai"
+api_key_env = "COMPANY_LLM_KEY"
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFileConfig(path)
+	if err != nil {
+		t.Fatalf("LoadFileConfig: %v", err)
+	}
+	if len(cfg.Providers) != 2 {
+		t.Fatalf("Providers = %+v, want two profiles", cfg.Providers)
+	}
+	if got := cfg.Providers["deepseek"].Model; got != "deepseek-chat" {
+		t.Errorf("deepseek model = %q, want deepseek-chat", got)
+	}
+	company := cfg.Providers["company"]
+	if company.BaseURL != "https://llm.example.com/v1" || company.APIKeyEnv != "COMPANY_LLM_KEY" {
+		t.Errorf("company profile = %+v", company)
+	}
+}
+
+func TestLoadFileConfig_ConnectionsAndModels(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	content := `
+connection = "deepseek-main"
+
+[connections.deepseek-main]
+provider = "deepseek"
+model = "deepseek-chat"
+api_key_env = "DEEPSEEK_API_KEY"
+
+[connections.deepseek-main.models.deepseek-chat]
+context_window = 128000
+max_output_tokens = 8192
+reasoning_effort = "high"
+service_tier = "default"
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFileConfig(path)
+	if err != nil {
+		t.Fatalf("LoadFileConfig: %v", err)
+	}
+	connection := cfg.Connections["deepseek-main"]
+	if connection.Provider != "deepseek" || connection.Model != "deepseek-chat" {
+		t.Fatalf("connection = %+v", connection)
+	}
+	metadata, ok := cfg.ConnectionModel("deepseek-main", "deepseek-chat")
+	if !ok {
+		t.Fatal("expected connection model metadata")
+	}
+	if metadata.ContextWindow != 128000 || metadata.MaxOutputTokens != 8192 ||
+		metadata.ReasoningEffort != "high" || metadata.ServiceTier != "default" {
+		t.Fatalf("metadata = %+v", metadata)
+	}
+}
+
+func TestConnectionProfilesCanonicalConnectionsOverrideLegacyProviders(t *testing.T) {
+	cfg := FileConfig{
+		Providers: map[string]ProviderProfile{
+			"shared":      {Provider: "legacy", Model: "legacy-model"},
+			"legacy-only": {Provider: "deepseek", Model: "deepseek-chat"},
+		},
+		Connections: map[string]ConnectionConfig{
+			"shared":         {Provider: "openai-chat", Model: "canonical-model"},
+			"canonical-only": {Provider: "anthropic", Model: "claude-model"},
+		},
+	}
+	profiles := cfg.ConnectionProfiles()
+	if got := profiles["shared"].Model; got != "canonical-model" {
+		t.Errorf("canonical connection model = %q, want canonical-model", got)
+	}
+	if got := profiles["legacy-only"].Model; got != "deepseek-chat" {
+		t.Errorf("legacy-only model = %q, want deepseek-chat", got)
+	}
+	if got := profiles["canonical-only"].Model; got != "claude-model" {
+		t.Errorf("canonical-only model = %q, want claude-model", got)
+	}
+}
+
 func TestLoadFileConfig_Malformed(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bad.toml")
 	if err := os.WriteFile(path, []byte("model = = ="), 0o600); err != nil {

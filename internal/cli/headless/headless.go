@@ -26,13 +26,16 @@ import (
 // run.SetupEnv — so their distinct exit codes stay at the call site; Run owns
 // the rest of the run lifecycle.
 type RunParams struct {
-	Mode          runtime.HeadlessMode
-	Env           run.Env
-	Prompt        string
-	Model         string
-	APIKey        string
-	ThinkingLevel string
-	ResumeID      string
+	Mode            runtime.HeadlessMode
+	Env             run.Env
+	Prompt          string
+	Model           string
+	APIKey          string
+	ThinkingLevel   string
+	ContextWindow   int
+	MaxOutputTokens int
+	ServiceTier     string
+	ResumeID        string
 }
 
 // Run executes one headless run over p.Prompt, writing agent output to out and
@@ -88,6 +91,18 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 	// Route auto-compaction checkpoints to the shared memory root so a rebuild can
 	// recover the pre-watermark prefix (no-op when memory is disabled → empty root).
 	runCfg.MemoryRoot = run.MemoryRootFromTools(env.Tools)
+	if p.ContextWindow > 0 {
+		runCfg.ContextWindow = p.ContextWindow
+	}
+	if p.MaxOutputTokens > 0 || p.ServiceTier != "" {
+		runCfg.Extra = make(map[string]any)
+		if p.MaxOutputTokens > 0 {
+			runCfg.Extra["max_tokens"] = p.MaxOutputTokens
+		}
+		if p.ServiceTier != "" {
+			runCfg.Extra["service_tier"] = p.ServiceTier
+		}
+	}
 
 	// Wire hooks uniformly with every other driver (#425): resolve the trust-gated
 	// hook set, install the tool-execution + Stop seams, dispatch SessionStart, and

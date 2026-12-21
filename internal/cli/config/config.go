@@ -35,15 +35,21 @@ type FileConfig struct {
 	// lives in $PIGO_HOME/.credentials.yaml (mode 0600) under this name, and
 	// config.toml carries only the name. It resolves to the API-key tier, below
 	// an explicit --api-key flag. Empty means no reference.
-	Credential    string `toml:"credential"`
-	Protocol      string `toml:"protocol"`
-	Provider      string `toml:"provider"`
-	ThinkingLevel string `toml:"thinking_level"`
-	OutputFormat  string `toml:"output_format"`
-	NoTools       bool   `toml:"no_tools"`
-	NoSkills      bool   `toml:"no_skills"`
-	Approve       bool   `toml:"approve"`
-	SystemPrompt  string `toml:"system_prompt"`
+	Credential string `toml:"credential"`
+	Protocol   string `toml:"protocol"`
+	Provider   string `toml:"provider"`
+	Connection string `toml:"connection"`
+	// Providers contains named provider profiles. A profile keeps provider,
+	// model, endpoint, protocol, and credential settings together so users can
+	// switch vendors by changing one provider name.
+	Providers     map[string]ProviderProfile  `toml:"providers"`
+	Connections   map[string]ConnectionConfig `toml:"connections"`
+	ThinkingLevel string                      `toml:"thinking_level"`
+	OutputFormat  string                      `toml:"output_format"`
+	NoTools       bool                        `toml:"no_tools"`
+	NoSkills      bool                        `toml:"no_skills"`
+	Approve       bool                        `toml:"approve"`
+	SystemPrompt  string                      `toml:"system_prompt"`
 	// AllowedTools and DisallowedTools are the tool-level admission boundary:
 	// the config-file tier of --allowed-tools / --disallowed-tools. Names match
 	// case-insensitively and DisallowedTools wins when a name appears in both.
@@ -67,6 +73,79 @@ type FileConfig struct {
 	// internal/dream (Config). See tasks/spec-dream-memory-consolidation.md
 	// §3.3.
 	Dream DreamConfig `toml:"dream"`
+}
+
+// ModelConfig stores connection-local metadata for one model. Metadata is
+// optional and augments the provider catalog when a gateway does not publish
+// reliable limits.
+type ModelConfig struct {
+	ContextWindow   int    `toml:"context_window"`
+	MaxOutputTokens int    `toml:"max_output_tokens"`
+	ReasoningEffort string `toml:"reasoning_effort"`
+	ServiceTier     string `toml:"service_tier"`
+}
+
+// ConnectionConfig is a named user connection. It owns transport selection,
+// endpoint, credentials, default model, and model-specific metadata.
+type ConnectionConfig struct {
+	Provider   string                 `toml:"provider"`
+	Model      string                 `toml:"model"`
+	BaseURL    string                 `toml:"base_url"`
+	Protocol   string                 `toml:"protocol"`
+	APIKey     string                 `toml:"api_key"`
+	APIKeyEnv  string                 `toml:"api_key_env"`
+	Credential string                 `toml:"credential"`
+	Models     map[string]ModelConfig `toml:"models"`
+}
+
+// ProviderProfile is a named provider configuration. Provider may name a
+// built-in provider from the registry. When it is empty, the profile name is
+// used for built-in lookup and otherwise the profile is treated as a custom
+// OpenAI- or Anthropic-compatible endpoint.
+type ProviderProfile struct {
+	Provider   string `toml:"provider"`
+	Model      string `toml:"model"`
+	BaseURL    string `toml:"base_url"`
+	Protocol   string `toml:"protocol"`
+	APIKey     string `toml:"api_key"`
+	APIKeyEnv  string `toml:"api_key_env"`
+	Credential string `toml:"credential"`
+}
+
+// ConnectionProfiles returns the canonical named connections. Legacy
+// [providers.<name>] entries are converted when a connection with the same
+// name is absent.
+func (c FileConfig) ConnectionProfiles() map[string]ConnectionConfig {
+	out := make(map[string]ConnectionConfig, len(c.Connections)+len(c.Providers))
+	for name, connection := range c.Connections {
+		out[name] = connection
+	}
+	for name, profile := range c.Providers {
+		if _, exists := out[name]; exists {
+			continue
+		}
+		out[name] = ConnectionConfig{
+			Provider:   profile.Provider,
+			Model:      profile.Model,
+			BaseURL:    profile.BaseURL,
+			Protocol:   profile.Protocol,
+			APIKey:     profile.APIKey,
+			APIKeyEnv:  profile.APIKeyEnv,
+			Credential: profile.Credential,
+		}
+	}
+	return out
+}
+
+// ConnectionModel returns model-specific metadata from a named connection.
+func (c FileConfig) ConnectionModel(connection, model string) (ModelConfig, bool) {
+	profiles := c.ConnectionProfiles()
+	profile, ok := profiles[connection]
+	if !ok {
+		return ModelConfig{}, false
+	}
+	metadata, ok := profile.Models[model]
+	return metadata, ok
 }
 
 // DreamConfig is the [dream] TOML table for /dream memory consolidation.

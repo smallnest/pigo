@@ -351,10 +351,42 @@ func (t *GrepTool) Execute(ctx context.Context, id string, args json.RawMessage,
 			return errorResult("grep: " + err.Error()), nil
 		}
 	}
+	matches, truncated, err := runGrepMatches(ctx, root, start, re, a.Pattern, a.Glob)
+	if err != nil {
+		return errorResult(fmt.Sprintf("grep: %v", err)), nil
+	}
+
+	msg := fmt.Sprintf("%d match(es) for %q", len(matches), a.Pattern)
+	if len(matches) > 0 {
+		msg += "\n" + strings.Join(matches, "\n")
+	}
+	if truncated {
+		msg += fmt.Sprintf("\n[truncated at %d matches]", searchMaxResults)
+	}
+	return agentcore.AgentToolResult{
+		Content: agentcore.ContentList{agentcore.NewTextContent(msg)},
+		Details: map[string]any{"matches": len(matches)},
+	}, nil
+}
+
+func runGrepMatches(ctx context.Context, root, start string, re *regexp.Regexp, pattern, glob string) ([]string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	matches, truncated, err := runRipgrepGrep(ctx, root, start, pattern, glob)
+	if err == nil {
+		return matches, truncated, nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, false, ctxErr
+	}
+	return runGoGrep(ctx, root, start, re, glob)
+}
+
+func runGoGrep(ctx context.Context, root, start string, re *regexp.Regexp, glob string) ([]string, bool, error) {
 	gi := loadGitignore(root)
 
 	var matches []string
-	count := 0
 	scanBuf := make([]byte, 0, scanBufInit)
 	walkErr := filepath.WalkDir(start, func(path string, d os.DirEntry, err error) error {
 		if err := ctx.Err(); err != nil {
@@ -382,8 +414,8 @@ func (t *GrepTool) Execute(ctx context.Context, id string, args json.RawMessage,
 		if d.IsDir() {
 			return nil
 		}
-		if a.Glob != "" {
-			if ok, _ := filepath.Match(a.Glob, d.Name()); !ok {
+		if glob != "" {
+			if ok, _ := filepath.Match(glob, d.Name()); !ok {
 				return nil
 			}
 		}
@@ -405,8 +437,7 @@ func (t *GrepTool) Execute(ctx context.Context, id string, args json.RawMessage,
 			line := sc.Text()
 			if re.MatchString(line) {
 				matches = append(matches, fmt.Sprintf("%s:%d:%s", rel, lineNo, line))
-				count++
-				if count >= searchMaxResults {
+				if len(matches) >= searchMaxResults {
 					return filepath.SkipAll
 				}
 			}
@@ -414,20 +445,9 @@ func (t *GrepTool) Execute(ctx context.Context, id string, args json.RawMessage,
 		return nil
 	})
 	if walkErr != nil {
-		return errorResult(fmt.Sprintf("grep: %v", walkErr)), nil
+		return nil, false, walkErr
 	}
-
-	msg := fmt.Sprintf("%d match(es) for %q", len(matches), a.Pattern)
-	if len(matches) > 0 {
-		msg += "\n" + strings.Join(matches, "\n")
-	}
-	if count >= searchMaxResults {
-		msg += fmt.Sprintf("\n[truncated at %d matches]", searchMaxResults)
-	}
-	return agentcore.AgentToolResult{
-		Content: agentcore.ContentList{agentcore.NewTextContent(msg)},
-		Details: map[string]any{"matches": len(matches)},
-	}, nil
+	return matches, len(matches) >= searchMaxResults, nil
 }
 
 // FindTool locates files by base-name glob under Root, honoring .gitignore.

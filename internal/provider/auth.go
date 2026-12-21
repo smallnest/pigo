@@ -71,6 +71,23 @@ func envAPIKey(provider string) string {
 	return os.Getenv(generic)
 }
 
+// ResolveAPIKey resolves a provider API key through the registry and generic
+// environment fallback. The lookup function is injected for callers and tests.
+func ResolveAPIKey(providerName string, env func(string) string) string {
+	if env == nil {
+		env = os.Getenv
+	}
+	if spec, ok := LookupProviderSpec(providerName); ok {
+		for _, name := range spec.EnvVars {
+			if value := env(name); value != "" {
+				return value
+			}
+		}
+	}
+	generic := strings.ToUpper(strings.ReplaceAll(providerName, "-", "_")) + "_API_KEY"
+	return env(generic)
+}
+
 // TokenSource yields an access token, refreshing it when expired. It models an
 // OAuth credential whose access token is short-lived (FR-15: getApiKey refreshes
 // on expiry). It is safe for concurrent use.

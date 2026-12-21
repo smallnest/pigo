@@ -31,8 +31,11 @@ import (
 
 	"github.com/smallnest/pigo/internal/cli"
 	"github.com/smallnest/pigo/internal/cli/config"
+	"github.com/smallnest/pigo/internal/cli/doctorcmd"
 	"github.com/smallnest/pigo/internal/cli/headless"
+	"github.com/smallnest/pigo/internal/cli/initcmd"
 	"github.com/smallnest/pigo/internal/cli/pkgcmd"
+	"github.com/smallnest/pigo/internal/cli/providercmd"
 	"github.com/smallnest/pigo/internal/cli/repl"
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/cli/sessioncmd"
@@ -66,10 +69,14 @@ type cliOptions struct {
 	// registry (mirrors pi's provider selection): provider.ResolveProvider then builds the
 	// matching wire driver using the provider's default base URL, protocol, and
 	// API-key env var, ignoring the model-id heuristics.
-	provider     string
-	outputFmt    string
-	noTools      bool
-	listSessions bool
+	provider        string
+	connection      string
+	contextWindow   int
+	maxOutputTokens int
+	serviceTier     string
+	outputFmt       string
+	noTools         bool
+	listSessions    bool
 	// GitHub review webhook mode (--github-review, issue #567): run an isolated
 	// webhook listener that turns PR ready-for-review events into read-only
 	// review sessions.
@@ -193,6 +200,15 @@ func main() {
 		}
 		os.Exit(pkgcmd.Run(os.Args[1], os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "provider" {
+		os.Exit(providercmd.Run(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "init" {
+		os.Exit(initcmd.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "doctor" {
+		os.Exit(doctorcmd.Run(os.Args[2:], os.Stdout, os.Stderr))
+	}
 
 	var opts cliOptions
 	flag.StringVarP(&opts.prompt, "print", "p", "", "prompt to run in headless print mode")
@@ -201,6 +217,7 @@ func main() {
 	flag.StringVarP(&opts.apiKey, "api-key", "k", "", "API key for the resolved provider (overrides env/config; else <PROVIDER>_API_KEY)")
 	flag.StringVarP(&opts.protocol, "protocol", "P", "", "force wire protocol for a custom endpoint: openai | anthropic (default: inferred from model id)")
 	flag.StringVar(&opts.provider, "provider", "", "select a built-in provider by name (e.g. deepseek, minimax); uses its default base URL, protocol, and API-key env var (see --help provider list)")
+	flag.StringVar(&opts.connection, "connection", "", "select a named provider connection from config.toml")
 	flag.BoolVar(&opts.githubReview, "github-review", false, "run the isolated GitHub ready-for-review webhook (issue #567): PR draft→ready creates a read-only review session and runs it")
 	flag.StringVar(&opts.githubWebhookSecretEnv, "github-webhook-secret-env", "PIGO_GITHUB_WEBHOOK_SECRET", "name of the env var holding the high-entropy GitHub webhook secret (credential reference; never the secret itself)")
 	flag.StringVar(&opts.githubWebhookAddr, "github-webhook-addr", "127.0.0.1:3081", "listen address for the GitHub review webhook (put a TLS reverse proxy/tunnel in front; the endpoint is plain HTTP)")
@@ -323,6 +340,10 @@ func applyFileConfig(opts *cliOptions, cfg config.FileConfig, changed func(strin
 	if cfg.Provider != "" && !changed("provider") {
 		opts.provider = cfg.Provider
 	}
+	if cfg.Connection != "" && !changed("connection") {
+		opts.connection = cfg.Connection
+	}
+	applyProviderConnection(opts, cfg, changed)
 	if cfg.ThinkingLevel != "" && !changed("thinking-level") {
 		opts.thinkingLevel = cfg.ThinkingLevel
 	}
@@ -368,6 +389,95 @@ func applyFileConfig(opts *cliOptions, cfg config.FileConfig, changed func(strin
 	// the table is absent) so the interactive startup trigger has a resolved
 	// Config. NewConfig treats a nil enabled as true, so dream is on by default.
 	opts.dreamCfg = dream.NewConfig(cfg.Dream.Enabled, cfg.Dream.IntervalDays, cfg.Dream.RecentSessions)
+}
+
+// applyProviderProfile overlays a named provider profile after the legacy flat
+// fields. This makes profile fields more specific than top-level config values,
+// while command-line flags retain the highest precedence.
+func applyProviderConnection(opts *cliOptions, cfg config.FileConfig, changed func(string) bool) {
+	profiles := cfg.ConnectionProfiles()
+	if len(profiles) == 0 {
+		return
+	}
+	name := strings.TrimSpace(opts.connection)
+	if name == "" {
+		name = strings.TrimSpace(opts.provider)
+	}
+	if name == "" {
+		return
+	}
+	profile, ok := profiles[name]
+	if !ok {
+		return
+	}
+
+	if profile.Model != "" && !changed("model") {
+		opts.model = profile.Model
+	}
+	if profile.BaseURL != "" && !changed("base-url") {
+		opts.baseURL = profile.BaseURL
+	}
+	if profile.Protocol != "" && !changed("protocol") {
+		opts.protocol = profile.Protocol
+	}
+	if profile.APIKey != "" && !changed("api-key") {
+		opts.apiKey = profile.APIKey
+	}
+	if profile.Credential != "" && !changed("api-key") && profile.APIKey == "" {
+		opts.apiKey = ""
+		opts.credentialRef = profile.Credential
+	}
+	if profile.APIKeyEnv != "" && !changed("api-key") && profile.APIKey == "" && profile.Credential == "" {
+		opts.apiKey = ""
+		if key := os.Getenv(profile.APIKeyEnv); key != "" {
+			opts.apiKey = key
+		}
+	}
+	modelID := profile.Model
+	if modelID == "" {
+		modelID = opts.model
+	}
+	if metadata, ok := cfg.ConnectionModel(name, modelID); ok {
+		if metadata.ContextWindow > 0 {
+			opts.contextWindow = metadata.ContextWindow
+		}
+		if metadata.MaxOutputTokens > 0 {
+			opts.maxOutputTokens = metadata.MaxOutputTokens
+		}
+		if metadata.ReasoningEffort != "" && !changed("thinking-level") {
+			opts.thinkingLevel = metadata.ReasoningEffort
+		}
+		opts.serviceTier = metadata.ServiceTier
+	}
+
+	providerName := strings.TrimSpace(profile.Provider)
+	if providerName == "" {
+		if _, builtIn := provider.LookupProviderSpec(name); builtIn {
+			providerName = name
+		}
+	}
+	if providerName == "openai-chat" {
+		providerName = ""
+		if profile.Protocol == "" && !changed("protocol") {
+			opts.protocol = provider.ProtocolOpenAI
+		}
+	}
+	if providerName != "" {
+		opts.provider = providerName
+		if profile.Protocol == "" && !changed("protocol") {
+			opts.protocol = ""
+		}
+	} else {
+		if opts.connection != "" || !provider.IsProviderName(name) {
+			opts.provider = ""
+		}
+		if opts.protocol == "" {
+			opts.protocol = provider.ProtocolOpenAI
+		}
+	}
+	if opts.connection != "" {
+		opts.connection = name
+	}
 }
 
 // dispatch runs the resolved command and returns a process exit code, writing
@@ -464,6 +574,9 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 				Protocol:          opts.protocol,
 				Version:           version,
 				ThinkingLevel:     thinking,
+				ContextWindow:     opts.contextWindow,
+				MaxOutputTokens:   opts.maxOutputTokens,
+				ServiceTier:       opts.serviceTier,
 				Tools:             env.Tools,
 				SysPrompt:         env.SysPrompt,
 				ResumeID:          resumeID,
@@ -487,6 +600,9 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 			APIKey:            opts.apiKey,
 			Protocol:          opts.protocol,
 			ThinkingLevel:     thinking,
+			ContextWindow:     opts.contextWindow,
+			MaxOutputTokens:   opts.maxOutputTokens,
+			ServiceTier:       opts.serviceTier,
 			Tools:             env.Tools,
 			SysPrompt:         env.SysPrompt,
 			ResumeID:          resumeID,
@@ -522,13 +638,16 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 		defer env.Memory.Close()
 	}
 	return headless.Run(ctx, headless.RunParams{
-		Mode:          mode,
-		Env:           env,
-		Prompt:        opts.prompt,
-		Model:         opts.model,
-		APIKey:        opts.apiKey,
-		ThinkingLevel: opts.thinkingLevel,
-		ResumeID:      resumeID,
+		Mode:            mode,
+		Env:             env,
+		Prompt:          opts.prompt,
+		Model:           opts.model,
+		APIKey:          opts.apiKey,
+		ThinkingLevel:   opts.thinkingLevel,
+		ContextWindow:   opts.contextWindow,
+		MaxOutputTokens: opts.maxOutputTokens,
+		ServiceTier:     opts.serviceTier,
+		ResumeID:        resumeID,
 	}, out, errOut)
 }
 

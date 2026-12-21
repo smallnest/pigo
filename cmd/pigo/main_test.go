@@ -17,6 +17,7 @@ import (
 
 	"github.com/smallnest/pigo/internal/cli/config"
 	"github.com/smallnest/pigo/internal/cli/run"
+	"github.com/smallnest/pigo/internal/provider"
 )
 
 // --- dispatch seam ---
@@ -246,6 +247,182 @@ func TestApplyFileConfig_EmptyConfigNoChange(t *testing.T) {
 	}
 	if opts.baseURL != "" || opts.provider != "" || opts.noTools {
 		t.Fatalf("empty config should leave unset fields empty, got %+v", opts)
+	}
+}
+
+func TestApplyFileConfig_BuiltInProviderProfile(t *testing.T) {
+	opts := cliOptions{model: "openrouter/free"}
+	cfg := config.FileConfig{
+		Provider: "deepseek",
+		Providers: map[string]config.ProviderProfile{
+			"deepseek": {
+				Model:     "deepseek-chat",
+				APIKeyEnv: "DEEPSEEK_API_KEY",
+			},
+		},
+	}
+	t.Setenv("DEEPSEEK_API_KEY", "sk-from-env")
+	applyFileConfig(&opts, cfg, changedSet())
+	if opts.provider != "deepseek" || opts.model != "deepseek-chat" {
+		t.Errorf("profile selection = provider %q, model %q", opts.provider, opts.model)
+	}
+	if opts.apiKey != "sk-from-env" {
+		t.Errorf("api key = %q, want profile env value", opts.apiKey)
+	}
+}
+
+func TestApplyFileConfig_CustomProviderProfile(t *testing.T) {
+	opts := cliOptions{provider: "company", model: "openrouter/free"}
+	cfg := config.FileConfig{
+		Providers: map[string]config.ProviderProfile{
+			"company": {
+				Model:     "internal-coder",
+				BaseURL:   "https://llm.example.com/v1",
+				Protocol:  "anthropic",
+				APIKeyEnv: "COMPANY_LLM_KEY",
+			},
+		},
+	}
+	t.Setenv("COMPANY_LLM_KEY", "sk-company")
+	applyFileConfig(&opts, cfg, changedSet("provider"))
+	if opts.provider != "" {
+		t.Errorf("provider = %q, want empty registry provider for custom profile", opts.provider)
+	}
+	if opts.model != "internal-coder" || opts.baseURL != "https://llm.example.com/v1" || opts.protocol != "anthropic" {
+		t.Errorf("custom profile = provider %q, model %q, base URL %q, protocol %q", opts.provider, opts.model, opts.baseURL, opts.protocol)
+	}
+	if opts.apiKey != "sk-company" {
+		t.Errorf("api key = %q, want profile env value", opts.apiKey)
+	}
+	if _, resolvedName, err := provider.ResolveProvider(opts.model, opts.baseURL, opts.protocol, opts.provider, func(string) string {
+		return opts.apiKey
+	}); err != nil {
+		t.Fatalf("custom profile should resolve: %v", err)
+	} else if resolvedName != "anthropic" {
+		t.Errorf("resolved provider = %q, want anthropic transport", resolvedName)
+	}
+}
+
+func TestApplyFileConfig_ProfileCLIWins(t *testing.T) {
+	opts := cliOptions{provider: "deepseek", model: "cli-model", baseURL: "https://cli.example/v1", apiKey: "cli-key"}
+	cfg := config.FileConfig{
+		Provider: "deepseek",
+		Providers: map[string]config.ProviderProfile{
+			"deepseek": {
+				Model:   "profile-model",
+				BaseURL: "https://profile.example/v1",
+				APIKey:  "profile-key",
+			},
+		},
+	}
+	applyFileConfig(&opts, cfg, changedSet("provider", "model", "base-url", "api-key"))
+	if opts.provider != "deepseek" || opts.model != "cli-model" || opts.baseURL != "https://cli.example/v1" || opts.apiKey != "cli-key" {
+		t.Errorf("CLI precedence lost: %+v", opts)
+	}
+}
+
+func TestApplyFileConfig_ConnectionProfileAndModelMetadata(t *testing.T) {
+	opts := cliOptions{model: "openrouter/free"}
+	cfg := config.FileConfig{
+		Connection: "company-gateway",
+		Connections: map[string]config.ConnectionConfig{
+			"company-gateway": {
+				Provider: "openai-chat",
+				Model:    "internal-coder",
+				BaseURL:  "https://llm.example.com/v1",
+				Protocol: "openai",
+				APIKey:   "profile-key",
+				Models: map[string]config.ModelConfig{
+					"internal-coder": {
+						ContextWindow:   128000,
+						MaxOutputTokens: 16384,
+						ReasoningEffort: "high",
+						ServiceTier:     "default",
+					},
+				},
+			},
+		},
+	}
+	applyFileConfig(&opts, cfg, changedSet())
+	if opts.connection != "company-gateway" || opts.provider != "" {
+		t.Fatalf("connection selection = connection %q, provider %q", opts.connection, opts.provider)
+	}
+	if opts.model != "internal-coder" || opts.baseURL != "https://llm.example.com/v1" || opts.protocol != "openai" {
+		t.Fatalf("connection transport = %+v", opts)
+	}
+	if opts.apiKey != "profile-key" || opts.contextWindow != 128000 || opts.maxOutputTokens != 16384 ||
+		opts.thinkingLevel != "high" || opts.serviceTier != "default" {
+		t.Fatalf("connection metadata = %+v", opts)
+	}
+}
+
+func TestApplyFileConfig_ConnectionCLIFlagsWin(t *testing.T) {
+	opts := cliOptions{
+		connection:    "cli-connection",
+		model:         "cli-model",
+		baseURL:       "https://cli.example/v1",
+		apiKey:        "cli-key",
+		thinkingLevel: "low",
+	}
+	cfg := config.FileConfig{
+		Connection: "config-connection",
+		Connections: map[string]config.ConnectionConfig{
+			"cli-connection": {
+				Provider: "openai-chat",
+				Model:    "profile-model",
+				BaseURL:  "https://profile.example/v1",
+				Protocol: "openai",
+				APIKey:   "profile-key",
+				Models: map[string]config.ModelConfig{
+					"profile-model": {
+						ContextWindow:   64000,
+						MaxOutputTokens: 4096,
+						ReasoningEffort: "high",
+						ServiceTier:     "flex",
+					},
+				},
+			},
+			"config-connection": {Model: "config-model"},
+		},
+	}
+	applyFileConfig(&opts, cfg, changedSet("connection", "model", "base-url", "api-key", "thinking-level"))
+	if opts.connection != "cli-connection" || opts.model != "cli-model" ||
+		opts.baseURL != "https://cli.example/v1" || opts.apiKey != "cli-key" {
+		t.Fatalf("CLI connection flags lost: %+v", opts)
+	}
+	if opts.thinkingLevel != "low" {
+		t.Errorf("CLI thinking level = %q, want low", opts.thinkingLevel)
+	}
+	if opts.contextWindow != 64000 || opts.maxOutputTokens != 4096 || opts.serviceTier != "flex" {
+		t.Errorf("connection metadata should still apply: %+v", opts)
+	}
+}
+
+func TestApplyFileConfig_BuiltInConnectionKeepsProviderProtocol(t *testing.T) {
+	opts := cliOptions{model: "openrouter/free"}
+	cfg := config.FileConfig{
+		Protocol:   "openai",
+		Connection: "deepseek-main",
+		Connections: map[string]config.ConnectionConfig{
+			"deepseek-main": {
+				Provider: "deepseek",
+				Model:    "deepseek-chat",
+			},
+		},
+	}
+	applyFileConfig(&opts, cfg, changedSet())
+	if opts.provider != "deepseek" || opts.model != "deepseek-chat" {
+		t.Fatalf("connection selection = provider %q, model %q", opts.provider, opts.model)
+	}
+	if opts.protocol != "" {
+		t.Fatalf("protocol = %q, want empty so provider spec protocol applies", opts.protocol)
+	}
+	if _, name, err := provider.ResolveProvider(opts.model, opts.baseURL, opts.protocol, opts.provider, func(string) string {
+		return "test-key"
+	}); err != nil {
+		t.Fatalf("built-in connection should resolve: %v", err)
+	} else if name != "deepseek" {
+		t.Fatalf("resolved provider = %q, want deepseek", name)
 	}
 }
 

@@ -30,7 +30,9 @@ type LiveConfig struct {
 	// automatic compaction. When 0 the window is unknown and auto-compaction is
 	// disabled; the REPL seeds it with a conservative default so long sessions
 	// still compact rather than overflow.
-	ContextWindow int
+	ContextWindow   int
+	MaxOutputTokens int
+	ServiceTier     string
 
 	// FetchedModels is the online model catalog pulled from the live provider's
 	// endpoint by an explicit "/models fetch" (issue #566), sorted and

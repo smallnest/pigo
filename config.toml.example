@@ -1,5 +1,7 @@
 # Pigo global configuration (example template)
 # Copy this file to ~/.config/pigo/config.toml and fill in your own values.
+# You can create a minimal connection with `pigo init`.
+# Inspect it with `pigo doctor`, or use `pigo doctor --fix` for deterministic repairs.
 # https://github.com/smallnest/pigo
 
 # Provider base URL (overrides the provider's default endpoint).
@@ -13,6 +15,35 @@ model = "claude-opus-4-8"
 # Prefer supplying this via the <PROVIDER>_API_KEY environment variable
 # (e.g. ANTHROPIC_API_KEY) instead of committing it to a config file.
 # api_key = "your-api-key-here"
+
+# Named connections are the recommended format. Select one with
+# `connection = "deepseek-main"` or `pigo --connection deepseek-main`.
+# Each connection keeps its provider, endpoint, credential source, default
+# model, and optional model metadata together.
+#
+# connection = "company-gateway"
+#
+# [connections.deepseek-main]
+# provider = "deepseek"
+# model = "deepseek-chat"
+# api_key_env = "DEEPSEEK_API_KEY"
+#
+# [connections.company-gateway]
+# provider = "openai-chat"
+# model = "internal-coder"
+# base_url = "https://llm.example.com/v1"
+# protocol = "openai"
+# api_key_env = "COMPANY_LLM_API_KEY"
+#
+# [connections.company-gateway.models.internal-coder]
+# context_window = 128000
+# max_output_tokens = 16384
+# reasoning_effort = "high"
+# service_tier = "default"
+#
+# Legacy [providers.<name>] profiles remain supported and are mapped to
+# connections. Use `pigo provider list`, `status`, `models <name>`, or
+# `check <name>` to inspect and test saved connections.
 
 # Output format: text | stream-json
 output_format = "text"

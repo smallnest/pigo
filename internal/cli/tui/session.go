@@ -193,7 +193,14 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		BaseURL:       opts.BaseURL,
 		Protocol:      opts.Protocol,
 		ThinkingLevel: opts.ThinkingLevel,
-		ContextWindow: cli.DefaultContextWindow,
+		ContextWindow: func() int {
+			if opts.ContextWindow > 0 {
+				return opts.ContextWindow
+			}
+			return cli.DefaultContextWindow
+		}(),
+		MaxOutputTokens: opts.MaxOutputTokens,
+		ServiceTier:     opts.ServiceTier,
 	}
 
 	// Project trust (US-018, #134): load the persisted trust store for the

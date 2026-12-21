@@ -610,6 +610,15 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 		SessionID:  deps.header.ID,
 		MemoryRoot: deps.memoryRoot,
 	}
+	if deps.live.MaxOutputTokens > 0 || deps.live.ServiceTier != "" {
+		cfg.Extra = make(map[string]any)
+		if deps.live.MaxOutputTokens > 0 {
+			cfg.Extra["max_tokens"] = deps.live.MaxOutputTokens
+		}
+		if deps.live.ServiceTier != "" {
+			cfg.Extra["service_tier"] = deps.live.ServiceTier
+		}
+	}
 	// Per-turn wiring of the tool-execution + Stop seams (PreToolUse/PostToolUse/
 	// Stop) onto this turn's freshly-built cfg; a nil dispatcher is a no-op so the
 	// hot path pays nothing when no hooks are configured (FR-18).
@@ -1101,6 +1110,15 @@ func runManualRebuild(out io.Writer, deps replDeps) {
 			ContextWindow: deps.live.ContextWindow,
 			Compaction:    compaction.DefaultCompactionSettings,
 		},
+	}
+	if deps.live.MaxOutputTokens > 0 || deps.live.ServiceTier != "" {
+		cfg.Extra = make(map[string]any)
+		if deps.live.MaxOutputTokens > 0 {
+			cfg.Extra["max_tokens"] = deps.live.MaxOutputTokens
+		}
+		if deps.live.ServiceTier != "" {
+			cfg.Extra["service_tier"] = deps.live.ServiceTier
+		}
 	}
 	if deps.creds != nil {
 		cfg.GetAPIKey = deps.creds.GetAPIKey

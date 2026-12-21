@@ -46,9 +46,12 @@ type Options struct {
 	// ThinkingLevel is the resolved reasoning-effort level (US-023): it seeds the
 	// live run config so every REPL turn requests it, until a control command
 	// changes it.
-	ThinkingLevel agentcore.ThinkingLevel
-	Tools         []agentcore.AgentTool
-	SysPrompt     string
+	ThinkingLevel   agentcore.ThinkingLevel
+	ContextWindow   int
+	MaxOutputTokens int
+	ServiceTier     string
+	Tools           []agentcore.AgentTool
+	SysPrompt       string
 
 	// ResumeID, when non-empty, resumes an existing session: its messages seed
 	// the context and replayed transcript. Otherwise a fresh session is created.
@@ -158,7 +161,14 @@ func Run(opts Options) error {
 		BaseURL:       opts.BaseURL,
 		Protocol:      opts.Protocol,
 		ThinkingLevel: opts.ThinkingLevel,
-		ContextWindow: cli.DefaultContextWindow,
+		ContextWindow: func() int {
+			if opts.ContextWindow > 0 {
+				return opts.ContextWindow
+			}
+			return cli.DefaultContextWindow
+		}(),
+		MaxOutputTokens: opts.MaxOutputTokens,
+		ServiceTier:     opts.ServiceTier,
 	}
 
 	// Project trust (US-018, #134): load the persisted trust store for the
