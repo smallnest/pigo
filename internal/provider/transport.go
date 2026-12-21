@@ -12,6 +12,7 @@ package provider
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -189,7 +190,7 @@ func pump(ctx context.Context, stream *AssistantMessageEventStream, resp *http.R
 	readErr := make(chan error, 1)
 	go readLines(resp.Body, lines, readErr, done)
 
-	var dataBuf strings.Builder
+	var dataBuf bytes.Buffer
 	idleTimer := time.NewTimer(idle)
 	stallTimer := time.NewTimer(stall)
 	defer idleTimer.Stop()
@@ -219,12 +220,13 @@ func pump(ctx context.Context, stream *AssistantMessageEventStream, resp *http.R
 		if dataBuf.Len() == 0 {
 			return true
 		}
-		payload := dataBuf.String()
-		dataBuf.Reset()
-		if payload == "[DONE]" {
+		payload := dataBuf.Bytes()
+		if bytes.Equal(payload, []byte("[DONE]")) {
+			dataBuf.Reset()
 			return true
 		}
-		events, err := dec.Decode([]byte(payload))
+		events, err := dec.Decode(payload)
+		dataBuf.Reset()
 		if err != nil {
 			fail("decode error: "+err.Error(), err)
 			return false

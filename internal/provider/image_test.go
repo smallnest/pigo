@@ -34,12 +34,12 @@ func TestEncodeOpenAIMessageImageBlock(t *testing.T) {
 		t.Fatalf("encodeOpenAIMessage returned %d entries, want 1", len(out))
 	}
 	entry := out[0]
-	if entry["role"] != "user" {
-		t.Errorf("role = %v, want user", entry["role"])
+	if entry.Role != "user" {
+		t.Errorf("role = %v, want user", entry.Role)
 	}
-	parts, ok := entry["content"].([]map[string]any)
+	parts, ok := entry.Content.([]map[string]any)
 	if !ok {
-		t.Fatalf("content is %T, want []map[string]any (array form)", entry["content"])
+		t.Fatalf("content is %T, want []map[string]any (array form)", entry.Content)
 	}
 	if len(parts) != 2 {
 		t.Fatalf("content has %d parts, want 2 (text + image)", len(parts))
@@ -67,8 +67,8 @@ func TestEncodeOpenAIMessageNoImageIsString(t *testing.T) {
 		Content:   agentcore.ContentList{agentcore.NewTextContent("hello")},
 	}
 	out := encodeOpenAIMessage(msg)
-	if s, ok := out[0]["content"].(string); !ok || s != "hello" {
-		t.Errorf("content = %#v, want string \"hello\"", out[0]["content"])
+	if s, ok := out[0].Content.(string); !ok || s != "hello" {
+		t.Errorf("content = %#v, want string \"hello\"", out[0].Content)
 	}
 }
 
@@ -77,12 +77,12 @@ func TestEncodeOpenAIMessageNoImageIsString(t *testing.T) {
 func TestEncodeAnthropicMessageImageBlock(t *testing.T) {
 	msg := imageUserMessage("describe", "REVG", "image/jpeg")
 	entry := encodeAnthropicMessage(msg)
-	if entry["role"] != "user" {
-		t.Errorf("role = %v, want user", entry["role"])
+	if entry.Role != "user" {
+		t.Errorf("role = %v, want user", entry.Role)
 	}
-	blocks, ok := entry["content"].([]map[string]any)
+	blocks, ok := entry.Content.([]map[string]any)
 	if !ok {
-		t.Fatalf("content is %T, want []map[string]any (array form)", entry["content"])
+		t.Fatalf("content is %T, want []map[string]any (array form)", entry.Content)
 	}
 	if len(blocks) != 2 {
 		t.Fatalf("content has %d blocks, want 2 (text + image)", len(blocks))
@@ -110,8 +110,8 @@ func TestEncodeAnthropicMessageNoImageIsString(t *testing.T) {
 		Content:   agentcore.ContentList{agentcore.NewTextContent("hi")},
 	}
 	entry := encodeAnthropicMessage(msg)
-	if s, ok := entry["content"].(string); !ok || s != "hi" {
-		t.Errorf("content = %#v, want string \"hi\"", entry["content"])
+	if s, ok := entry.Content.(string); !ok || s != "hi" {
+		t.Errorf("content = %#v, want string \"hi\"", entry.Content)
 	}
 }
 

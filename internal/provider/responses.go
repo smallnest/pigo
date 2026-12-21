@@ -186,6 +186,7 @@ func (d *responsesDriver) pump(ctx context.Context, stream *AssistantMessageEven
 // can't diverge.
 func (d *responsesDriver) buildPartial(thinking, text string, toolCalls []agentcore.ToolCallContent) agentcore.AssistantMessage {
 	msg := d.newPartial()
+	msg.Content = make(agentcore.ContentList, 0, 2+len(toolCalls))
 	if thinking != "" {
 		msg.Content = append(msg.Content, agentcore.NewThinkingContent(thinking))
 	}

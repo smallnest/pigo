@@ -156,6 +156,43 @@ func TestOpenAIDecoderFinishFlushesPartial(t *testing.T) {
 	}
 }
 
+// TestOpenAIDecoderToolCallsSortedByIndex verifies tool-call fragments arriving
+// out of index order still materialize in index order without per-delta sorting.
+func TestOpenAIDecoderToolCallsSortedByIndex(t *testing.T) {
+	dec := NewOpenAIDecoder()
+	for _, payload := range []string{
+		`{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c2","function":{"name":"two","arguments":"{\"n\":"}}]}}]}`,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"one","arguments":"{}"}}]}}]}`,
+		`{"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"arguments":"2}"}}]}}]}`,
+	} {
+		if _, err := dec.Decode([]byte(payload)); err != nil {
+			t.Fatalf("Decode(%s): %v", payload, err)
+		}
+	}
+	finish, err := dec.Finish()
+	if err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
+	if len(finish) != 1 {
+		t.Fatalf("Finish events = %d, want 1", len(finish))
+	}
+	done, ok := finish[0].(StreamDoneEvent)
+	if !ok {
+		t.Fatalf("finish event = %T, want StreamDoneEvent", finish[0])
+	}
+	if len(done.Message.Content) != 2 {
+		t.Fatalf("content blocks = %d, want 2", len(done.Message.Content))
+	}
+	first, ok := done.Message.Content[0].(agentcore.ToolCallContent)
+	if !ok || first.ID != "c1" {
+		t.Fatalf("first tool call = %+v, want c1", done.Message.Content[0])
+	}
+	second, ok := done.Message.Content[1].(agentcore.ToolCallContent)
+	if !ok || second.ID != "c2" || string(second.Arguments) != `{"n":2}` {
+		t.Fatalf("second tool call = %+v, want c2 with accumulated args", done.Message.Content[1])
+	}
+}
+
 // TestOpenAIDecoderThroughTransport wires the decoder through the real transport
 // pump against a recorded SSE server, exercising the full path including the
 // [DONE] terminator handling.

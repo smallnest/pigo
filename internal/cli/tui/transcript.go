@@ -47,9 +47,19 @@ const (
 type transcriptBlock struct {
 	role     blockRole
 	text     string
+	stream   *strings.Builder
 	card     *toolCard
 	activity *activityBlock
 	expanded bool
+}
+
+// displayText returns the current streaming body while a delta turn is in
+// progress, or the finalized block text otherwise.
+func (b transcriptBlock) displayText() string {
+	if b.stream != nil {
+		return b.stream.String()
+	}
+	return b.text
 }
 
 type activityBlock struct {
@@ -193,10 +203,19 @@ func (t *transcript) appendDelta(delta string) {
 		t.collapseActivities()
 	}
 	if t.activeAssistant < 0 {
-		t.blocks = append(t.blocks, transcriptBlock{role: roleAssistant})
+		t.blocks = append(t.blocks, transcriptBlock{
+			role:   roleAssistant,
+			stream: &strings.Builder{},
+		})
 		t.activeAssistant = len(t.blocks) - 1
 	}
-	t.blocks[t.activeAssistant].text += delta
+	blk := &t.blocks[t.activeAssistant]
+	if blk.stream == nil {
+		blk.stream = &strings.Builder{}
+		blk.stream.WriteString(blk.text)
+		blk.text = ""
+	}
+	blk.stream.WriteString(delta)
 	t.reflow()
 }
 
@@ -210,8 +229,13 @@ func (t *transcript) finalizeTurn(msg agentcore.AssistantMessage) {
 		t.collapseActivities()
 	}
 	if t.activeAssistant >= 0 {
+		blk := &t.blocks[t.activeAssistant]
 		if text != "" {
-			t.blocks[t.activeAssistant].text = text
+			blk.text = text
+			blk.stream = nil
+		} else if blk.stream != nil {
+			blk.text = blk.stream.String()
+			blk.stream = nil
 		}
 		if thought != "" && t.activeActivity < 0 {
 			index := t.activeAssistant
@@ -606,10 +630,11 @@ func (t transcript) renderBlock(blk transcriptBlock, streaming bool) string {
 	case roleThought:
 		return t.renderThought(blk)
 	default:
+		text := blk.displayText()
 		if streaming {
-			return t.renderMarked("●", t.theme.Success, t.theme.Assistant, blk.text, false)
+			return t.renderMarked("●", t.theme.Success, t.theme.Assistant, text, false)
 		}
-		return t.renderMarked("●", t.theme.Success, t.theme.Assistant, blk.text, true)
+		return t.renderMarked("●", t.theme.Success, t.theme.Assistant, text, true)
 	}
 }
 

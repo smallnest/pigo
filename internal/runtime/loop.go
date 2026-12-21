@@ -308,14 +308,16 @@ func afterTurn(ctx context.Context, agentCtx *agentcore.AgentContext, cfg *RunCo
 			applyTurnUpdate(agentCtx, cfg, upd)
 		}
 	}
-	maybeAutoCompact(ctx, agentCtx, cfg, emit, tel)
+	contextTokens := maybeAutoCompact(ctx, agentCtx, cfg, emit, tel)
 	// Record the latest context-utilization ratio once the turn has settled (after
 	// any compaction), so the telemetry summary reports the current used/window
 	// figure. This runs even when auto-compaction is disabled so utilization is
 	// still observable whenever the context window is known.
 	if tel != nil && cfg.ContextWindow > 0 {
-		tokens := compaction.EstimateContextTokens(agentCtx.Messages).Tokens
-		tel.recordContext(tokens, cfg.ContextWindow)
+		if contextTokens < 0 {
+			contextTokens = compaction.EstimateContextTokens(agentCtx.Messages).Tokens
+		}
+		tel.recordContext(contextTokens, cfg.ContextWindow)
 	}
 	if cfg.ShouldStopAfterTurn != nil {
 		return cfg.ShouldStopAfterTurn(ctx, agentCtx)
@@ -329,9 +331,11 @@ func afterTurn(ctx context.Context, agentCtx *agentcore.AgentContext, cfg *RunCo
 // under threshold. A compaction failure is non-fatal: the original context is
 // preserved and a CompactionEvent carrying ErrorMessage is emitted so the failure
 // is observable without aborting the run (US-004).
-func maybeAutoCompact(ctx context.Context, agentCtx *agentcore.AgentContext, cfg *RunConfig, emit func(agentcore.AgentEvent) error, tel *telemetry) {
+// maybeAutoCompact returns the settled context-token estimate when compaction
+// accounting is enabled, or -1 when afterTurn should estimate it itself.
+func maybeAutoCompact(ctx context.Context, agentCtx *agentcore.AgentContext, cfg *RunConfig, emit func(agentcore.AgentEvent) error, tel *telemetry) int {
 	if !cfg.Compaction.Enabled || cfg.ContextWindow <= 0 {
-		return
+		return -1
 	}
 	before := compaction.EstimateContextTokens(agentCtx.Messages).Tokens
 	// Record pre-compaction utilization so the ratio reflects the peak that
@@ -341,7 +345,7 @@ func maybeAutoCompact(ctx context.Context, agentCtx *agentcore.AgentContext, cfg
 		tel.recordContext(before, cfg.ContextWindow)
 	}
 	if !compaction.ShouldCompact(before, cfg.ContextWindow, cfg.Compaction) {
-		return
+		return before
 	}
 	// Signal the start so a front-end can show an in-progress indicator while the
 	// summarization request (an LLM call that blocks the loop) is in flight.
@@ -356,11 +360,11 @@ func maybeAutoCompact(ctx context.Context, agentCtx *agentcore.AgentContext, cfg
 			KeptCount:    kept,
 			ErrorMessage: err.Error(),
 		})
-		return
+		return before
 	}
 	if res == nil {
 		// Nothing to summarize (cut point left no prefix); leave context as-is.
-		return
+		return before
 	}
 	// Persist a checkpoint of the collapsed prefix before rewriting the context so
 	// a later run can reload it (infinite context, #480/#481). It reuses the
@@ -379,6 +383,7 @@ func maybeAutoCompact(ctx context.Context, agentCtx *agentcore.AgentContext, cfg
 		SummarizedCount: summarized,
 		KeptCount:       len(rebuilt) - 1,
 	})
+	return after
 }
 
 // runCompaction invokes compaction.Compact with the loop's summarization config,

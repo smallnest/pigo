@@ -167,7 +167,10 @@ func (d *OpenAIDecoder) applyToolDelta(tc openaiToolDelta) {
 	if call == nil {
 		call = &openaiToolCall{}
 		d.toolCalls[tc.Index] = call
-		d.toolOrder = append(d.toolOrder, tc.Index)
+		pos := sort.SearchInts(d.toolOrder, tc.Index)
+		d.toolOrder = append(d.toolOrder, 0)
+		copy(d.toolOrder[pos+1:], d.toolOrder[pos:])
+		d.toolOrder[pos] = tc.Index
 	}
 	if tc.ID != "" {
 		call.id = tc.ID
@@ -201,6 +204,7 @@ func (d *OpenAIDecoder) partial() agentcore.AssistantMessage {
 		StopReason:    d.stopReason,
 		ResponseID:    d.responseID,
 		ResponseModel: d.responseModel,
+		Content:       make(agentcore.ContentList, 0, 2+len(d.toolOrder)),
 	}
 	if d.inputTokens != 0 || d.outputTokens != 0 {
 		msg.Usage = &agentcore.Usage{InputTokens: d.inputTokens, OutputTokens: d.outputTokens}
@@ -212,10 +216,7 @@ func (d *OpenAIDecoder) partial() agentcore.AssistantMessage {
 		msg.Content = append(msg.Content, agentcore.NewTextContent(d.text.String()))
 	}
 
-	idx := make([]int, len(d.toolOrder))
-	copy(idx, d.toolOrder)
-	sort.Ints(idx)
-	for _, i := range idx {
+	for _, i := range d.toolOrder {
 		call := d.toolCalls[i]
 		if call == nil {
 			continue

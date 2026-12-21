@@ -107,34 +107,82 @@ func (d *openAICompatDriver) StreamCompletion(ctx context.Context, req Completio
 	return StreamRequest(ctx, TransportConfig{NewRequest: newReq, Decoder: NewOpenAIDecoder()})
 }
 
+type openAIRequestBody struct {
+	Model           string              `json:"model"`
+	Messages        []openAIMessage     `json:"messages"`
+	Stream          bool                `json:"stream"`
+	StreamOptions   openAIStreamOptions `json:"stream_options"`
+	ReasoningEffort string              `json:"reasoning_effort,omitempty"`
+	MaxTokens       int                 `json:"max_tokens,omitempty"`
+	MaxCompletion   int                 `json:"max_completion_tokens,omitempty"`
+	Tools           []openAITool        `json:"tools,omitempty"`
+}
+
+type openAIStreamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
+}
+
+type openAIMessage struct {
+	Role       string           `json:"role"`
+	Content    any              `json:"content"`
+	ToolCalls  []openAIToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string           `json:"tool_call_id,omitempty"`
+}
+
+type openAIToolCall struct {
+	ID       string             `json:"id"`
+	Type     string             `json:"type"`
+	Function openAIFunctionCall `json:"function"`
+}
+
+type openAIFunctionCall struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+type openAITool struct {
+	Type     string         `json:"type"`
+	Function openAIFunction `json:"function"`
+}
+
+type openAIFunction struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Parameters  json.RawMessage `json:"parameters"`
+}
+
 // encodeOpenAIRequest serializes a CompletionRequest into an OpenAI Chat
 // Completions JSON body with streaming enabled and usage requested.
 func encodeOpenAIRequest(req CompletionRequest) ([]byte, error) {
-	msgs := make([]map[string]any, 0, len(req.Context.Messages)+1)
+	msgs := make([]openAIMessage, 0, len(req.Context.Messages)+1)
 	if sp := req.Context.SystemPrompt; sp != "" {
-		msgs = append(msgs, map[string]any{"role": "system", "content": sp})
+		msgs = append(msgs, openAIMessage{Role: "system", Content: sp})
 	}
 	for _, m := range req.Context.Messages {
 		msgs = append(msgs, encodeOpenAIMessage(m)...)
 	}
-	body := map[string]any{
-		"model":          req.Model,
-		"messages":       msgs,
-		"stream":         true,
-		"stream_options": map[string]any{"include_usage": true},
+	body := openAIRequestBody{
+		Model:         req.Model,
+		Messages:      msgs,
+		Stream:        true,
+		StreamOptions: openAIStreamOptions{IncludeUsage: true},
 	}
 	// Reasoning effort: when a thinking level is requested, forward it as the
 	// OpenAI `reasoning_effort` field. Reasoning models (o-series, DeepSeek-R1,
 	// GLM-thinking, …) read this to open their reasoning channel; omitting it
 	// leaves them at their default and effectively disables extended reasoning.
 	if effort := openAIReasoningEffort(req.Config.ThinkingLevel); effort != "" {
-		body["reasoning_effort"] = effort
+		body.ReasoningEffort = effort
 	}
 	if maxTok := maxOutputTokensFor(req); maxTok > 0 {
-		body[openAIMaxTokensField(req.Model)] = maxTok
+		if openAIMaxTokensField(req.Model) == "max_completion_tokens" {
+			body.MaxCompletion = maxTok
+		} else {
+			body.MaxTokens = maxTok
+		}
 	}
 	if tools := encodeOpenAITools(req.Context.Tools); len(tools) > 0 {
-		body["tools"] = tools
+		body.Tools = tools
 	}
 	return json.Marshal(body)
 }
@@ -178,49 +226,49 @@ func openAIReasoningEffort(level agentcore.ThinkingLevel) string {
 // encodeOpenAIMessage maps one pigo message onto the OpenAI wire shape. An
 // assistant message may expand to content + tool_calls in a single entry; a
 // tool result becomes a role:"tool" entry keyed by tool_call_id.
-func encodeOpenAIMessage(m agentcore.Message) []map[string]any {
+func encodeOpenAIMessage(m agentcore.Message) []openAIMessage {
 	switch msg := m.(type) {
 	case agentcore.UserMessage:
-		return []map[string]any{{"role": "user", "content": openAIUserContent(msg.Content)}}
+		return []openAIMessage{{Role: "user", Content: openAIUserContent(msg.Content)}}
 	case agentcore.CompactionMessage:
 		// A compaction checkpoint stands in for compacted history as user text.
 		u := msg.AsUserMessage()
-		return []map[string]any{{"role": "user", "content": openAIUserContent(u.Content)}}
+		return []openAIMessage{{Role: "user", Content: openAIUserContent(u.Content)}}
 	case agentcore.AssistantMessage:
-		entry := map[string]any{"role": "assistant"}
+		entry := openAIMessage{Role: "assistant"}
 		text := agentcore.ContentToText(msg.Content)
-		var toolCalls []map[string]any
+		var toolCalls []openAIToolCall
 		for _, c := range msg.Content {
 			if tc, ok := c.(agentcore.ToolCallContent); ok {
-				toolCalls = append(toolCalls, map[string]any{
-					"id":   tc.ID,
-					"type": "function",
-					"function": map[string]any{
-						"name":      tc.Name,
-						"arguments": string(tc.Arguments),
+				toolCalls = append(toolCalls, openAIToolCall{
+					ID:   tc.ID,
+					Type: "function",
+					Function: openAIFunctionCall{
+						Name:      tc.Name,
+						Arguments: string(tc.Arguments),
 					},
 				})
 			}
 		}
 		if len(toolCalls) > 0 {
-			entry["tool_calls"] = toolCalls
+			entry.ToolCalls = toolCalls
 			// With tool calls present, send content as JSON null when there is no
 			// accompanying text: an empty string trips strict gateways (e.g. vLLM)
 			// that expect null | non-empty for an assistant tool-call turn.
 			if text == "" {
-				entry["content"] = nil
+				entry.Content = nil
 			} else {
-				entry["content"] = text
+				entry.Content = text
 			}
 		} else {
-			entry["content"] = text
+			entry.Content = text
 		}
-		return []map[string]any{entry}
+		return []openAIMessage{entry}
 	case agentcore.ToolResultMessage:
-		return []map[string]any{{
-			"role":         "tool",
-			"tool_call_id": msg.ToolCallID,
-			"content":      agentcore.ContentToText(msg.Content),
+		return []openAIMessage{{
+			Role:       "tool",
+			ToolCallID: msg.ToolCallID,
+			Content:    agentcore.ContentToText(msg.Content),
 		}}
 	default:
 		return nil
@@ -264,22 +312,22 @@ func openAIUserContent(content agentcore.ContentList) any {
 }
 
 // encodeOpenAITools maps AgentTools onto the OpenAI function-tool schema.
-func encodeOpenAITools(tools []agentcore.AgentTool) []map[string]any {
+func encodeOpenAITools(tools []agentcore.AgentTool) []openAITool {
 	if len(tools) == 0 {
 		return nil
 	}
-	out := make([]map[string]any, 0, len(tools))
+	out := make([]openAITool, 0, len(tools))
 	for _, t := range tools {
 		params := json.RawMessage(t.Schema())
 		if len(params) == 0 {
 			params = json.RawMessage("{}")
 		}
-		out = append(out, map[string]any{
-			"type": "function",
-			"function": map[string]any{
-				"name":        t.Name(),
-				"description": t.Description(),
-				"parameters":  params,
+		out = append(out, openAITool{
+			Type: "function",
+			Function: openAIFunction{
+				Name:        t.Name(),
+				Description: t.Description(),
+				Parameters:  params,
 			},
 		})
 	}
@@ -339,30 +387,58 @@ func (d *anthropicCompatDriver) StreamCompletion(ctx context.Context, req Comple
 	return StreamRequest(ctx, TransportConfig{NewRequest: newReq, Decoder: NewAnthropicDecoder()})
 }
 
+type anthropicRequestBody struct {
+	Model     string             `json:"model"`
+	Messages  []anthropicMessage `json:"messages"`
+	Stream    bool               `json:"stream"`
+	System    string             `json:"system,omitempty"`
+	MaxTokens int                `json:"max_tokens"`
+	Thinking  *anthropicThinking `json:"thinking,omitempty"`
+	Tools     []anthropicTool    `json:"tools,omitempty"`
+}
+
+type anthropicMessage struct {
+	Role    string `json:"role"`
+	Content any    `json:"content"`
+}
+
+type anthropicThinking struct {
+	Type         string `json:"type"`
+	BudgetTokens int    `json:"budget_tokens"`
+}
+
+type anthropicTool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	InputSchema json.RawMessage `json:"input_schema"`
+}
+
 // encodeAnthropicRequest serializes a CompletionRequest into an Anthropic
 // Messages JSON body with streaming enabled. The system prompt is a top-level
 // field; tool results and tool calls follow the Messages content-block shape.
 func encodeAnthropicRequest(req CompletionRequest, models []Model) ([]byte, error) {
-	msgs := make([]map[string]any, 0, len(req.Context.Messages))
+	msgs := make([]anthropicMessage, 0, len(req.Context.Messages))
 	for _, m := range req.Context.Messages {
 		enc := encodeAnthropicMessage(m)
-		if enc == nil {
+		if enc.Role == "" {
 			continue
 		}
-		if len(msgs) > 0 && msgs[len(msgs)-1]["role"] == "user" && enc["role"] == "user" {
-			prev := msgs[len(msgs)-1]
-			prev["content"] = append(toAnthropicBlocks(prev["content"]), toAnthropicBlocks(enc["content"])...)
+		if len(msgs) > 0 && msgs[len(msgs)-1].Role == "user" && enc.Role == "user" {
+			msgs[len(msgs)-1].Content = append(
+				toAnthropicBlocks(msgs[len(msgs)-1].Content),
+				toAnthropicBlocks(enc.Content)...,
+			)
 			continue
 		}
 		msgs = append(msgs, enc)
 	}
-	body := map[string]any{
-		"model":    req.Model,
-		"messages": msgs,
-		"stream":   true,
+	body := anthropicRequestBody{
+		Model:    req.Model,
+		Messages: msgs,
+		Stream:   true,
 	}
 	if sp := req.Context.SystemPrompt; sp != "" {
-		body["system"] = sp
+		body.System = sp
 	}
 	maxTok := maxOutputTokensFor(req)
 	if maxTok <= 0 {
@@ -382,11 +458,11 @@ func encodeAnthropicRequest(req CompletionRequest, models []Model) ([]byte, erro
 		if minTok := budget + anthropicResponseHeadroom; maxTok < minTok {
 			maxTok = minTok
 		}
-		body["thinking"] = map[string]any{"type": "enabled", "budget_tokens": budget}
+		body.Thinking = &anthropicThinking{Type: "enabled", BudgetTokens: budget}
 	}
-	body["max_tokens"] = maxTok
+	body.MaxTokens = maxTok
 	if tools := encodeAnthropicTools(req.Context.Tools); len(tools) > 0 {
-		body["tools"] = tools
+		body.Tools = tools
 	}
 	return json.Marshal(body)
 }
@@ -433,13 +509,13 @@ func anthropicThinkingBudget(level agentcore.ThinkingLevel) int {
 // encodeAnthropicMessage maps one pigo message onto the Anthropic Messages
 // wire shape. Assistant tool calls become tool_use blocks; tool results become
 // a user message carrying a tool_result block (Anthropic's convention).
-func encodeAnthropicMessage(m agentcore.Message) map[string]any {
+func encodeAnthropicMessage(m agentcore.Message) anthropicMessage {
 	switch msg := m.(type) {
 	case agentcore.UserMessage:
-		return map[string]any{"role": "user", "content": anthropicUserContent(msg.Content)}
+		return anthropicMessage{Role: "user", Content: anthropicUserContent(msg.Content)}
 	case agentcore.CompactionMessage:
 		u := msg.AsUserMessage()
-		return map[string]any{"role": "user", "content": anthropicUserContent(u.Content)}
+		return anthropicMessage{Role: "user", Content: anthropicUserContent(u.Content)}
 	case agentcore.AssistantMessage:
 		var blocks []map[string]any
 		// Thinking blocks must precede tool_use in the same assistant turn:
@@ -486,7 +562,7 @@ func encodeAnthropicMessage(m agentcore.Message) map[string]any {
 			// block ("text must be non-empty" is rejected by strict endpoints).
 			blocks = []map[string]any{{"type": "text", "text": " "}}
 		}
-		return map[string]any{"role": "assistant", "content": blocks}
+		return anthropicMessage{Role: "assistant", Content: blocks}
 	case agentcore.ToolResultMessage:
 		block := map[string]any{
 			"type":        "tool_result",
@@ -496,9 +572,9 @@ func encodeAnthropicMessage(m agentcore.Message) map[string]any {
 		if msg.IsError {
 			block["is_error"] = true
 		}
-		return map[string]any{"role": "user", "content": []map[string]any{block}}
+		return anthropicMessage{Role: "user", Content: []map[string]any{block}}
 	default:
-		return nil
+		return anthropicMessage{}
 	}
 }
 
@@ -597,20 +673,20 @@ func checkImageSupport(providerName, model string, models []Model, msgs []agentc
 }
 
 // encodeAnthropicTools maps AgentTools onto the Anthropic tool schema.
-func encodeAnthropicTools(tools []agentcore.AgentTool) []map[string]any {
+func encodeAnthropicTools(tools []agentcore.AgentTool) []anthropicTool {
 	if len(tools) == 0 {
 		return nil
 	}
-	out := make([]map[string]any, 0, len(tools))
+	out := make([]anthropicTool, 0, len(tools))
 	for _, t := range tools {
 		schema := json.RawMessage(t.Schema())
 		if len(schema) == 0 {
 			schema = json.RawMessage("{}")
 		}
-		out = append(out, map[string]any{
-			"name":         t.Name(),
-			"description":  t.Description(),
-			"input_schema": schema,
+		out = append(out, anthropicTool{
+			Name:        t.Name(),
+			Description: t.Description(),
+			InputSchema: schema,
 		})
 	}
 	return out

@@ -2,6 +2,7 @@ package agentcore
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -36,6 +37,20 @@ func TestContentToText(t *testing.T) {
 				t.Errorf("ContentToText = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// BenchmarkContentToTextSingle measures the streaming fast path: one text block
+// should return the underlying string without allocating or copying it.
+func BenchmarkContentToTextSingle(b *testing.B) {
+	text := strings.Repeat("x", 64*1024)
+	list := ContentList{NewTextContent(text)}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if ContentToText(list) != text {
+			b.Fatal("unexpected text")
+		}
 	}
 }
 

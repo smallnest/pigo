@@ -11,11 +11,33 @@ import (
 // compatible gateway. Non-text blocks (thinking, tool calls) are surfaced
 // through their own fields, so they are skipped here.
 func ContentToText(list ContentList) string {
+	// The overwhelmingly common streaming case is a single text block. Return
+	// its string directly instead of copying it into a Builder on every
+	// message_update event.
+	var first string
+	seen := false
 	var b strings.Builder
 	for _, c := range list {
-		if tc, ok := c.(TextContent); ok {
-			b.WriteString(tc.Text)
+		tc, ok := c.(TextContent)
+		if !ok {
+			continue
 		}
+		if !seen {
+			first = tc.Text
+			seen = true
+			continue
+		}
+		if b.Len() == 0 {
+			b.Grow(len(first) + len(tc.Text))
+			b.WriteString(first)
+		}
+		b.WriteString(tc.Text)
+	}
+	if !seen {
+		return ""
+	}
+	if b.Len() == 0 {
+		return first
 	}
 	return b.String()
 }

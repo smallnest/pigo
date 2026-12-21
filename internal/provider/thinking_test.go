@@ -123,9 +123,9 @@ func TestAnthropicThinkingBlockEcho(t *testing.T) {
 		},
 	}
 	entry := encodeAnthropicMessage(msg)
-	blocks, ok := entry["content"].([]map[string]any)
+	blocks, ok := entry.Content.([]map[string]any)
 	if !ok || len(blocks) != 2 {
-		t.Fatalf("want 2 content blocks, got %#v", entry["content"])
+		t.Fatalf("want 2 content blocks, got %#v", entry.Content)
 	}
 	if blocks[0]["type"] != "thinking" {
 		t.Errorf("first block type = %v, want thinking", blocks[0]["type"])
@@ -144,7 +144,7 @@ func TestAnthropicRedactedThinkingEcho(t *testing.T) {
 	think := agentcore.ThinkingContent{Type: agentcore.ContentTypeThinking, Redacted: true, ThinkingSignature: "redacted-data"}
 	msg := agentcore.AssistantMessage{Content: agentcore.ContentList{think}}
 	entry := encodeAnthropicMessage(msg)
-	blocks := entry["content"].([]map[string]any)
+	blocks := entry.Content.([]map[string]any)
 	if blocks[0]["type"] != "redacted_thinking" || blocks[0]["data"] != "redacted-data" {
 		t.Errorf("redacted block = %#v", blocks[0])
 	}
@@ -160,17 +160,17 @@ func TestOpenAIAssistantContentNullWithToolCalls(t *testing.T) {
 		},
 	}
 	entry := encodeOpenAIMessage(toolOnly)[0]
-	if entry["content"] != nil {
-		t.Errorf("tool-only content = %#v, want nil", entry["content"])
+	if entry.Content != nil {
+		t.Errorf("tool-only content = %#v, want nil", entry.Content)
 	}
-	if _, ok := entry["tool_calls"]; !ok {
+	if len(entry.ToolCalls) == 0 {
 		t.Error("tool_calls missing")
 	}
 
 	textOnly := agentcore.AssistantMessage{
 		Content: agentcore.ContentList{agentcore.NewTextContent("hi")},
 	}
-	if got := encodeOpenAIMessage(textOnly)[0]["content"]; got != "hi" {
+	if got := encodeOpenAIMessage(textOnly)[0].Content; got != "hi" {
 		t.Errorf("text content = %#v, want hi", got)
 	}
 }
@@ -180,7 +180,7 @@ func TestOpenAIAssistantContentNullWithToolCalls(t *testing.T) {
 func TestAnthropicEmptyAssistantNoEmptyText(t *testing.T) {
 	msg := agentcore.AssistantMessage{Content: agentcore.ContentList{agentcore.NewTextContent("")}}
 	entry := encodeAnthropicMessage(msg)
-	blocks := entry["content"].([]map[string]any)
+	blocks := entry.Content.([]map[string]any)
 	if len(blocks) != 1 {
 		t.Fatalf("want 1 fallback block, got %d", len(blocks))
 	}

@@ -27,18 +27,6 @@ func isValidCutPoint(msg agentcore.Message) bool {
 	}
 }
 
-// findValidCutPoints returns the indices of all messages that may serve as cut
-// points, in ascending order.
-func findValidCutPoints(msgs []agentcore.Message) []int {
-	var pts []int
-	for i, m := range msgs {
-		if isValidCutPoint(m) {
-			pts = append(pts, i)
-		}
-	}
-	return pts
-}
-
 // findTurnStartIndex scans backwards from idx to find the user message that
 // starts the turn containing idx, returning -1 if none is found.
 func findTurnStartIndex(msgs []agentcore.Message, idx int) int {
@@ -58,37 +46,51 @@ func findTurnStartIndex(msgs []agentcore.Message, idx int) int {
 //
 // When no valid cut point exists, it keeps everything (FirstKeptIndex 0).
 func FindCutPoint(msgs []agentcore.Message, keepRecentTokens int) CutPointResult {
-	cutPoints := findValidCutPoints(msgs)
-	if len(cutPoints) == 0 {
-		return CutPointResult{FirstKeptIndex: 0, TurnStartIndex: -1, IsSplitTurn: false}
-	}
-
-	// Default to the earliest valid cut point (keep as much as possible) when
-	// the retained budget is never reached.
-	cutIndex := cutPoints[0]
-
+	// Find the first valid cut point once, while also locating the budget
+	// boundary. This keeps the operation linear and avoids allocating a slice of
+	// every candidate cut point on each compaction check.
+	earliestCut := -1
+	boundary := -1
 	accumulated := 0
 	for i := len(msgs) - 1; i >= 0; i-- {
+		if isValidCutPoint(msgs[i]) {
+			earliestCut = i
+		}
 		accumulated += EstimateTokens(msgs[i])
 		if accumulated >= keepRecentTokens {
-			// Snap to the nearest valid cut point at or after i, so the kept
-			// window starts on a cuttable boundary. If the budget was reached
-			// inside a trailing tool result after the last valid cut point,
-			// fall back to the latest valid cut point rather than index 0 so
-			// compaction still makes progress.
-			found := false
-			for _, c := range cutPoints {
-				if c >= i {
-					cutIndex = c
-					found = true
-					break
-				}
-			}
-			if !found {
-				cutIndex = cutPoints[len(cutPoints)-1]
-			}
+			boundary = i
 			break
 		}
+	}
+
+	if boundary < 0 {
+		if earliestCut < 0 {
+			earliestCut = 0
+		}
+		return CutPointResult{FirstKeptIndex: earliestCut, TurnStartIndex: -1, IsSplitTurn: false}
+	}
+
+	// Snap forward to the first valid cut point at or after the budget
+	// boundary. If the boundary fell inside trailing tool results, scan forward
+	// to the next user/assistant message. If none exists, retain the latest
+	// valid cut point seen before the boundary.
+	cutIndex := -1
+	for i := boundary; i < len(msgs); i++ {
+		if isValidCutPoint(msgs[i]) {
+			cutIndex = i
+			break
+		}
+	}
+	if cutIndex < 0 {
+		for i := boundary - 1; i >= 0; i-- {
+			if isValidCutPoint(msgs[i]) {
+				cutIndex = i
+				break
+			}
+		}
+	}
+	if cutIndex < 0 {
+		return CutPointResult{FirstKeptIndex: 0, TurnStartIndex: -1, IsSplitTurn: false}
 	}
 
 	cutOnUser := msgs[cutIndex].Role() == agentcore.RoleUser

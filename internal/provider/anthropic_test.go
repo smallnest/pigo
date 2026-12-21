@@ -258,6 +258,42 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
 	}
 }
 
+// TestAnthropicDecoderOutOfOrderBlocksOrder verifies content blocks arriving
+// out of index order still materialize in index order.
+func TestAnthropicDecoderOutOfOrderBlocksOrder(t *testing.T) {
+	dec := NewAnthropicDecoder()
+	for _, payload := range []string{
+		`{"type":"content_block_start","index":1,"content_block":{"type":"text","text":"second"}}`,
+		`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"first"}}`,
+	} {
+		if _, err := dec.Decode([]byte(payload)); err != nil {
+			t.Fatalf("Decode(%s): %v", payload, err)
+		}
+	}
+	finish, err := dec.Finish()
+	if err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
+	if len(finish) != 1 {
+		t.Fatalf("Finish events = %d, want 1", len(finish))
+	}
+	done, ok := finish[0].(StreamDoneEvent)
+	if !ok {
+		t.Fatalf("finish event = %T, want StreamDoneEvent", finish[0])
+	}
+	if len(done.Message.Content) != 2 {
+		t.Fatalf("content blocks = %d, want 2", len(done.Message.Content))
+	}
+	first, ok := done.Message.Content[0].(agentcore.TextContent)
+	if !ok || first.Text != "first" {
+		t.Fatalf("first block = %+v, want text first", done.Message.Content[0])
+	}
+	second, ok := done.Message.Content[1].(agentcore.TextContent)
+	if !ok || second.Text != "second" {
+		t.Fatalf("second block = %+v, want text second", done.Message.Content[1])
+	}
+}
+
 // TestAnthropicDecoderThroughTransport wires the decoder through the real
 // transport pump against a recorded SSE server, exercising the full path.
 func TestAnthropicDecoderThroughTransport(t *testing.T) {

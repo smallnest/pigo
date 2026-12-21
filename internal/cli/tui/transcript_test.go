@@ -59,6 +59,27 @@ func TestTranscriptStreamingConcat(t *testing.T) {
 	}
 }
 
+// TestTranscriptStreamingRendersBeforeFinalize verifies the builder-backed
+// streaming path is visible immediately and survives a finalize that carries no
+// authoritative text.
+func TestTranscriptStreamingRendersBeforeFinalize(t *testing.T) {
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(40, 12)
+	tr.appendDelta("Hello ")
+	tr.appendDelta("world")
+
+	if out := stripANSI(tr.renderAll()); !strings.Contains(out, "● Hello world") {
+		t.Fatalf("streaming text not rendered before finalize:\n%s", out)
+	}
+	tr.finalizeTurn(agentcore.AssistantMessage{})
+	if got := tr.blocks[0].text; got != "Hello world" {
+		t.Fatalf("finalized block text = %q, want Hello world", got)
+	}
+	if out := stripANSI(tr.renderAll()); !strings.Contains(out, "Hello world") {
+		t.Fatalf("finalized text missing after empty turn end:\n%s", out)
+	}
+}
+
 // TestTranscriptSurfacesTurnError verifies a turn that ends with stopReason
 // error surfaces the provider's error message as a system block rather than
 // finalizing an empty turn and returning silently to the prompt. The loop

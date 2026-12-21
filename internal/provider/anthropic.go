@@ -266,7 +266,10 @@ func (d *AnthropicDecoder) finishDone() []StreamEvent {
 // putBlock records a block at index, tracking first-seen order.
 func (d *AnthropicDecoder) putBlock(index int, b *anthropicBlock) {
 	if _, seen := d.blocks[index]; !seen {
-		d.order = append(d.order, index)
+		pos := sort.SearchInts(d.order, index)
+		d.order = append(d.order, 0)
+		copy(d.order[pos+1:], d.order[pos:])
+		d.order[pos] = index
 	}
 	d.blocks[index] = b
 }
@@ -283,16 +286,13 @@ func (d *AnthropicDecoder) partial() agentcore.AssistantMessage {
 		StopReason:    d.stopReason,
 		ResponseID:    d.responseID,
 		ResponseModel: d.responseModel,
+		Content:       make(agentcore.ContentList, 0, len(d.order)),
 	}
 	if d.inputTokens != 0 || d.outputTokens != 0 {
 		msg.Usage = &agentcore.Usage{InputTokens: d.inputTokens, OutputTokens: d.outputTokens}
 	}
 
-	idx := make([]int, len(d.order))
-	copy(idx, d.order)
-	sort.Ints(idx)
-
-	for _, i := range idx {
+	for _, i := range d.order {
 		b := d.blocks[i]
 		if b == nil {
 			continue

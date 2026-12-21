@@ -62,6 +62,17 @@ func (t *telemetry) observe(ev agentcore.AgentEvent) {
 	if t == nil {
 		return
 	}
+	// Streaming message events are the hottest events in a run and carry no
+	// telemetry signal. Skip the mutex on that path entirely.
+	switch ev.(type) {
+	case agentcore.TurnStartEvent,
+		agentcore.ToolExecutionStartEvent,
+		agentcore.ToolExecutionEndEvent,
+		agentcore.TurnEndEvent,
+		agentcore.CompactionEvent:
+	default:
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	switch e := ev.(type) {
