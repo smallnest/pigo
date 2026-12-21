@@ -25,6 +25,9 @@ type Theme struct {
 	ToolHeader lipgloss.Style
 	// ToolBody styles the body/output region of a tool card.
 	ToolBody lipgloss.Style
+	// Section styles the small labelled sub-sections inside a tool card
+	// (Input / Response / Diff).
+	Section lipgloss.Style
 	// StatusBar styles the persistent bottom status bar.
 	StatusBar lipgloss.Style
 	// Accent styles file names and other highlighted tokens (blue).
@@ -88,6 +91,9 @@ func DefaultTheme() Theme {
 			Bold(true),
 		ToolBody: lipgloss.NewStyle().
 			Foreground(lipgloss.Color(colorGray)),
+		Section: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(colorGray)).
+			Bold(true),
 		StatusBar: lipgloss.NewStyle().
 			Foreground(lipgloss.Color(colorUser)).
 			Background(lipgloss.Color(colorStatus)),

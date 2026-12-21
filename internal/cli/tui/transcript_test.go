@@ -212,6 +212,73 @@ func TestTranscriptCJKWrap(t *testing.T) {
 	}
 }
 
+// TestTranscriptSectionMarkers verifies each block kind gets its own leading
+// icon so prompt / reply / recap / finish / compaction / error / session
+// sections read as visually distinct paragraphs, mirroring Claude Code.
+func TestTranscriptSectionMarkers(t *testing.T) {
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(72, 30)
+	tr.addUser("first prompt")
+	tr.appendDelta("first answer")
+	tr.finalizeTurn(agentcore.AssistantMessage{Content: agentcore.ContentList{agentcore.NewTextContent("first answer")}})
+	tr.addSystem("recap: summary of work")
+	tr.addSystem("Finished in 5s · 2 tools · done 4:51 PM")
+	tr.addSystem("(context compacted)")
+	tr.addSystem("error: boom")
+	tr.addSystem("resumed session abc (2 messages)")
+
+	out := stripANSI(tr.renderAll())
+	for _, want := range []string{
+		"❯ first prompt",
+		"● first answer",
+		"※ recap: summary of work",
+		"✻ Finished in 5s · 2 tools · done 4:51 PM",
+		"↻ (context compacted)",
+		"✗ error: boom",
+		"⟳ resumed session abc (2 messages)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("rendered transcript missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestTranscriptMarkedBlocksHangingIndent verifies that body text wraps to the
+// space left after the marker gutter and continuation lines align under it.
+func TestTranscriptMarkedBlocksHangingIndent(t *testing.T) {
+	const width = 24
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(width, 20)
+	tr.addUser("this prompt is long enough to wrap onto another line")
+	tr.addSystem("recap: this recap is long enough to wrap onto another line too")
+
+	lines := strings.Split(stripANSI(tr.renderAll()), "\n")
+	for _, ln := range lines {
+		if w := ui.Width(ln); w > width {
+			t.Errorf("line width %d > %d: %q", w, width, ln)
+		}
+	}
+	if !strings.HasPrefix(lines[0], "❯ ") {
+		t.Fatalf("first line = %q, want ❯ gutter", lines[0])
+	}
+	if len(lines) < 2 || !strings.HasPrefix(lines[1], "  ") || strings.HasPrefix(lines[1], "   ") {
+		t.Errorf("wrapped user continuation line = %q, want two-space indent", lines[1])
+	}
+	foundRecap := false
+	for i, ln := range lines {
+		if strings.HasPrefix(ln, "※ ") {
+			foundRecap = true
+			if i+1 >= len(lines) || !strings.HasPrefix(lines[i+1], "  ") || strings.HasPrefix(lines[i+1], "   ") {
+				t.Errorf("wrapped recap continuation line = %q, want two-space indent", lines[i+1])
+			}
+			break
+		}
+	}
+	if !foundRecap {
+		t.Errorf("recap marker missing from render:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
 // TestTranscriptScrollbar verifies the scrollbar policy: the gutter is hidden
 // while the content fits (nothing to scroll) and appears only once the content
 // overflows. When overflowing, a rounded pill thumb (body "█" with half-block

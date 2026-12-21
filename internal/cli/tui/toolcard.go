@@ -118,7 +118,7 @@ func (c toolCard) render(theme Theme, width int) string {
 	lines = append(lines, icon+" "+theme.ToolHeader.Render(header))
 
 	if len(c.input) > 0 {
-		lines = append(lines, theme.ToolBody.Render("Input arguments"))
+		lines = append(lines, theme.Section.Render("▸ Input arguments"))
 		for _, k := range sortedKeys(c.input) {
 			kv := "  " + k + ": " + fmt.Sprintf("%v", c.input[k])
 			lines = append(lines, theme.ToolBody.Render(WrapToWidth(kv, inner)))
@@ -126,7 +126,7 @@ func (c toolCard) render(theme Theme, width int) string {
 	}
 
 	if len(c.response) > 0 {
-		lines = append(lines, theme.ToolBody.Render("Response"))
+		lines = append(lines, theme.Section.Render("↳ Response"))
 		resp := c.response
 		truncated := false
 		if !c.expanded && len(resp) > collapsedResponseLines {
@@ -134,16 +134,16 @@ func (c toolCard) render(theme Theme, width int) string {
 			truncated = true
 		}
 		for _, n := range resp {
-			indent := strings.Repeat("  ", n.depth)
+			indent := strings.Repeat("  ", n.depth+1)
 			lines = append(lines, theme.ToolBody.Render(WrapToWidth(indent+n.text, inner)))
 		}
 		if truncated {
-			lines = append(lines, theme.System.Render("(Ctrl+O for more)"))
+			lines = append(lines, theme.System.Render("↳ (Ctrl+O for more)"))
 		}
 	}
 
 	if c.diff != "" {
-		lines = append(lines, theme.ToolBody.Render("Diff"))
+		lines = append(lines, theme.Section.Render("± Diff"))
 		dl := strings.Split(strings.TrimRight(c.diff, "\n"), "\n")
 		truncated := false
 		if !c.expanded && len(dl) > collapsedDiffLines {
@@ -154,7 +154,7 @@ func (c toolCard) render(theme Theme, width int) string {
 			lines = append(lines, diffLineStyle(theme, ln).Render(WrapToWidth("  "+ln, inner)))
 		}
 		if truncated {
-			lines = append(lines, theme.System.Render("(Ctrl+O for more)"))
+			lines = append(lines, theme.System.Render("↳ (Ctrl+O for more)"))
 		}
 	}
 

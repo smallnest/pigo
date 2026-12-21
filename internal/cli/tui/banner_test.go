@@ -35,6 +35,19 @@ func TestRenderBannerShowsVersion(t *testing.T) {
 	}
 }
 
+// TestRenderBannerBlockLogo verifies the splash renders the large block-style
+// π logo rather than the old single-cell 𝛑 glyph.
+func TestRenderBannerBlockLogo(t *testing.T) {
+	t.Setenv("PIGO_HOME", t.TempDir())
+	out := renderBanner(DefaultTheme(), Options{Version: "dev"}, "/tmp/proj")
+	if !strings.Contains(out, "▄▄████████████████▄▄") {
+		t.Errorf("banner missing large block π logo:\n%s", out)
+	}
+	if strings.Contains(out, "𝛑") {
+		t.Errorf("banner should no longer render the tiny one-cell 𝛑:\n%s", out)
+	}
+}
+
 func TestRenderBannerDevNoHint(t *testing.T) {
 	writeUpdateCache(t, "v9.9.9") // even with a newer tag cached...
 	out := renderBanner(DefaultTheme(), Options{Version: "dev"}, "/tmp/proj")

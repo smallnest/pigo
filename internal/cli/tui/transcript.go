@@ -8,6 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/cli/ui"
 )
 
 // This file implements the scrolling transcript region of the full-screen TUI
@@ -361,16 +362,14 @@ func (t *transcript) reflow() {
 }
 
 // renderAll joins every block, rendered to the current content width, into the
-// transcript body string. Consecutive turns are separated by a blank line before
-// a new user turn so requests read as visually distinct.
+// transcript body string. Every block is separated by a blank line so each
+// section (prompt, reply, tool card, meta notice, recap) reads as its own
+// paragraph rather than running together.
 func (t *transcript) renderAll() string {
 	var b strings.Builder
 	for i, blk := range t.blocks {
 		if i > 0 {
-			b.WriteByte('\n')
-			if blk.role == roleUser {
-				b.WriteByte('\n')
-			}
+			b.WriteString("\n\n")
 		}
 		b.WriteString(t.renderBlock(blk, i == t.activeAssistant))
 	}
@@ -378,12 +377,12 @@ func (t *transcript) renderAll() string {
 }
 
 // renderBlock wraps a block's text to the content width and applies the role's
-// theme style. Wrapping happens on the raw text (measured in display columns via
-// WrapToWidth) before styling so ANSI escapes never confuse the width math and
-// no double-width rune is split. A finalized assistant block is rendered as
-// Markdown (fix #3, mirroring the REPL's turn-end render); the still-streaming
-// block (streaming==true) stays plain text because Markdown can only be laid out
-// once the whole block is known.
+// theme style and leading section marker. Wrapping happens on the raw text
+// (measured in display columns via WrapToWidth) before styling so ANSI escapes
+// never confuse the width math and no double-width rune is split. A finalized
+// assistant block is rendered as Markdown (fix #3, mirroring the REPL's
+// turn-end render); the still-streaming block (streaming==true) stays plain text
+// because Markdown can only be laid out once the whole block is known.
 func (t transcript) renderBlock(blk transcriptBlock, streaming bool) string {
 	if blk.role == roleTool && blk.card != nil {
 		return blk.card.render(t.theme, t.width)
@@ -392,13 +391,96 @@ func (t transcript) renderBlock(blk transcriptBlock, streaming bool) string {
 	case roleBanner:
 		return blk.text
 	case roleUser:
-		return t.theme.User.Render(WrapToWidth(blk.text, t.width))
+		return t.renderMarked("❯", t.theme.Accent, t.theme.User, blk.text, false)
 	case roleSystem:
-		return t.theme.System.Render(WrapToWidth(blk.text, t.width))
+		icon, iconStyle, bodyStyle := t.systemMarker(blk.text)
+		return t.renderMarked(icon, iconStyle, bodyStyle, blk.text, false)
 	default:
 		if streaming {
-			return t.theme.Assistant.Render(WrapToWidth(blk.text, t.width))
+			return t.renderMarked("●", t.theme.Success, t.theme.Assistant, blk.text, false)
 		}
-		return renderMarkdown(blk.text, t.width)
+		return t.renderMarked("●", t.theme.Success, t.theme.Assistant, blk.text, true)
+	}
+}
+
+// renderMarked renders a section body with a one-column icon gutter: the first
+// line starts with the styled icon plus a space, and every continuation line is
+// indented by the same width so wrapped text lines up under the body. The body
+// is wrapped to the remaining width (never split mid-rune). Too-narrow widths
+// drop the gutter rather than clipping content. When markdown is true the body
+// is rendered through renderMarkdown first.
+func (t transcript) renderMarked(icon string, iconStyle, bodyStyle lipgloss.Style, text string, markdown bool) string {
+	prefix := icon + " "
+	gutter := ui.Width(prefix)
+	if t.width > 0 && t.width <= gutter {
+		if markdown {
+			return renderMarkdown(text, t.width)
+		}
+		return bodyStyle.Render(WrapToWidth(text, t.width))
+	}
+	bodyWidth := t.width - gutter
+	if t.width == 0 {
+		bodyWidth = 0
+	}
+	var body string
+	if markdown {
+		body = renderMarkdown(text, bodyWidth)
+	} else {
+		body = bodyStyle.Render(WrapToWidth(text, bodyWidth))
+	}
+	if body == "" {
+		return iconStyle.Render(icon)
+	}
+	lines := strings.Split(body, "\n")
+	var b strings.Builder
+	b.WriteString(iconStyle.Render(icon))
+	b.WriteByte(' ')
+	b.WriteString(lines[0])
+	cont := strings.Repeat(" ", gutter)
+	for _, line := range lines[1:] {
+		b.WriteByte('\n')
+		b.WriteString(cont)
+		b.WriteString(line)
+	}
+	return b.String()
+}
+
+// systemMarker classifies a system / meta notice into a leading glyph and its
+// icon/body styles. Small icons let status, recap, session, compaction, and
+// error sections read as distinct paragraphs at a glance (mirroring Claude
+// Code's ※ recap / ✻ finished / ● reply markers).
+func (t transcript) systemMarker(text string) (string, lipgloss.Style, lipgloss.Style) {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	switch {
+	case strings.HasPrefix(lower, "error:"),
+		strings.HasPrefix(lower, "run ended:"),
+		strings.HasPrefix(lower, "cannot "),
+		strings.Contains(lower, "failed:"):
+		return "✗", t.theme.Error, t.theme.Error
+	case strings.HasPrefix(lower, "recap:"),
+		strings.HasPrefix(lower, "note:"):
+		return "※", t.theme.Warn, t.theme.System
+	case strings.HasPrefix(lower, "finished in "):
+		return "✻", t.theme.Spinner, t.theme.System
+	case strings.HasPrefix(lower, "(interrupting"):
+		return "■", t.theme.Warn, t.theme.System
+	case strings.HasPrefix(lower, "resumed session"):
+		return "⟳", t.theme.Accent, t.theme.System
+	case strings.HasPrefix(lower, "renamed session"):
+		return "✎", t.theme.Accent, t.theme.System
+	case strings.HasPrefix(lower, "branched session"),
+		strings.HasPrefix(lower, "forked session"),
+		strings.HasPrefix(lower, "cloned session"):
+		return "↳", t.theme.Accent, t.theme.System
+	case strings.HasPrefix(lower, "cleared:"):
+		return "◇", t.theme.Accent, t.theme.System
+	case strings.HasPrefix(lower, "imported "):
+		return "⇣", t.theme.Accent, t.theme.System
+	case strings.HasPrefix(lower, "context rebuilt"),
+		strings.HasPrefix(lower, "(context compacted)"),
+		strings.HasPrefix(lower, "nothing to rebuild"):
+		return "↻", t.theme.Accent, t.theme.System
+	default:
+		return "›", t.theme.System, t.theme.System
 	}
 }

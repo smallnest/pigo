@@ -16,14 +16,25 @@ import (
 // withSession so it scrolls up as the conversation grows, like a shell's login
 // banner.
 
-// logoLines is the pigo logo, one string per row.
+// logoLines is the pigo logo, one string per row. A terminal cannot scale a
+// single glyph, so the 𝛑 mark is drawn large with half-block characters: an
+// eight-row bold italic π whose top bar and two slanted legs read as the brand
+// glyph at splash size instead of a tiny one-cell character.
 var logoLines = []string{
-	"𝛑",
+	"▄▄████████████████▄▄",
+	"▀▀▀████▀▀▀▀▀▀▀████▀▀",
+	"   ████       ████  ",
+	"  ████       ████   ",
+	" ▄███▀      ▄███▀   ",
+	" ████       ████    ",
+	"████        ████    ",
+	"████        ████▄   ",
 }
 
-// logoColors contains the ANSI color used for each logo row.
+// logoColors is the warm top-to-bottom ramp painted across the logo rows
+// (ANSI 256-color cube): bright gold at the top bar into deeper orange legs.
 var logoColors = []string{
-	"214",
+	"220", "214", "214", "208", "208", "202", "202", "196",
 }
 
 // renderBanner paints the logo gradient and joins it with a config panel showing

@@ -16,6 +16,7 @@ func TestDefaultThemeRenders(t *testing.T) {
 		"system":     th.System.Render("note"),
 		"toolHeader": th.ToolHeader.Render("Bash"),
 		"toolBody":   th.ToolBody.Render("output"),
+		"section":    th.Section.Render("Response"),
 		"statusBar":  th.StatusBar.Render("status"),
 		"accent":     th.Accent.Render("file.go"),
 		"error":      th.Error.Render("boom"),

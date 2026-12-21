@@ -179,6 +179,9 @@ type Model struct {
 	// runTurnError records a terminal provider error from TurnEndEvent, which
 	// arrives separately from runEndMsg's result error.
 	runTurnError string
+	// runTools counts the tool calls started during the active run so the
+	// run-end summary can report how much work happened (e.g. "3 tools").
+	runTools int
 }
 
 // NewModel builds the root model from the assembled Options. It reads the
@@ -439,6 +442,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case toolStartMsg:
 		// Create a rich tool-call card, index it by id for the later end event, and
 		// append it as an ordered transcript block so it renders inline (#389).
+		if m.running {
+			m.runTools++
+		}
 		card := &toolCard{id: msg.id, name: msg.name, input: msg.input, state: cardRunning}
 		m.toolCards[msg.id] = card
 		m.lastToolCard = card
@@ -552,6 +558,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case runEndMsg:
 		m.running = false
 		m.runCh = nil
+		runElapsed := time.Since(m.spinner.start)
+		wasRunning := m.spinner.running && !m.spinner.start.IsZero()
 		m.spinner.stop()
 		// The run is over: any still-open sub-agent rows are stale (their tasks ended
 		// with the run), so clear the panel to reclaim its height.
@@ -571,8 +579,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.transcript.addSystem("Session save failed: " + err.Error())
 			}
 		}
-		rep := m.runEndReport(msg.err)
 		succeeded := msg.err == nil && !m.runInterrupted && m.runTurnError == ""
+		if succeeded && wasRunning {
+			summary := "Finished in " + formatElapsed(runElapsed)
+			if m.runTools > 0 {
+				summary += fmt.Sprintf(" · %d tool", m.runTools)
+				if m.runTools != 1 {
+					summary += "s"
+				}
+			}
+			summary += " · done " + time.Now().Format("3:04 PM")
+			m.transcript.addSystem(summary)
+		}
+		m.runTools = 0
+		rep := m.runEndReport(msg.err)
 		m.runInterrupted = false
 		m.runTurnError = ""
 		// The editor was blurred at submit; re-enable it so the next prompt can be
@@ -1096,6 +1116,7 @@ func (m Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
 	m.running = true
 	m.runInterrupted = false
 	m.runTurnError = ""
+	m.runTools = 0
 	m.spinner.begin(time.Now(), m.thinkingLabel())
 	m.relayout()
 	return m, tea.Batch(cmd, m.tickSpinner(), m.workingStatus("Thinking"))

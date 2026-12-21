@@ -55,7 +55,7 @@ func TestToolCardRender(t *testing.T) {
 				state:    tc.state,
 			}
 			out := card.render(theme, 60)
-			for _, want := range []string{"read_file", tc.icon, "Input arguments", "path: /tmp/x", "Response", "line one", "nested"} {
+			for _, want := range []string{"read_file", tc.icon, "▸ Input arguments", "path: /tmp/x", "↳ Response", "line one", "nested"} {
 				if !strings.Contains(out, want) {
 					t.Errorf("render missing %q\n%s", want, out)
 				}
@@ -146,9 +146,9 @@ func TestToolCardDiffSection(t *testing.T) {
 
 	for _, want := range []string{
 		"edit(f.txt)",
-		"Response",
+		"↳ Response",
 		"Edited f.txt (1 replacement(s))",
-		"Diff",
+		"± Diff",
 		"--- a/f.txt",
 		"@@ -1,3 +1,3 @@",
 		"-beta",

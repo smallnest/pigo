@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -46,6 +47,41 @@ func TestModelViewShell(t *testing.T) {
 	}
 	if !strings.Contains(view.Content, "test-model") {
 		t.Errorf("status bar model field missing from view: %q", view.Content)
+	}
+	if !strings.Contains(view.Content, "❯") {
+		t.Errorf("composer prompt marker missing from view: %q", view.Content)
+	}
+}
+
+// TestRunEndAddsFinishedSummary verifies a completed run leaves a small ✻
+// footer summarizing elapsed time, tool count, and completion clock — a section
+// marker matching Claude Code's completion line. Failed runs keep their error
+// footer instead of claiming completion.
+func TestRunEndAddsFinishedSummary(t *testing.T) {
+	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 80, Height: 20})
+	m.running = true
+	m.spinner.begin(time.Now().Add(-3*time.Second), "")
+	m.runTools = 2
+	m = apply(t, m, runEndMsg{})
+
+	joined := strings.Join(blockTexts(m.transcript), "\n")
+	if !strings.Contains(joined, "Finished in ") || !strings.Contains(joined, "2 tools") || !strings.Contains(joined, "done ") {
+		t.Fatalf("completed run missing summary footer: %q", joined)
+	}
+	if out := stripANSI(m.transcript.renderAll()); !strings.Contains(out, "✻ Finished in ") {
+		t.Errorf("summary footer missing ✻ marker:\n%s", out)
+	}
+
+	failed := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 80, Height: 20})
+	failed.running = true
+	failed.spinner.begin(time.Now(), "")
+	failed = apply(t, failed, runEndMsg{err: errors.New("boom")})
+	joined = strings.Join(blockTexts(failed.transcript), "\n")
+	if strings.Contains(joined, "Finished in ") {
+		t.Errorf("failed run should not show a Finished footer: %q", joined)
+	}
+	if !strings.Contains(joined, "Run ended: boom") {
+		t.Errorf("failed run missing error footer: %q", joined)
 	}
 }
 
