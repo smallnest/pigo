@@ -77,6 +77,11 @@ type compactionMsg struct{}
 // the run ended in error (or was interrupted).
 type runEndMsg struct{ err error }
 
+// statusSequenceMsg carries an already-encoded OSC 7501 sequence emitted from a
+// run-goroutine callback (for example the remote permission confirm seam). The
+// model writes it through tea.Raw on the Bubble Tea goroutine.
+type statusSequenceMsg struct{ sequence string }
+
 // remoteInputMsg carries a prompt submitted from the paired remote browser
 // (remote-control, #443). The listener Cmd (Model.waitRemoteInput) blocks on the
 // bridge's RemoteInput channel and emits one per submission, re-issued after each

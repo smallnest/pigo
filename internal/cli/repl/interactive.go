@@ -21,6 +21,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/dream"
 	"github.com/smallnest/pigo/internal/plugin"
+	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
@@ -214,7 +215,15 @@ func Run(opts Options) error {
 	// undecided directory, ask the user how much to trust it before any tool
 	// runs. This happens before replay so the trust question is the first thing
 	// the user sees, not their prior history.
+	status := programstatus.NewWriter(os.Stdout)
+	needsTrustPrompt := mgr != nil && !opts.Approve && !mgr.NearestTrustDecision(cwd).Found && cwdErr == nil
+	if needsTrustPrompt {
+		status.Blocked(programstatus.KindPermission, "Choose project trust")
+	}
 	trust.EstablishTrust(os.Stdout, reader, mgr, cwd, opts.Approve)
+	if needsTrustPrompt {
+		status.Idle("Ready")
+	}
 
 	// Replay the resumed conversation so the user sees history before re-prompting.
 	if len(history) > 0 {
@@ -252,6 +261,7 @@ func Run(opts Options) error {
 		notifier:   plugin.NewEventNotifier(opts.Plugins, os.Stderr),
 		goal:       agenttool.NewGoalState(),
 		telemetry:  cli.NewTelemetryHolder(),
+		status:     status,
 	})
 }
 

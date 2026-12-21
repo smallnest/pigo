@@ -27,6 +27,7 @@ import (
 	"sync"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/runtime"
 )
 
@@ -227,7 +228,14 @@ func BeforeToolCall(mgr *Manager, cwd string, in *bufio.Reader, out io.Writer, m
 		if mgr.IsTrusted(cwd) {
 			return nil
 		}
+		status := programstatus.FromContext(ctx)
+		if status != nil {
+			status.Blocked(programstatus.KindPermission, "Approve "+call.Name)
+		}
 		allow, always := ConfirmToolCall(out, in, call)
+		if status != nil {
+			status.Working("Thinking")
+		}
 		if always {
 			mgr.SetSessionTrust(cwd)
 		}

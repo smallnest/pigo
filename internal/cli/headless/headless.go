@@ -9,6 +9,7 @@ package headless
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/plugin"
+	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
 )
@@ -141,6 +143,31 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 		Run:  runCfg,
 	}
 	cfg.OnEvent = onEvent
+	// Program status is terminal metadata for the one-shot text path only.
+	// Never emit it for stream-json, pipes, files, or tests.
+	var status *programstatus.Reporter
+	if p.Mode == runtime.PrintMode {
+		status = programstatus.NewWriter(out)
+		status.Working("Thinking")
+		if status.Enabled() {
+			prev := cfg.OnEvent
+			cfg.OnEvent = func(ev agentcore.AgentEvent) {
+				switch e := ev.(type) {
+				case agentcore.ToolExecutionStartEvent:
+					status.Working("Running " + e.ToolName)
+				case agentcore.CompactionStartEvent:
+					status.Working("Compacting conversation")
+				case agentcore.CompactionEvent:
+					if e.ErrorMessage == "" {
+						status.Working("Thinking")
+					}
+				}
+				if prev != nil {
+					prev(ev)
+				}
+			}
+		}
+	}
 	runErr := runtime.RunHeadless(ctx, agentCtx, cfg)
 	// Persist the run's messages regardless of run outcome so a partial run is
 	// still resumable; a persistence failure is reported but does not mask a run
@@ -149,10 +176,26 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 		fmt.Fprintf(errOut, "pigo: warning: could not persist session %s: %v\n", hs.header.ID, perr)
 	}
 	if runErr != nil {
+		if status != nil {
+			if ctx.Err() != nil {
+				status.Idle("Interrupted")
+			} else {
+				status.Error(statusErrorReason(runErr))
+			}
+		}
 		fmt.Fprintf(errOut, "pigo: %v\n", runErr)
 		return 1
 	}
+	status.Done("Response ready")
 	return 0
+}
+
+func statusErrorReason(err error) string {
+	var failed *runtime.ErrRunFailed
+	if errors.As(err, &failed) && failed.Reason != "" {
+		return failed.Reason
+	}
+	return err.Error()
 }
 
 // resolveHeadlessPluginCommand gives the headless / print path best-effort

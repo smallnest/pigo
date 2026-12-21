@@ -37,6 +37,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/compaction"
 	"github.com/smallnest/pigo/internal/hooks"
+	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/trust"
@@ -200,6 +201,11 @@ func AskSide(setCancel func(context.CancelFunc), out io.Writer, host cli.Host, s
 	})
 
 	runCtx, cancel := context.WithCancel(context.Background())
+	status := hostStatus(host)
+	if status != nil {
+		runCtx = programstatus.WithReporter(runCtx, status)
+		status.Working("Answering side question")
+	}
 	setCancel(cancel)
 	defer func() {
 		cancel()
@@ -234,7 +240,24 @@ func AskSide(setCancel func(context.CancelFunc), out io.Writer, host cli.Host, s
 		run.InstallSeams(&cfg, d, host.HookDeps())
 	}
 	stream := runtime.StartRun(runCtx, side, cfg)
-	drainSideStream(runCtx, out, host, stream)
+	err = drainSideStream(runCtx, out, host, stream)
+	if status != nil {
+		switch {
+		case err != nil && runCtx.Err() != nil:
+			status.Idle("Side answer cancelled")
+		case err != nil:
+			status.Error(err.Error())
+		default:
+			status.Done("Side answer ready")
+		}
+	}
+}
+
+func hostStatus(host cli.Host) *programstatus.Reporter {
+	if h, ok := host.(cli.ProgramStatusHost); ok {
+		return h.ProgramStatus()
+	}
+	return nil
 }
 
 // chainBtwEvent returns the OnEvent observer for a /btw side run: the plugin
@@ -260,7 +283,7 @@ func chainBtwEvent(host cli.Host) func(agentcore.AgentEvent) {
 // drainSideStream prints the streamed assistant text and tool activity of a side
 // run, mirroring streamRun/drainGoalStream. It blocks until the run ends. Unlike
 // the main loop it persists nothing.
-func drainSideStream(ctx context.Context, out io.Writer, host cli.Host, stream *runtime.LoopEventStream) {
+func drainSideStream(ctx context.Context, out io.Writer, host cli.Host, stream *runtime.LoopEventStream) error {
 	var reply strings.Builder
 	flushReply := func() {
 		if reply.Len() == 0 {
@@ -299,4 +322,5 @@ func drainSideStream(ctx context.Context, out io.Writer, host cli.Host, stream *
 			fmt.Fprintf(out, "error: %v\n", err)
 		}
 	}
+	return err
 }

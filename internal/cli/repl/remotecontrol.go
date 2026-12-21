@@ -19,6 +19,7 @@ import (
 	"sync"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/remotecontrol"
 	"github.com/smallnest/pigo/internal/trust"
 )
@@ -213,7 +214,14 @@ func bridgeBeforeToolCall(mgr *trust.Manager, cwd string, rs *remoteSession, out
 		}
 		summary := trust.ToolCallSummary(call)
 		fmt.Fprintf(out, "\npigo wants to run %q — approve on the paired device…\n", call.Name)
+		status := programstatus.FromContext(ctx)
+		if status != nil {
+			status.Blocked(programstatus.KindPermission, "Approve "+call.Name)
+		}
 		d, remote := rs.bridge.Confirm(ctx, call.Name, summary)
+		if status != nil {
+			status.Working("Thinking")
+		}
 		if !remote {
 			// Interrupted / cancelled before the browser answered: deny.
 			return blockToolCall(call, cwd)

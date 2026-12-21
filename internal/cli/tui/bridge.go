@@ -134,6 +134,13 @@ func waitForEvent(ch chan tea.Msg) tea.Cmd {
 // (after runEndMsg).
 func startRun(ctx context.Context, agentCtx *agentcore.AgentContext, cfg runtime.RunConfig, onEvent func(agentcore.AgentEvent)) (chan tea.Msg, tea.Cmd) {
 	ch := newEventChan()
+	return ch, startRunWithChan(ctx, ch, agentCtx, cfg, onEvent)
+}
+
+// startRunWithChan launches the run pump on an existing bridge channel. The
+// session uses it so status callbacks can enqueue messages on the same channel
+// before the run begins.
+func startRunWithChan(ctx context.Context, ch chan tea.Msg, agentCtx *agentcore.AgentContext, cfg runtime.RunConfig, onEvent func(agentcore.AgentEvent)) tea.Cmd {
 	go pump(ctx, ch, agentCtx, cfg, onEvent)
-	return ch, waitForEvent(ch)
+	return waitForEvent(ch)
 }

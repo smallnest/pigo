@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/runtime"
 )
 
@@ -261,6 +262,32 @@ func TestTrustBeforeToolCallSkipsNonSideEffect(t *testing.T) {
 		if dec := hook(context.Background(), agentcore.AgentToolCall{Name: name}); dec != nil {
 			t.Errorf("non-side-effect tool %q was gated (%+v), want nil", name, dec)
 		}
+	}
+}
+
+func TestBeforeToolCallReportsBlockedAndWorking(t *testing.T) {
+	cwd := t.TempDir()
+	mgr, _ := newTrustManager(t)
+	mu := &sync.Mutex{}
+	var reports []string
+	reporter := programstatus.New(func(seq string) {
+		reports = append(reports, seq)
+	})
+	ctx := programstatus.WithReporter(context.Background(), reporter)
+	hook := BeforeToolCall(mgr, cwd, readerOf("y\n"), &bytes.Buffer{}, mu)
+	if dec := hook(ctx, agentcore.AgentToolCall{Name: "bash"}); dec != nil {
+		t.Fatalf("approved call returned %+v, want nil", dec)
+	}
+	if len(reports) != 2 {
+		t.Fatalf("got %d status reports, want 2: %q", len(reports), reports)
+	}
+	if !strings.Contains(reports[0], "state=blocked") ||
+		!strings.Contains(reports[0], "kind=permission") ||
+		!strings.Contains(reports[0], "msg=") {
+		t.Errorf("first report = %q, want blocked permission", reports[0])
+	}
+	if !strings.Contains(reports[1], "state=working") {
+		t.Errorf("second report = %q, want working", reports[1])
 	}
 }
 

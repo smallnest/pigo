@@ -15,6 +15,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/hooks"
 	"github.com/smallnest/pigo/internal/plugin"
+	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
@@ -81,6 +82,13 @@ type Host interface {
 	SetLastBtw(ctx *agentcore.AgentContext)
 	LastBtwBase() int
 	SetLastBtwBase(n int)
+}
+
+// ProgramStatusHost is an optional Host capability used by control commands
+// (/goal, /btw) to report OSC 7501 status transitions without widening Host
+// for every test fake.
+type ProgramStatusHost interface {
+	ProgramStatus() *programstatus.Reporter
 }
 
 // Editor is the line-input contract a control command uses to read a follow-up

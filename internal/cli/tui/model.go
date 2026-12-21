@@ -18,6 +18,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/status"
 	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/memory"
+	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/runtime"
 )
 
@@ -161,6 +162,16 @@ type Model struct {
 	images map[int]string
 	// imageSeq is the monotonic counter behind the image placeholder ids.
 	imageSeq int
+
+	// statusEnabled gates OSC 7501 emission to a real terminal. When false,
+	// status commands are omitted rather than expanded to a no-op batch.
+	statusEnabled bool
+	// runInterrupted records that the user interrupted the active run, so the
+	// run-end report is idle rather than error/done.
+	runInterrupted bool
+	// runTurnError records a terminal provider error from TurnEndEvent, which
+	// arrives separately from runEndMsg's result error.
+	runTurnError string
 }
 
 // NewModel builds the root model from the assembled Options. It reads the
@@ -193,19 +204,20 @@ func NewModel(opts Options) Model {
 		ServiceTier:     opts.ServiceTier,
 	}
 	return Model{
-		opts:       opts,
-		theme:      theme,
-		transcript: newTranscript(theme),
-		input:      newInput(),
-		cwd:        cwd,
-		statusBar:  newStatusBar(theme, opts, cwd),
-		toolCards:  make(map[string]*toolCard),
-		slash:      newSlashRegistry(opts, live),
-		live:       live,
-		menu:       newSlashMenu(theme),
-		spinner:    newSpinner(theme),
-		pastes:     make(map[int]string),
-		images:     make(map[int]string),
+		opts:          opts,
+		theme:         theme,
+		transcript:    newTranscript(theme),
+		input:         newInput(),
+		cwd:           cwd,
+		statusBar:     newStatusBar(theme, opts, cwd),
+		toolCards:     make(map[string]*toolCard),
+		slash:         newSlashRegistry(opts, live),
+		live:          live,
+		menu:          newSlashMenu(theme),
+		spinner:       newSpinner(theme),
+		pastes:        make(map[int]string),
+		images:        make(map[int]string),
+		statusEnabled: programstatus.IsTerminal(os.Stdout),
 	}
 }
 
@@ -235,7 +247,7 @@ func (m Model) withSession(s *runSession, history []agentcore.Message) Model {
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(fetchGitCmd(m.cwd), m.input.Focus(), func() tea.Msg {
 		return tea.RequestBackgroundColor()
-	})
+	}, m.statusCmd(programstatus.Root(programstatus.StateIdle, "Ready")))
 }
 
 // Update implements tea.Model. It tracks the terminal size, drives the minimal
@@ -359,6 +371,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.remoteEcho(msg.delta)
 		return m, m.pumpNext()
 
+	case statusSequenceMsg:
+		if !m.statusEnabled || msg.sequence == "" {
+			return m, m.pumpNext()
+		}
+		return m, tea.Batch(m.pumpNext(), tea.Raw(msg.sequence))
+
 	case turnEndMsg:
 		m.transcript.finalizeTurn(msg.msg)
 		// Surface a failed or empty turn so a provider/API error is never silent.
@@ -373,8 +391,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if reason == "" {
 				reason = "the provider returned an error with no message"
 			}
+			m.runTurnError = reason
 			m.transcript.addSystem("error: " + reason)
 		case agentcore.StopReasonAborted:
+			if !m.runInterrupted {
+				m.runTurnError = "aborted"
+			}
 			m.transcript.addSystem("error: aborted")
 		default:
 			// A turn that ends cleanly (end_turn) but produced no text, no thinking,
@@ -403,7 +425,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.subagents.add(msg.id, taskDescription(msg.input), time.Now())
 			m.relayout() // the new panel row shrinks the transcript to fit
 		}
-		return m, m.pumpNext()
+		return m, tea.Batch(m.pumpNext(), m.workingStatus("Running "+msg.name))
 
 	case toolUpdateMsg:
 		// A `task` sub-agent forwards its text as incremental tool-update deltas;
@@ -470,7 +492,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case compactionStartMsg:
 		m.spinner.pin("Compacting conversation")
-		return m, m.pumpNext()
+		return m, tea.Batch(m.pumpNext(), m.workingStatus("Compacting conversation"))
 
 	case compactionMsg:
 		m.spinner.unpin()
@@ -478,7 +500,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.session.compacted = true
 		}
 		m.transcript.addSystem("(context compacted)")
-		return m, m.pumpNext()
+		return m, tea.Batch(m.pumpNext(), m.workingStatus("Thinking"))
 
 	case rebuildDoneMsg:
 		// A manual /rebuild finished: clear the pinned "Preparing conversation
@@ -488,13 +510,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.spinner.unpin()
 		m.spinner.stop()
 		m.running = false
+		var status tea.Cmd
 		if msg.err != nil {
 			m.transcript.addSystem("rebuild failed: " + msg.err.Error() + " (context left unchanged)")
+			status = m.statusCmd(programstatus.Root(programstatus.StateError, msg.err.Error()))
 		} else {
 			m.transcript.addSystem(msg.summary)
+			status = m.statusCmd(programstatus.Root(programstatus.StateDone, "Context rebuilt"))
 		}
 		m.relayout()
-		return m, nil
+		return m, status
 
 	case runEndMsg:
 		m.running = false
@@ -518,10 +543,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.transcript.addSystem("Session save failed: " + err.Error())
 			}
 		}
+		rep := m.runEndReport(msg.err)
+		m.runInterrupted = false
+		m.runTurnError = ""
 		// The editor was blurred at submit; re-enable it so the next prompt can be
 		// typed, and re-probe git since a run may have changed the working tree.
 		focus := m.input.Focus()
-		return m, tea.Batch(focus, fetchGitCmd(m.cwd))
+		return m, tea.Batch(focus, fetchGitCmd(m.cwd), m.statusCmd(rep))
 
 	case remoteInputMsg:
 		// A prompt arrived from the paired browser (remote-control). Always re-issue
@@ -898,7 +926,7 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 		m.spinner.pin("Preparing conversation context")
 		m.running = true
 		m.relayout()
-		return m, tea.Batch(m.session.rebuildCmd(), m.tickSpinner())
+		return m, tea.Batch(m.session.rebuildCmd(), m.tickSpinner(), m.workingStatus("Preparing conversation context"))
 	}
 	// /remote-control is intercepted before registry resolution (like /rebuild):
 	// it starts/stops the LAN mirror server, which owns state (server, bridge,
@@ -1009,9 +1037,43 @@ func (m Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
 	ch, cmd := m.startRunFn(prompt)
 	m.runCh = ch
 	m.running = true
+	m.runInterrupted = false
+	m.runTurnError = ""
 	m.spinner.begin(time.Now(), m.thinkingLabel())
 	m.relayout()
-	return m, tea.Batch(cmd, m.tickSpinner())
+	return m, tea.Batch(cmd, m.tickSpinner(), m.workingStatus("Thinking"))
+}
+
+// statusCmd encodes an OSC 7501 report as a Bubble Tea raw-output command. It
+// is nil when status reporting is disabled (tests or non-terminal output).
+func (m Model) statusCmd(rep programstatus.Report) tea.Cmd {
+	if !m.statusEnabled {
+		return nil
+	}
+	seq := programstatus.Sequence(rep)
+	if seq == "" {
+		return nil
+	}
+	return tea.Raw(seq)
+}
+
+// workingStatus is statusCmd shorthand for a working root report.
+func (m Model) workingStatus(msg string) tea.Cmd {
+	return m.statusCmd(programstatus.Root(programstatus.StateWorking, msg))
+}
+
+// runEndReport picks the terminal Program Status state for a finished run.
+func (m Model) runEndReport(err error) programstatus.Report {
+	switch {
+	case m.runInterrupted:
+		return programstatus.Root(programstatus.StateIdle, "Interrupted")
+	case err != nil:
+		return programstatus.Root(programstatus.StateError, err.Error())
+	case m.runTurnError != "":
+		return programstatus.Root(programstatus.StateError, m.runTurnError)
+	default:
+		return programstatus.Root(programstatus.StateDone, "Response ready")
+	}
 }
 
 // thinkingLabel returns the current thinking-effort label for the spinner stats
@@ -1050,11 +1112,12 @@ func (m Model) tickSpinner() tea.Cmd {
 // program, or quits when idle.
 func (m Model) interruptOrQuit() (tea.Model, tea.Cmd) {
 	if m.running {
+		m.runInterrupted = true
 		if m.interruptFn != nil {
 			m.interruptFn()
 		}
 		m.transcript.addSystem("(interrupting the current run…)")
-		return m, nil
+		return m, m.statusCmd(programstatus.Root(programstatus.StateIdle, "Interrupted"))
 	}
 	m.shutdownRemote()
 	m.quitting = true

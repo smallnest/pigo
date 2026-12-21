@@ -15,6 +15,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/hooks"
 	"github.com/smallnest/pigo/internal/plugin"
+	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
@@ -22,6 +23,7 @@ import (
 )
 
 var _ cli.Host = (*replDeps)(nil)
+var _ cli.ProgramStatusHost = (*replDeps)(nil)
 
 func (d *replDeps) Store() *session.Store                      { return d.store }
 func (d *replDeps) Header() session.SessionHeader              { return d.header }
@@ -41,6 +43,7 @@ func (d *replDeps) HookDeps() run.HookDeps                     { return d.hookDe
 func (d *replDeps) Cwd() string                                { return d.cwd }
 func (d *replDeps) Input() *bufio.Reader                       { return d.in }
 func (d *replDeps) ConfirmMu() *sync.Mutex                     { return d.confirmMu }
+func (d *replDeps) ProgramStatus() *programstatus.Reporter     { return d.status }
 
 func (d *replDeps) CurLeaf() string      { return d.curLeaf }
 func (d *replDeps) SetCurLeaf(id string) { d.curLeaf = id }

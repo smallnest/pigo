@@ -38,6 +38,7 @@ import (
 	"github.com/smallnest/pigo/internal/hooks"
 	"github.com/smallnest/pigo/internal/memory"
 	"github.com/smallnest/pigo/internal/plugin"
+	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
@@ -165,6 +166,11 @@ type replDeps struct {
 	// exit its still-running jobs are killed so background processes are not
 	// orphaned. nil when the shell tool is disabled.
 	jobs *agenttool.BashJobStore
+
+	// status emits OSC 7501 program-status reports to the local terminal. It is
+	// nil-safe and disabled for non-terminal writers, so tests and pipes emit
+	// nothing.
+	status *programstatus.Reporter
 }
 
 // replScanBufInit is the initial size of the shared input reader. A REPL user
@@ -204,6 +210,14 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 	if deps.in == nil {
 		deps.in = bufio.NewReaderSize(in, replScanBufInit)
 	}
+
+	// Keep the status reporter on the local terminal writer, before out is
+	// wrapped by the remote-control tee: OSC 7501 is terminal metadata and must
+	// never be mirrored to the paired browser.
+	if deps.status == nil {
+		deps.status = programstatus.NewWriter(out)
+	}
+	deps.status.Idle("Ready")
 
 	// Mirror all REPL output to the remote browser while a /remote-control
 	// session is active (#443). teeWriter forwards to the terminal
@@ -570,8 +584,10 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 // the run ends. The context grows in place so the next prompt continues the
 // conversation.
 func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string) {
+	deps.status.Working("Thinking")
 	content, err := ui.BuildUserContent(prompt)
 	if err != nil {
+		deps.status.Error(err.Error())
 		fmt.Fprintf(out, "pigo: %v\n", err)
 		return
 	}
@@ -581,11 +597,13 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 	if deps.dispatcher != nil {
 		pc := runtime.RunConfig{Reminders: deps.reminders}
 		if block, reason := run.DispatchUserPromptSubmit(ctx, deps.dispatcher, &pc, deps.hookDeps, prompt); block {
+			deps.status.Error("Prompt blocked by hook: " + reason)
 			fmt.Fprintf(out, "pigo: prompt blocked by hook: %s\n", reason)
 			return
 		}
 		deps.reminders = pc.Reminders
 	}
+	ctx = programstatus.WithReporter(ctx, deps.status)
 	deps.agentCtx.Messages = append(deps.agentCtx.Messages, agentcore.UserMessage{
 		RoleField: agentcore.RoleUser,
 		Content:   content,
@@ -656,6 +674,7 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 	if deps.dispatcher != nil {
 		hookEvent = hooks.NewHookNotifier(deps.dispatcher, deps.hookDeps.SessionID, deps.hookDeps.ProjectDir).Handle
 	}
+	turnError := ""
 	_, err = runtime.DrainStream(ctx, stream, runtime.StreamHandler{
 		OnEvent: func(ev agentcore.AgentEvent) {
 			// First call the notifier if present.
@@ -675,12 +694,16 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 			// /compact prints its own summary via runManualCompact (it bypasses
 			// the loop), so only threshold/overflow events reach here.
 			switch e := ev.(type) {
+			case agentcore.ToolExecutionStartEvent:
+				deps.status.Working("Running " + e.ToolName)
 			case agentcore.CompactionStartEvent:
+				deps.status.Working("Compacting conversation")
 				fmt.Fprintln(out, ui.Colorize(ui.Enabled(), ui.Dim, "Compacting conversation…"))
 			case agentcore.CompactionEvent:
 				if e.ErrorMessage != "" {
 					fmt.Fprintf(out, "compaction failed: %s\n", e.ErrorMessage)
 				} else {
+					deps.status.Working("Thinking")
 					fmt.Fprintf(out, "compacted: %d → %d tokens, summarized %d messages, kept %d\n",
 						e.TokensBefore, e.TokensAfter, e.SummarizedCount, e.KeptCount)
 				}
@@ -708,8 +731,12 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 				if reason == "" {
 					reason = "the provider returned an error with no message"
 				}
+				turnError = reason
 				fmt.Fprintf(out, "%s %s\n", ui.Colorize(ui.Enabled(), ui.Red, "error:"), reason)
 			case agentcore.StopReasonAborted:
+				if ctx.Err() == nil {
+					turnError = "aborted"
+				}
 				fmt.Fprintf(out, "%s aborted\n", ui.Colorize(ui.Enabled(), ui.Red, "error:"))
 			default:
 				// A turn that ends cleanly (end_turn) but produced no text, no
@@ -734,6 +761,16 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 		} else {
 			fmt.Fprintf(out, "error: %v\n", err)
 		}
+	}
+	switch {
+	case ctx.Err() != nil:
+		deps.status.Idle("Interrupted")
+	case err != nil:
+		deps.status.Error(err.Error())
+	case turnError != "":
+		deps.status.Error(turnError)
+	default:
+		deps.status.Done("Response ready")
 	}
 }
 
@@ -1054,6 +1091,7 @@ func runSession(out io.Writer, deps *replDeps) {
 // count. A failure is reported but non-fatal — the original context is kept
 // unchanged (US-004). It uses the same provider/model as the live run.
 func runManualCompact(out io.Writer, deps replDeps) {
+	deps.status.Working("Compacting conversation")
 	msgs := deps.agentCtx.Messages
 	settings := compaction.DefaultCompactionSettings
 	before := compaction.EstimateContextTokens(msgs).Tokens
@@ -1071,10 +1109,12 @@ func runManualCompact(out io.Writer, deps replDeps) {
 	fmt.Fprintln(out, ui.Colorize(ui.Enabled(), ui.Dim, "Compacting conversation…"))
 	res, err := compaction.Compact(context.Background(), stream, model, msgs, settings, -1, nil, "", scfg)
 	if err != nil {
+		deps.status.Error(err.Error())
 		fmt.Fprintf(out, "compaction failed: %v (context left unchanged)\n", err)
 		return
 	}
 	if res == nil {
+		deps.status.Done("Nothing to compact")
 		fmt.Fprintf(out, "nothing to compact (%d tokens, %d messages)\n", before, len(msgs))
 		return
 	}
@@ -1085,6 +1125,7 @@ func runManualCompact(out io.Writer, deps replDeps) {
 	summarized := len(msgs) - (len(rebuilt) - 1)
 	fmt.Fprintf(out, "compacted: %d → %d tokens, summarized %d messages, kept %d\n",
 		before, after, summarized, len(rebuilt)-1)
+	deps.status.Done("Conversation compacted")
 }
 
 // runManualRebuild reconstructs the shared context on an explicit /rebuild
@@ -1095,6 +1136,7 @@ func runManualCompact(out io.Writer, deps replDeps) {
 // It prints the before/after token counts; a failure is reported but non-fatal
 // (the original context is kept unchanged).
 func runManualRebuild(out io.Writer, deps replDeps) {
+	deps.status.Working("Preparing conversation context")
 	msgs := deps.agentCtx.Messages
 	before := compaction.EstimateContextTokens(msgs).Tokens
 
@@ -1132,10 +1174,12 @@ func runManualRebuild(out io.Writer, deps replDeps) {
 	fmt.Fprintln(out, ui.Colorize(ui.Enabled(), ui.Dim, "Preparing conversation context…"))
 	res, err := runtime.RebuildFromCheckpoint(context.Background(), msgs, deps.header.ID, memoryRoot, &cfg, nil)
 	if err != nil {
+		deps.status.Error(err.Error())
 		fmt.Fprintf(out, "rebuild failed: %v (context left unchanged)\n", err)
 		return
 	}
 	if res.NoOp {
+		deps.status.Done("Nothing to rebuild")
 		fmt.Fprintf(out, "nothing to rebuild (%d tokens, %d messages)\n", before, len(msgs))
 		return
 	}
@@ -1146,6 +1190,7 @@ func runManualRebuild(out io.Writer, deps replDeps) {
 	}
 	fmt.Fprintf(out, "rebuilt from %s: %d → %d tokens, collapsed %d messages, kept %d\n",
 		source, res.TokensBefore, res.TokensAfter, res.SummarizedCount, res.KeptCount)
+	deps.status.Done("Context rebuilt")
 }
 
 // replayTranscript prints a resumed session's prior messages to out so the user

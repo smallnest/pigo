@@ -19,6 +19,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/remotecontrol"
 	"github.com/smallnest/pigo/internal/trust"
 )
@@ -97,7 +98,14 @@ func remoteConfirmSeam(rs *remoteSession, mgr *trust.Manager, cwd string) agentc
 			return nil
 		}
 		summary := trust.ToolCallSummary(call)
+		status := programstatus.FromContext(ctx)
+		if status != nil {
+			status.Blocked(programstatus.KindPermission, "Approve "+call.Name)
+		}
 		d, remote := rs.bridge.Confirm(ctx, call.Name, summary)
+		if status != nil {
+			status.Working("Thinking")
+		}
 		if !remote {
 			return blockRemoteToolCall(call, cwd)
 		}

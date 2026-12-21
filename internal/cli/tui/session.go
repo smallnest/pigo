@@ -30,6 +30,7 @@ import (
 	"github.com/smallnest/pigo/internal/hooks"
 	"github.com/smallnest/pigo/internal/memory"
 	"github.com/smallnest/pigo/internal/plugin"
+	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
@@ -401,6 +402,7 @@ func (s *runSession) rebuild() (string, error) {
 // waitForEvent Cmd so Update can pump the run's events. The context grows in
 // place (agentCtx is a pointer), so the next turn continues the conversation.
 func (s *runSession) startRun(prompt string) (chan tea.Msg, tea.Cmd) {
+	ch := newEventChan()
 	content, err := ui.BuildUserContent(prompt)
 	if err != nil {
 		// A malformed image reference must not swallow the turn: fall back to the
@@ -413,7 +415,6 @@ func (s *runSession) startRun(prompt string) (chan tea.Msg, tea.Cmd) {
 	if s.dispatcher != nil {
 		pc := runtime.RunConfig{Reminders: s.reminders}
 		if block, reason := run.DispatchUserPromptSubmit(context.Background(), s.dispatcher, &pc, s.hookDeps, prompt); block {
-			ch := newEventChan()
 			go func() { ch <- runEndMsg{err: fmt.Errorf("prompt blocked by hook: %s", reason)} }()
 			return ch, waitForEvent(ch)
 		}
@@ -428,7 +429,10 @@ func (s *runSession) startRun(prompt string) (chan tea.Msg, tea.Cmd) {
 	// runEndMsg and the model returns to idle.
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancelRun = cancel
-	return startRun(ctx, s.agentCtx, s.buildConfig(), s.onEvent)
+	ctx = programstatus.WithReporter(ctx, programstatus.New(func(seq string) {
+		ch <- statusSequenceMsg{sequence: seq}
+	}))
+	return ch, startRunWithChan(ctx, ch, s.agentCtx, s.buildConfig(), s.onEvent)
 }
 
 // interrupt cancels the in-flight run, if any. It is bound to Model.interruptFn

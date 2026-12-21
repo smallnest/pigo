@@ -32,6 +32,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/compaction"
 	"github.com/smallnest/pigo/internal/hooks"
+	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/trust"
@@ -194,8 +195,13 @@ func goalFollowUpDecision(snap agenttool.GoalSnapshot) (cont bool, terminal agen
 func runGoalLoop(setCancel func(context.CancelFunc), out io.Writer, host cli.Host) {
 	goalReg := goalToolRegistry(host.Registry(), host.Goal())
 	reminders := goalReminders(host.Registry(), host.Goal())
+	status := hostStatus(host)
 
 	runCtx, cancel := context.WithCancel(context.Background())
+	if status != nil {
+		runCtx = programstatus.WithReporter(runCtx, status)
+		status.Working("Working toward goal")
+	}
 	setCancel(cancel)
 	defer func() {
 		cancel()
@@ -261,10 +267,42 @@ func runGoalLoop(setCancel func(context.CancelFunc), out io.Writer, host cli.Hos
 	// injected as background context); no explicit user prompt is appended so the
 	// objective is not duplicated in the durable history.
 	stream := runtime.StartRun(runCtx, host.AgentCtx(), cfg)
-	drainGoalStream(runCtx, out, host, stream)
+	err := drainGoalStream(runCtx, out, host, stream)
+	snap := host.Goal().Snapshot()
+	if status != nil {
+		switch {
+		case err != nil && runCtx.Err() != nil:
+			status.Idle("Goal paused")
+		case err != nil:
+			status.Error(err.Error())
+		case snap.Status == agenttool.GoalComplete:
+			msg := "Goal complete"
+			if snap.Summary != "" {
+				msg += ": " + snap.Summary
+			}
+			status.Done(msg)
+		case snap.Status == agenttool.GoalBlocked:
+			msg := "Goal blocked"
+			if snap.BlockReason != "" {
+				msg += ": " + snap.BlockReason
+			}
+			status.Blocked(programstatus.KindQuestion, msg)
+		case snap.Status == agenttool.GoalPaused || snap.Status == agenttool.GoalBudgetLimited:
+			status.Idle("Goal paused")
+		default:
+			status.Done("Goal finished")
+		}
+	}
 
-	printGoalOutcome(out, host.Goal().Snapshot())
+	printGoalOutcome(out, snap)
 	cli.PersistTurn(out, host)
+}
+
+func hostStatus(host cli.Host) *programstatus.Reporter {
+	if h, ok := host.(cli.ProgramStatusHost); ok {
+		return h.ProgramStatus()
+	}
+	return nil
 }
 
 // goalToolRegistry returns a registry holding every tool from base plus the two
@@ -341,7 +379,7 @@ func chainGoalEvent(host cli.Host) func(agentcore.AgentEvent) {
 	}
 }
 
-func drainGoalStream(ctx context.Context, out io.Writer, host cli.Host, stream *runtime.LoopEventStream) {
+func drainGoalStream(ctx context.Context, out io.Writer, host cli.Host, stream *runtime.LoopEventStream) error {
 	var reply strings.Builder
 	flushReply := func() {
 		if reply.Len() == 0 {
@@ -378,6 +416,7 @@ func drainGoalStream(ctx context.Context, out io.Writer, host cli.Host, stream *
 			fmt.Fprintf(out, "error: %v\n", err)
 		}
 	}
+	return err
 }
 
 // printGoalOutcome prints a one-line result banner after a goal run settles,
