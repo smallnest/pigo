@@ -263,6 +263,23 @@ func preprocessResumeArgs(fs *flag.FlagSet, args []string) []string {
 	return out
 }
 
+// printSubcommandHelp writes the positional subcommand summary appended to
+// the global `-h`/`--help` output. Subcommands are peeled off before pflag
+// parsing, so pflag's own flag list cannot show them; this block documents
+// them alongside the flags.
+func printSubcommandHelp(w io.Writer) {
+	fmt.Fprint(w, `Subcommands:
+  init        guided setup for config.toml
+  doctor      check and repair config.toml
+  provider    inspect provider connections (list|status|models|check)
+  session     list or export stored sessions (list|export <session-id>)
+  install     install a package, e.g. pigo install npm:<pkg>
+  list        list installed packages
+  uninstall   remove an installed package
+  update      self-update pigo, or update a package when a name is given
+`)
+}
+
 func main() {
 	// Session subcommands (pigo session export|list, issue #570) dispatch early
 	// like the package-management ones: they are standalone actions that never
@@ -343,6 +360,8 @@ func main() {
 	flag.Usage = func() {
 		out := flag.CommandLine.Output()
 		fmt.Fprintf(out, "Usage of %s:\n", os.Args[0])
+		printSubcommandHelp(out)
+		fmt.Fprintln(out, "\nFlags:")
 		flag.PrintDefaults()
 		cli.PrintProviderHelp(out)
 	}

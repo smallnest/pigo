@@ -10,15 +10,15 @@ import (
 	"github.com/smallnest/pigo/internal/cli/ui"
 )
 
-// This file implements the rich tool-call card component (US-006, SPEC 3.2,
-// FR-6/7/8). A toolCard is a bordered inline block in the transcript that shows
-// a single tool invocation: a header with the tool name and a status icon
-// (running / success / warn), the decoded call arguments, the tool's response
-// rendered as an indented tree, and - for tools that report a diff (edit,
-// #560) - a colored Diff section. Cards are created on toolStartMsg,
-// completed on toolEndMsg, and toggled between a capped and a full response view
-// with Ctrl+O (see model.go). All width math goes through ui.Width /
-// WrapToWidth / TruncateToWidth so CJK and emoji (two columns) never split.
+// This file implements the compact tool-call transcript component (US-006, SPEC
+// 3.2, FR-6/7/8). A toolCard renders a single tool invocation as compact
+// transcript rows: a status-colored marker with the tool name and primary
+// argument, followed by the tool's response and - for tools that report a diff
+// (edit, #560) - a colored diff block under the same ⎿ result gutter. Cards are
+// created on toolStartMsg, completed on toolEndMsg, and toggled between a
+// capped and a full output view with Ctrl+O (see model.go). All width math goes
+// through ui.Width / WrapToWidth / TruncateToWidth so CJK and emoji (two
+// columns) never split.
 
 // cardState is the lifecycle of a tool card: running while the tool executes,
 // then success or warn once it finishes (warn covers a reported tool error).
@@ -37,12 +37,13 @@ type respNode struct {
 	depth int
 }
 
-// toolCard is a single tool invocation rendered as a bordered card. input holds
-// the decoded call arguments (nil when the args were not a JSON object);
-// response is the parsed result tree, populated on completion; diff holds a
-// unified diff the tool reported in its result metadata (edit today), rendered
-// as its own colored section instead of plain response text. expanded flips
-// the response between a capped preview and the full tree.
+// toolCard is a single tool invocation rendered as compact transcript rows.
+// input holds the decoded call arguments (nil when the args were not a JSON
+// object); response is the parsed result tree, populated on completion; diff
+// holds a unified diff the tool reported in its result metadata (edit today),
+// rendered as its own colored result block instead of plain response text.
+// expanded flips the response and diff between a capped preview and the full
+// output.
 type toolCard struct {
 	id       string
 	name     string
@@ -53,29 +54,41 @@ type toolCard struct {
 	expanded bool
 }
 
+// compactOutputRow is one logical line in a compact tool output block. depth
+// adds two leading spaces per response-tree level, and style colors the line.
+type compactOutputRow struct {
+	text  string
+	depth int
+	style lipgloss.Style
+}
+
 // collapsedResponseLines is how many response lines a card shows before it is
 // expanded; past this the preview is truncated and a Ctrl+O hint is appended.
 const collapsedResponseLines = 5
 
-// collapsedDiffLines is the same cap for the Diff section. It is larger than
+// collapsedDiffLines is the same cap for the diff block. It is larger than
 // the response cap because a hunk spends lines on file headers, the @@ marker
 // and context around the actual change.
 const collapsedDiffLines = 12
 
-// statusIcon returns the header status glyph for the card's state. Running is a
-// spinner-like ellipsis, success a check, warn a bang.
+const (
+	// toolMarker begins every tool invocation row.
+	toolMarker = "⏺"
+	// toolResultPrefix begins the first row of a compact tool output block.
+	// The two leading columns nest the output under the tool header.
+	toolResultPrefix = "  ⎿ "
+	// toolResultHang is the continuation indent matching toolResultPrefix's
+	// display width, so wrapped and multi-line output lines align under the text.
+	toolResultHang = "    "
+)
+
+// statusIcon returns the compact transcript marker for the card's state. The
+// state is conveyed by the marker's color, rendered by styledIcon.
 func (c toolCard) statusIcon() string {
-	switch c.state {
-	case cardSuccess:
-		return "✓"
-	case cardWarn:
-		return "!"
-	default:
-		return "…"
-	}
+	return toolMarker
 }
 
-// styledIcon renders the status glyph with the state's theme color: gray while
+// styledIcon renders the status marker with the state's theme color: gray while
 // running, green on success, yellow/red on warn.
 func (c toolCard) styledIcon(theme Theme) string {
 	icon := c.statusIcon()
@@ -89,80 +102,98 @@ func (c toolCard) styledIcon(theme Theme) string {
 	}
 }
 
-// render draws the card at the given content width: a rounded border wrapping a
-// header (status icon + tool name), an "Input arguments" section listing the input map,
-// a "Response" section with the tree lines, and - when the tool reported a diff
-// (edit) - a colored "Diff" section. When not expanded the response is capped
-// to collapsedResponseLines (the diff to collapsedDiffLines) with a
-// "(Ctrl+O for more)" hint; when expanded every line is shown.
+// render draws the card at the given content width as compact transcript rows:
+// a status-colored marker with the tool name and primary argument, then the
+// response tree under a ⎿ result gutter and - when the tool reported a diff
+// (edit) - a colored diff block under the same gutter. When not expanded the
+// response is capped to collapsedResponseLines (the diff to
+// collapsedDiffLines) with a "(Ctrl+O for more)" hint; when expanded every
+// line is shown.
 func (c toolCard) render(theme Theme, width int) string {
-	if width < 4 {
-		width = 4
-	}
-	// The rounded border consumes one column on each side; wrap everything to the
-	// inner width so nothing overflows the frame.
-	inner := width - 2
-
 	var lines []string
 
 	icon := c.styledIcon(theme)
-	nameBudget := inner - ui.Width(icon) - 1
-	if nameBudget < 1 {
-		nameBudget = 1
-	}
 	header := c.name
 	if arg := c.primaryArg(); arg != "" {
 		header = c.name + "(" + arg + ")"
 	}
-	header = TruncateToWidth(header, nameBudget)
+	if width > 0 {
+		nameBudget := width - ui.Width(icon) - 1
+		if nameBudget < 1 {
+			nameBudget = 1
+		}
+		header = TruncateToWidth(header, nameBudget)
+	}
 	lines = append(lines, icon+" "+theme.ToolHeader.Render(header))
 
-	if len(c.input) > 0 {
-		lines = append(lines, theme.Section.Render("▸ Input arguments"))
-		for _, k := range sortedKeys(c.input) {
-			kv := "  " + k + ": " + fmt.Sprintf("%v", c.input[k])
-			lines = append(lines, theme.ToolBody.Render(WrapToWidth(kv, inner)))
-		}
-	}
-
 	if len(c.response) > 0 {
-		lines = append(lines, theme.Section.Render("↳ Response"))
 		resp := c.response
 		truncated := false
 		if !c.expanded && len(resp) > collapsedResponseLines {
 			resp = resp[:collapsedResponseLines]
 			truncated = true
 		}
+		rows := make([]compactOutputRow, 0, len(resp))
 		for _, n := range resp {
-			indent := strings.Repeat("  ", n.depth+1)
-			lines = append(lines, theme.ToolBody.Render(WrapToWidth(indent+n.text, inner)))
+			rows = append(rows, compactOutputRow{text: n.text, depth: n.depth, style: theme.ToolBody})
 		}
+		lines = append(lines, renderCompactOutput(theme, width, rows)...)
 		if truncated {
-			lines = append(lines, theme.System.Render("↳ (Ctrl+O for more)"))
+			lines = append(lines, toolResultHang+theme.System.Render("↳ (Ctrl+O for more)"))
 		}
 	}
 
 	if c.diff != "" {
-		lines = append(lines, theme.Section.Render("± Diff"))
 		dl := strings.Split(strings.TrimRight(c.diff, "\n"), "\n")
 		truncated := false
 		if !c.expanded && len(dl) > collapsedDiffLines {
 			dl = dl[:collapsedDiffLines]
 			truncated = true
 		}
+		rows := make([]compactOutputRow, 0, len(dl))
 		for _, ln := range dl {
-			lines = append(lines, diffLineStyle(theme, ln).Render(WrapToWidth("  "+ln, inner)))
+			rows = append(rows, compactOutputRow{text: ln, style: diffLineStyle(theme, ln)})
 		}
+		lines = append(lines, renderCompactOutput(theme, width, rows)...)
 		if truncated {
-			lines = append(lines, theme.System.Render("↳ (Ctrl+O for more)"))
+			lines = append(lines, toolResultHang+theme.System.Render("↳ (Ctrl+O for more)"))
 		}
 	}
 
-	border := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color(colorGray)).
-		Width(inner)
-	return border.Render(strings.Join(lines, "\n"))
+	return strings.Join(lines, "\n")
+}
+
+// renderCompactOutput renders one tool output block under a ⎿ gutter: the
+// first line begins with toolResultPrefix, and every continuation line (from
+// wrapping or additional output rows) hangs under the text using
+// toolResultHang. Response-tree depth adds two spaces per level while preserving
+// the same hanging alignment.
+func renderCompactOutput(theme Theme, width int, rows []compactOutputRow) []string {
+	if len(rows) == 0 {
+		return nil
+	}
+	prefix := "  " + theme.ToolBody.Render("⎿") + " "
+	out := make([]string, 0, len(rows))
+	first := true
+	for _, row := range rows {
+		depthIndent := strings.Repeat("  ", row.depth)
+		bodyWidth := 0
+		if width > 0 {
+			bodyWidth = width - ui.Width(toolResultPrefix) - ui.Width(depthIndent)
+			if bodyWidth < 1 {
+				bodyWidth = 1
+			}
+		}
+		for _, part := range strings.Split(WrapToWidth(row.text, bodyWidth), "\n") {
+			if first {
+				out = append(out, prefix+depthIndent+row.style.Render(part))
+				first = false
+				continue
+			}
+			out = append(out, row.style.Render(toolResultHang+depthIndent+part))
+		}
+	}
+	return out
 }
 
 // primaryArg returns the most salient call argument to inline in the card header
@@ -192,8 +223,8 @@ func (c toolCard) primaryArg() string {
 	return fmt.Sprintf("%v", c.input[keys[0]])
 }
 
-// sortedKeys returns the map keys in a stable (sorted) order so the input
-// section renders deterministically instead of in Go's random map order.
+// sortedKeys returns the map keys in a stable (sorted) order so the fallback
+// primaryArg renders deterministically instead of in Go's random map order.
 func sortedKeys(m map[string]any) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -222,8 +253,8 @@ func diffLineStyle(theme Theme, line string) lipgloss.Style {
 }
 
 // stripDiffTail removes the trailing unified diff from a tool result text so
-// the card's Response section keeps only the summary line; the diff itself
-// renders in the colored Diff section. It cuts at the diff's "--- a/" header
+// the card's response block keeps only the summary line; the diff itself
+// renders in its own colored result block. It cuts at the diff's "--- a/" header
 // rather than matching the exact suffix, so a result clipped mid-diff still
 // splits cleanly. The cut is only applied when the tool reported a diff
 // (card.diff != ""), so e.g. bash output of git diff is never mangled.

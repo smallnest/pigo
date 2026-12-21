@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -695,5 +696,59 @@ func TestApplyFileConfig_MemoryOverride(t *testing.T) {
 	}
 	if got := opts.memory.MaxContext.Resolve(200000); got != 100000 {
 		t.Errorf("max_context 50%% of 200000 = %d, want 100000", got)
+	}
+}
+
+// TestPrintSubcommandHelp verifies the global help block documents every
+// positional subcommand. These dispatch before pflag parsing, so they never
+// appear in pflag's flag list on their own.
+func TestPrintSubcommandHelp(t *testing.T) {
+	var buf bytes.Buffer
+	printSubcommandHelp(&buf)
+	out := buf.String()
+	if !strings.Contains(out, "Subcommands:") {
+		t.Errorf("printSubcommandHelp missing Subcommands header:\n%s", out)
+	}
+	for _, want := range []string{
+		"init", "doctor", "provider", "session",
+		"install", "list", "uninstall", "update",
+	} {
+		found := false
+		for _, line := range strings.Split(out, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) > 0 && fields[0] == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("printSubcommandHelp missing subcommand %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestCommandHelpListsSubcommands(t *testing.T) {
+	cmd := exec.Command("go", "run", ".", "-h")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go run -h: %v\n%s", err, output)
+	}
+	help := string(output)
+	for _, want := range []string{
+		"Subcommands:",
+		"  init        ",
+		"  doctor      ",
+		"  provider    ",
+		"  session     ",
+		"  install     ",
+		"  list        ",
+		"  uninstall   ",
+		"  update      ",
+		"Flags:",
+		"Supported --provider names",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("pigo -h output missing %q:\n%s", want, help)
+		}
 	}
 }

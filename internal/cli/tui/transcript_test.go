@@ -243,6 +243,48 @@ func TestTranscriptSectionMarkers(t *testing.T) {
 	}
 }
 
+func TestTranscriptThoughtIsCollapsedAndToggleable(t *testing.T) {
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(72, 30)
+	tr.addThought("first line of reasoning\nsecond line of reasoning")
+
+	collapsed := stripANSI(tr.renderAll())
+	if !strings.Contains(collapsed, "✻ first line of reasoning …") {
+		t.Fatalf("collapsed thought missing summary:\n%s", collapsed)
+	}
+	if strings.Contains(collapsed, "second line of reasoning") {
+		t.Fatalf("collapsed thought should hide continuation:\n%s", collapsed)
+	}
+
+	if !tr.toggleLastCollapsible() {
+		t.Fatal("toggleLastCollapsible should toggle a thought block")
+	}
+	expanded := stripANSI(tr.renderAll())
+	if !strings.Contains(expanded, "✻ first line of reasoning") ||
+		!strings.Contains(expanded, "second line of reasoning") {
+		t.Fatalf("expanded thought missing full text:\n%s", expanded)
+	}
+}
+
+func TestTranscriptFinalizesThoughtBeforeAnswer(t *testing.T) {
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(72, 30)
+	tr.finalizeTurn(agentcore.AssistantMessage{Content: agentcore.ContentList{
+		agentcore.NewThinkingContent("inspect the response"),
+		agentcore.NewTextContent("final answer"),
+	}})
+
+	if len(tr.blocks) != 2 {
+		t.Fatalf("block count = %d, want thought and answer", len(tr.blocks))
+	}
+	if tr.blocks[0].role != roleThought || tr.blocks[0].text != "inspect the response" {
+		t.Errorf("thought block = %+v", tr.blocks[0])
+	}
+	if tr.blocks[1].role != roleAssistant || tr.blocks[1].text != "final answer" {
+		t.Errorf("answer block = %+v", tr.blocks[1])
+	}
+}
+
 // TestTranscriptMarkedBlocksHangingIndent verifies that body text wraps to the
 // space left after the marker gutter and continuation lines align under it.
 func TestTranscriptMarkedBlocksHangingIndent(t *testing.T) {

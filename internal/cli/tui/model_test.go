@@ -336,9 +336,9 @@ func TestModelSubagentPanelLifecycle(t *testing.T) {
 	if row := m.subagents.byID["task-1"]; row == nil || row.activity != "Editing" {
 		t.Fatalf("row after progress = %+v, want activity=Editing", row)
 	}
-	// The panel line is identified by its ⏺ glyph (distinct from the tool card,
-	// which also mentions the description) plus the live activity.
-	if view := m.View().Content; !strings.Contains(view, "⏺") || !strings.Contains(view, "Editing") {
+	// The panel line is identified by its live activity text. The compact tool
+	// transcript also uses ⏺, so the marker alone is not unique.
+	if view := m.View().Content; !strings.Contains(view, "Editing") {
 		t.Errorf("view missing panel line: %q", view)
 	}
 
@@ -352,7 +352,7 @@ func TestModelSubagentPanelLifecycle(t *testing.T) {
 	if got := m.subagents.active(); got != 0 {
 		t.Errorf("active after task end = %d, want 0", got)
 	}
-	if view := m.View().Content; strings.Contains(view, "⏺") {
+	if view := m.View().Content; strings.Contains(view, "Editing") {
 		t.Errorf("view still shows retired panel line: %q", view)
 	}
 }

@@ -738,12 +738,8 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		return m.interruptOrQuit()
 	case "ctrl+o":
-		// Toggle the most-recent tool card between its capped preview and the full
-		// response tree, then re-flow so the change shows inline (#389).
-		if m.lastToolCard != nil {
-			m.lastToolCard.expanded = !m.lastToolCard.expanded
-			m.transcript.reflow()
-		}
+		// Toggle the newest tool result or thought block, then reflow it inline.
+		m.transcript.toggleLastCollapsible()
 		return m, nil
 	case "ctrl+d":
 		// Ctrl+D quits only when idle; mid-run it is ignored so a run is never

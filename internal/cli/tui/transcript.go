@@ -29,6 +29,7 @@ const (
 	roleAssistant
 	roleSystem
 	roleTool
+	roleThought
 	// roleBanner is the startup logo + config splash. Its text is pre-rendered
 	// (already colored, already laid out) and emitted verbatim, so reflow neither
 	// wraps it nor overrides its colors with a role style.
@@ -41,9 +42,10 @@ const (
 // points at the live tool card (#389); the pointer lets a later toolEndMsg /
 // Ctrl+O mutate the card in place and have it re-render on the next reflow.
 type transcriptBlock struct {
-	role blockRole
-	text string
-	card *toolCard
+	role     blockRole
+	text     string
+	card     *toolCard
+	expanded bool
 }
 
 // transcript is the scrolling message log. It wraps a viewport.Model and keeps
@@ -145,6 +147,17 @@ func (t *transcript) addToolCard(c *toolCard) {
 	t.reflow()
 }
 
+// addThought appends a collapsed reasoning block. The full reasoning text stays
+// in the transcript and can be expanded with Ctrl+O when it is the newest
+// collapsible block.
+func (t *transcript) addThought(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	t.blocks = append(t.blocks, transcriptBlock{role: roleThought, text: text})
+	t.reflow()
+}
+
 // appendDelta grows the current assistant block by delta, creating the block on
 // the first delta of a turn. The re-flow auto-sticks to the bottom when the user
 // has not scrolled up.
@@ -162,15 +175,38 @@ func (t *transcript) appendDelta(delta string) {
 // arrive without incremental deltas); otherwise the accumulated deltas stand.
 func (t *transcript) finalizeTurn(msg agentcore.AssistantMessage) {
 	text := agentcore.ContentToText(msg.Content)
+	thought := thinkingFromContent(msg.Content)
 	if t.activeAssistant >= 0 {
 		if text != "" {
 			t.blocks[t.activeAssistant].text = text
 		}
-	} else if text != "" {
-		t.blocks = append(t.blocks, transcriptBlock{role: roleAssistant, text: text})
+		if thought != "" {
+			index := t.activeAssistant
+			t.blocks = append(t.blocks, transcriptBlock{})
+			copy(t.blocks[index+1:], t.blocks[index:])
+			t.blocks[index] = transcriptBlock{role: roleThought, text: thought}
+			t.activeAssistant++
+		}
+	} else if thought != "" || text != "" {
+		if thought != "" {
+			t.blocks = append(t.blocks, transcriptBlock{role: roleThought, text: thought})
+		}
+		if text != "" {
+			t.blocks = append(t.blocks, transcriptBlock{role: roleAssistant, text: text})
+		}
 	}
 	t.activeAssistant = -1
 	t.reflow()
+}
+
+func thinkingFromContent(content agentcore.ContentList) string {
+	var parts []string
+	for _, block := range content {
+		if thought, ok := block.(agentcore.ThinkingContent); ok && strings.TrimSpace(thought.Thinking) != "" {
+			parts = append(parts, thought.Thinking)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // update forwards a message (typically a key press or scroll) to the viewport so
@@ -181,6 +217,28 @@ func (t *transcript) update(msg tea.Msg) tea.Cmd {
 	t.vp, cmd = t.vp.Update(msg)
 	t.follow = t.vp.AtBottom()
 	return cmd
+}
+
+// toggleLastCollapsible expands or collapses the newest tool result or thought
+// block. Keeping this policy in the transcript makes Ctrl+O behave consistently
+// across tool calls and model reasoning.
+func (t *transcript) toggleLastCollapsible() bool {
+	for i := len(t.blocks) - 1; i >= 0; i-- {
+		switch t.blocks[i].role {
+		case roleTool:
+			if t.blocks[i].card == nil {
+				continue
+			}
+			t.blocks[i].card.expanded = !t.blocks[i].card.expanded
+			t.reflow()
+			return true
+		case roleThought:
+			t.blocks[i].expanded = !t.blocks[i].expanded
+			t.reflow()
+			return true
+		}
+	}
+	return false
 }
 
 // scrollToRow positions the viewport so the scrollbar thumb aligns with the
@@ -395,12 +453,26 @@ func (t transcript) renderBlock(blk transcriptBlock, streaming bool) string {
 	case roleSystem:
 		icon, iconStyle, bodyStyle := t.systemMarker(blk.text)
 		return t.renderMarked(icon, iconStyle, bodyStyle, blk.text, false)
+	case roleThought:
+		return t.renderThought(blk)
 	default:
 		if streaming {
 			return t.renderMarked("●", t.theme.Success, t.theme.Assistant, blk.text, false)
 		}
 		return t.renderMarked("●", t.theme.Success, t.theme.Assistant, blk.text, true)
 	}
+}
+
+func (t transcript) renderThought(blk transcriptBlock) string {
+	text := strings.TrimSpace(blk.text)
+	if !blk.expanded {
+		lines := strings.Split(text, "\n")
+		text = strings.TrimSpace(lines[0])
+		if len(lines) > 1 {
+			text += " …"
+		}
+	}
+	return t.renderMarked("✻", t.theme.Spinner, t.theme.System, text, false)
 }
 
 // renderMarked renders a section body with a one-column icon gutter: the first
