@@ -84,6 +84,25 @@ func TestDrainStreamTurnEndFlush(t *testing.T) {
 	}
 }
 
+func TestDrainStreamOnDoneRunsAfterEvents(t *testing.T) {
+	ctx := context.Background()
+	stream := emitStream(func(s *LoopEventStream) {
+		_ = s.Emit(ctx, agentcore.AgentStartEvent{})
+		s.SetResult(nil)
+	})
+
+	var done bool
+	_, err := DrainStream(ctx, stream, StreamHandler{
+		OnDone: func() { done = true },
+	})
+	if err != nil {
+		t.Fatalf("DrainStream: %v", err)
+	}
+	if !done {
+		t.Fatal("OnDone was not called after the event stream closed")
+	}
+}
+
 // TestDrainStreamResetsPerTurn verifies the delta accounting resets between
 // turns, so a second turn's text is emitted from its own start rather than being
 // masked by the first turn's printed offset.

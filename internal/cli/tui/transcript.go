@@ -51,6 +51,20 @@ type transcriptBlock struct {
 	card     *toolCard
 	activity *activityBlock
 	expanded bool
+
+	rendered          string
+	renderedWidth     int
+	renderedStreaming bool
+	renderedValid     bool
+	altRendered       string
+	altWidth          int
+	altStreaming      bool
+	altValid          bool
+}
+
+func (b *transcriptBlock) invalidateRender() {
+	b.renderedValid = false
+	b.altValid = false
 }
 
 // displayText returns the current streaming body while a delta turn is in
@@ -216,6 +230,7 @@ func (t *transcript) appendDelta(delta string) {
 		blk.text = ""
 	}
 	blk.stream.WriteString(delta)
+	blk.invalidateRender()
 	t.reflow()
 }
 
@@ -237,6 +252,7 @@ func (t *transcript) finalizeTurn(msg agentcore.AssistantMessage) {
 			blk.text = blk.stream.String()
 			blk.stream = nil
 		}
+		blk.invalidateRender()
 		if thought != "" && t.activeActivity < 0 {
 			index := t.activeAssistant
 			t.blocks = append(t.blocks, transcriptBlock{})
@@ -353,6 +369,7 @@ func (t *transcript) toggleCollapsibles() bool {
 			}
 		case roleThought:
 			t.blocks[i].expanded = expand
+			t.blocks[i].invalidateRender()
 		}
 	}
 	t.reflow()
@@ -401,6 +418,7 @@ func (t *transcript) toggleBlock(index int) bool {
 		t.blocks[index].card.expanded = !t.blocks[index].card.expanded
 	case roleThought:
 		t.blocks[index].expanded = !t.blocks[index].expanded
+		t.blocks[index].invalidateRender()
 	default:
 		return false
 	}
@@ -592,8 +610,8 @@ func (t *transcript) reflow() {
 // paragraph rather than running together.
 func (t *transcript) renderAll() string {
 	var b strings.Builder
-	for i, blk := range t.blocks {
-		rendered := t.renderBlock(blk, i == t.activeAssistant)
+	for i := range t.blocks {
+		rendered := t.renderBlockCached(i)
 		if rendered == "" {
 			continue
 		}
@@ -603,6 +621,38 @@ func (t *transcript) renderAll() string {
 		b.WriteString(rendered)
 	}
 	return b.String()
+}
+
+// renderBlockCached renders one block, reusing the cached result when its
+// content, width, and streaming state are unchanged. Most transcript blocks are
+// immutable once finalized; caching them prevents every streaming delta from
+// re-running Markdown and lipgloss rendering over the entire history.
+func (t *transcript) renderBlockCached(index int) string {
+	blk := &t.blocks[index]
+	streaming := index == t.activeAssistant
+	// Tool cards and activity blocks mutate through shared pointers, so render
+	// them fresh rather than tracking every nested field mutation.
+	if blk.role == roleTool || blk.role == roleActivity {
+		return t.renderBlock(*blk, streaming)
+	}
+	if blk.renderedValid && blk.renderedWidth == t.width && blk.renderedStreaming == streaming {
+		return blk.rendered
+	}
+	if blk.altValid && blk.altWidth == t.width && blk.altStreaming == streaming {
+		return blk.altRendered
+	}
+	rendered := t.renderBlock(*blk, streaming)
+	if blk.renderedValid {
+		blk.altRendered = blk.rendered
+		blk.altWidth = blk.renderedWidth
+		blk.altStreaming = blk.renderedStreaming
+		blk.altValid = true
+	}
+	blk.rendered = rendered
+	blk.renderedWidth = t.width
+	blk.renderedStreaming = streaming
+	blk.renderedValid = true
+	return rendered
 }
 
 // renderBlock wraps a block's text to the content width and applies the role's

@@ -174,3 +174,37 @@ func TestStreamResponseEarlyBuildFailure(t *testing.T) {
 		t.Errorf("early build failure should yield error message, got %+v", msg)
 	}
 }
+
+func TestStreamResponseAbortedStreamKeepsLastPartial(t *testing.T) {
+	partial := agentcore.AssistantMessage{
+		RoleField: agentcore.RoleAssistant,
+		Content:   agentcore.ContentList{agentcore.NewTextContent("partial answer")},
+	}
+	cfg := LoopConfig{
+		Model: "fake",
+		Stream: func(ctx context.Context, _ string, _ provider.LlmContext, _ provider.StreamConfig) (*provider.AssistantMessageEventStream, error) {
+			s := provider.NewAssistantMessageEventStream(0)
+			go func() {
+				_ = s.Emit(ctx, provider.StreamStartEvent{Partial: agentcore.AssistantMessage{RoleField: agentcore.RoleAssistant}})
+				_ = s.Emit(ctx, provider.StreamTextEvent{Partial: partial})
+				s.SetError(context.Canceled)
+				s.Close()
+			}()
+			return s, nil
+		},
+	}
+	agentCtx := &agentcore.AgentContext{}
+
+	msg, _ := runStream(t, agentCtx, cfg)
+
+	if msg.StopReason != agentcore.StopReasonError {
+		t.Fatalf("terminal stop reason = %q, want error", msg.StopReason)
+	}
+	if len(agentCtx.Messages) != 1 {
+		t.Fatalf("context messages = %d, want the last partial", len(agentCtx.Messages))
+	}
+	last, ok := agentCtx.Messages[0].(agentcore.AssistantMessage)
+	if !ok || agentcore.ContentToText(last.Content) != "partial answer" {
+		t.Fatalf("last context message = %+v, want aborted partial", agentCtx.Messages[0])
+	}
+}

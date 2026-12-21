@@ -36,7 +36,8 @@ func TestStreamHandlerConversion(t *testing.T) {
 	h := newStreamHandler(ch, nil)
 
 	// A representative sequence: two text deltas, a tool start/update/end, a
-	// telemetry summary, a compaction, and a turn end.
+	// telemetry summary, a compaction, and a turn end. Consecutive text deltas
+	// are intentionally combined before the tool boundary.
 	h.OnText("Hello ")
 	h.OnText("world")
 	h.OnEvent(agentcore.ToolExecutionStartEvent{
@@ -69,38 +70,35 @@ func TestStreamHandlerConversion(t *testing.T) {
 
 	got := drain(ch)
 
-	if len(got) != 9 {
-		t.Fatalf("expected 9 msgs, got %d: %#v", len(got), got)
+	if len(got) != 8 {
+		t.Fatalf("expected 8 msgs, got %d: %#v", len(got), got)
 	}
 
-	if m, ok := got[0].(textDeltaMsg); !ok || m.delta != "Hello " {
-		t.Errorf("msg[0] = %#v, want textDeltaMsg{delta:%q}", got[0], "Hello ")
+	if m, ok := got[0].(textDeltaMsg); !ok || m.delta != "Hello world" {
+		t.Errorf("msg[0] = %#v, want textDeltaMsg{delta:%q}", got[0], "Hello world")
 	}
-	if m, ok := got[1].(textDeltaMsg); !ok || m.delta != "world" {
-		t.Errorf("msg[1] = %#v, want textDeltaMsg{delta:%q}", got[1], "world")
+	if m, ok := got[1].(toolStartMsg); !ok || m.id != "call-1" || m.name != "read_file" || m.input["path"] != "/tmp/x" {
+		t.Errorf("msg[1] = %#v, want toolStartMsg for call-1", got[1])
 	}
-	if m, ok := got[2].(toolStartMsg); !ok || m.id != "call-1" || m.name != "read_file" || m.input["path"] != "/tmp/x" {
-		t.Errorf("msg[2] = %#v, want toolStartMsg for call-1", got[2])
+	if m, ok := got[2].(toolUpdateMsg); !ok || m.id != "call-1" || m.partial != "partial" {
+		t.Errorf("msg[2] = %#v, want toolUpdateMsg{partial:%q}", got[2], "partial")
 	}
-	if m, ok := got[3].(toolUpdateMsg); !ok || m.id != "call-1" || m.partial != "partial" {
-		t.Errorf("msg[3] = %#v, want toolUpdateMsg{partial:%q}", got[3], "partial")
-	}
-	if m, ok := got[4].(toolEndMsg); !ok || m.id != "call-1" || !m.ok || m.result != "done" {
-		t.Errorf("msg[4] = %#v, want toolEndMsg{ok:true, result:%q}", got[4], "done")
+	if m, ok := got[3].(toolEndMsg); !ok || m.id != "call-1" || !m.ok || m.result != "done" {
+		t.Errorf("msg[3] = %#v, want toolEndMsg{ok:true, result:%q}", got[3], "done")
 	} else if dm, ok := m.details.(map[string]any); !ok || dm["count"] != 3 {
-		t.Errorf("msg[4].details = %#v, want the result's Details map", m.details)
+		t.Errorf("msg[3].details = %#v, want the result's Details map", m.details)
 	}
-	if m, ok := got[5].(telemetryMsg); !ok || m.ev.Turns != 3 {
-		t.Errorf("msg[5] = %#v, want telemetryMsg{Turns:3}", got[5])
+	if m, ok := got[4].(telemetryMsg); !ok || m.ev.Turns != 3 {
+		t.Errorf("msg[4] = %#v, want telemetryMsg{Turns:3}", got[4])
 	}
-	if _, ok := got[6].(compactionMsg); !ok {
-		t.Errorf("msg[6] = %#v, want compactionMsg", got[6])
+	if _, ok := got[5].(compactionMsg); !ok {
+		t.Errorf("msg[5] = %#v, want compactionMsg", got[5])
 	}
-	if m, ok := got[7].(turnEndMsg); !ok || len(m.results) != 1 || m.results[0].ToolCallID != "call-1" {
-		t.Errorf("msg[7] = %#v, want turnEndMsg with one result", got[7])
+	if m, ok := got[6].(turnEndMsg); !ok || len(m.results) != 1 || m.results[0].ToolCallID != "call-1" {
+		t.Errorf("msg[6] = %#v, want turnEndMsg with one result", got[6])
 	}
-	if m, ok := got[8].(runEndMsg); !ok || m.err != nil {
-		t.Errorf("msg[8] = %#v, want runEndMsg{err:nil}", got[8])
+	if m, ok := got[7].(runEndMsg); !ok || m.err != nil {
+		t.Errorf("msg[7] = %#v, want runEndMsg{err:nil}", got[7])
 	}
 }
 

@@ -29,6 +29,10 @@ type StreamHandler struct {
 	// OnEvent, when set, receives every raw event before the typed callbacks —
 	// used by the stream-json protocol driver, which serialises the whole event.
 	OnEvent func(ev agentcore.AgentEvent)
+	// OnDone fires after the event channel closes, including aborted and errored
+	// streams. It lets consumers flush any presentation batching before the
+	// caller handles the stream result.
+	OnDone func()
 }
 
 // DrainStream consumes stream to completion, invoking h's callbacks, and returns
@@ -73,6 +77,9 @@ func DrainStream(ctx context.Context, stream *LoopEventStream, h StreamHandler) 
 				h.OnTurnEnd(e.Message, e.ToolResults)
 			}
 		}
+	}
+	if h.OnDone != nil {
+		h.OnDone()
 	}
 
 	msgs, resErr := stream.Result(ctx)

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/mattn/go-runewidth"
 
 	"github.com/smallnest/pigo/internal/cli/ui"
 )
@@ -156,7 +157,7 @@ func wrapLine(out *strings.Builder, line string, width int) {
 	cur := 0 // display width accumulated on the current output line
 	first := true
 	for _, r := range line {
-		rw := ui.Width(string(r))
+		rw := runewidth.RuneWidth(r)
 		if !first && cur+rw > width {
 			out.WriteByte('\n')
 			cur = 0

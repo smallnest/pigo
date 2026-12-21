@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -31,6 +32,11 @@ import (
 // while still bounding memory (blocking, never dropping, past the cap).
 const eventChanCap = 64
 
+// streamTextBatchBytes bounds the time a burst of tiny provider deltas spends
+// waiting for the next Bubble Tea update. A non-text event or turn end flushes
+// the batch earlier, preserving event order around tools and lifecycle changes.
+const streamTextBatchBytes = 256
+
 // newEventChan allocates the buffered channel the bridge pumps run events
 // through.
 func newEventChan() chan tea.Msg {
@@ -45,14 +51,35 @@ func newEventChan() chan tea.Msg {
 func newStreamHandler(ch chan tea.Msg, extra func(agentcore.AgentEvent)) runtime.StreamHandler {
 	var turnStarted time.Time
 	var turnDuration time.Duration
+	var pendingText strings.Builder
+
+	flushText := func() {
+		if pendingText.Len() == 0 {
+			return
+		}
+		ch <- textDeltaMsg{delta: pendingText.String()}
+		pendingText.Reset()
+	}
+
 	return runtime.StreamHandler{
 		OnText: func(delta string) {
-			ch <- textDeltaMsg{delta: delta}
+			pendingText.WriteString(delta)
+			if pendingText.Len() >= streamTextBatchBytes {
+				flushText()
+			}
 		},
 		OnTurnEnd: func(msg agentcore.AssistantMessage, results []agentcore.ToolResultMessage) {
+			flushText()
 			ch <- turnEndMsg{msg: msg, results: results, thoughtDuration: turnDuration}
 		},
+		OnDone: flushText,
 		OnEvent: func(ev agentcore.AgentEvent) {
+			// DrainStream invokes OnEvent before OnText for message updates, so
+			// keep those events adjacent to the text callback. Every other event
+			// marks an ordering boundary and must see preceding text first.
+			if _, ok := ev.(agentcore.MessageUpdateEvent); !ok {
+				flushText()
+			}
 			// Deliver observer events (plugin notifier, SessionEnd/PreCompact hook)
 			// first, then translate into TUI messages.
 			if extra != nil {
