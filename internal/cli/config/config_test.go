@@ -268,3 +268,24 @@ func TestLoadFileConfig_DreamTableAbsent(t *testing.T) {
 		t.Errorf("absent dream table = %+v, want zero-value", cfg.Dream)
 	}
 }
+
+func TestLoadFileConfig_RecapTable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[recap]\nenabled = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFileConfig(path)
+	if err != nil {
+		t.Fatalf("LoadFileConfig: %v", err)
+	}
+	if cfg.Recap.IsEnabled() {
+		t.Fatal("explicit enabled = false should disable auto recap")
+	}
+	if (RecapConfig{}).IsEnabled() != true {
+		t.Fatal("absent enabled should default to true")
+	}
+	enabled := true
+	if !(RecapConfig{Enabled: &enabled}).IsEnabled() {
+		t.Fatal("explicit enabled = true should enable auto recap")
+	}
+}

@@ -130,10 +130,30 @@ func encodeOpenAIRequest(req CompletionRequest) ([]byte, error) {
 	if effort := openAIReasoningEffort(req.Config.ThinkingLevel); effort != "" {
 		body["reasoning_effort"] = effort
 	}
+	if maxTok := maxOutputTokensFor(req); maxTok > 0 {
+		body[openAIMaxTokensField(req.Model)] = maxTok
+	}
 	if tools := encodeOpenAITools(req.Context.Tools); len(tools) > 0 {
 		body["tools"] = tools
 	}
 	return json.Marshal(body)
+}
+
+// openAIMaxTokensField picks the Chat Completions token-limit field. Reasoning
+// models reject the legacy max_tokens field and expect max_completion_tokens;
+// other models and most OpenAI-compatible gateways expect max_tokens.
+func openAIMaxTokensField(model string) string {
+	id := model
+	if i := strings.LastIndex(id, "/"); i >= 0 {
+		id = id[i+1:]
+	}
+	id = strings.ToLower(id)
+	for _, prefix := range []string{"o1", "o3", "o4", "gpt-5"} {
+		if strings.HasPrefix(id, prefix) {
+			return "max_completion_tokens"
+		}
+	}
+	return "max_tokens"
 }
 
 // openAIReasoningEffort maps the unified ThinkingLevel onto the OpenAI

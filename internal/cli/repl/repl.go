@@ -40,6 +40,7 @@ import (
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
+	"github.com/smallnest/pigo/internal/recap"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
 	"github.com/smallnest/pigo/internal/trust"
@@ -467,6 +468,18 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 			// derived from deps.header + the in-memory context — state a pure
 			// string→string Action closure cannot see.
 			runSession(out, &deps)
+			continue
+		}
+		if line == "/recap" {
+			// /recap generates a one-line orientation summary without changing the
+			// conversation or persisted session. It runs an isolated provider request
+			// with a bounded timeout and reuses the SIGINT cancel plumbing so
+			// Ctrl-C stops it cleanly.
+			runCtx, cancel := context.WithTimeout(context.Background(), recap.RequestTimeout)
+			setCancel(cancel)
+			runRecap(runCtx, out, deps)
+			cancel()
+			setCancel(nil)
 			continue
 		}
 		if line == "/status" || strings.HasPrefix(line, "/status ") {
@@ -1083,6 +1096,36 @@ func runSession(out io.Writer, deps *replDeps) {
 		fmt.Fprintf(out, "created:      %s\n", deps.header.CreatedAt.Format(time.RFC3339))
 	}
 	fmt.Fprintf(out, "compactions:  %d\n", compactions)
+}
+
+// runRecap handles the /recap command. It calls the live provider over a bounded
+// copy of the conversation and prints a one-line summary; the shared context
+// and session stay untouched.
+func runRecap(ctx context.Context, out io.Writer, deps replDeps) {
+	msgs := deps.agentCtx.Messages
+	if len(msgs) == 0 {
+		fmt.Fprintln(out, "recap: nothing to recap yet")
+		return
+	}
+	deps.status.Working("Recapping conversation")
+	text, err := recap.Generate(ctx, cli.BuildRecapConfig(ctx, deps.live, deps.creds), msgs)
+	switch {
+	case errors.Is(err, recap.ErrNothingToRecap):
+		deps.status.Idle("Ready")
+		fmt.Fprintln(out, "recap: nothing to recap yet")
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		deps.status.Error("Recap timed out")
+		fmt.Fprintln(out, "recap timed out")
+	case ctx.Err() != nil:
+		deps.status.Idle("Recap cancelled")
+		fmt.Fprintln(out, "recap cancelled")
+	case err != nil:
+		deps.status.Error(err.Error())
+		fmt.Fprintf(out, "recap failed: %v\n", err)
+	default:
+		deps.status.Done("Recap ready")
+		fmt.Fprintf(out, "%s %s\n", ui.Colorize(ui.Enabled(), ui.Dim, "recap:"), text)
+	}
 }
 
 // runManualCompact compacts the shared context on an explicit /compact request:

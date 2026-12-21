@@ -248,6 +248,18 @@ func TestApplyFileConfig_EmptyConfigNoChange(t *testing.T) {
 	if opts.baseURL != "" || opts.provider != "" || opts.noTools {
 		t.Fatalf("empty config should leave unset fields empty, got %+v", opts)
 	}
+	if !opts.autoRecap {
+		t.Fatal("auto recap should default to enabled")
+	}
+}
+
+func TestApplyFileConfig_RecapDisabled(t *testing.T) {
+	opts := cliOptions{}
+	disabled := false
+	applyFileConfig(&opts, config.FileConfig{Recap: config.RecapConfig{Enabled: &disabled}}, changedSet())
+	if opts.autoRecap {
+		t.Fatal("[recap] enabled = false should disable auto recap")
+	}
 }
 
 func TestApplyFileConfig_BuiltInProviderProfile(t *testing.T) {

@@ -161,6 +161,10 @@ type cliOptions struct {
 	// defaults applied. The interactive REPL consumes it to decide the startup
 	// background auto-consolidation (US-008). Like memory it has no CLI flags.
 	dreamCfg dream.Config
+	// autoRecap enables background session recaps in the TUI after the terminal
+	// loses focus. It is populated by applyFileConfig from [recap] enabled and
+	// defaults to true; manual /recap is unaffected.
+	autoRecap bool
 	// allowedTools and disallowedTools are the --allowed-tools/--disallowed-tools
 	// values: the tool-level admission boundary for the run, filling the gap
 	// between "all tools" and --no-tools. Each is repeatable and each value may be
@@ -210,7 +214,9 @@ func main() {
 		os.Exit(doctorcmd.Run(os.Args[2:], os.Stdout, os.Stderr))
 	}
 
-	var opts cliOptions
+	// Automatic TUI recap is on by default even when config.toml is absent or
+	// malformed (a parse warning must not silently turn it off).
+	opts := cliOptions{autoRecap: true}
 	flag.StringVarP(&opts.prompt, "print", "p", "", "prompt to run in headless print mode")
 	flag.StringVarP(&opts.model, "model", "m", "openrouter/free", "model id to run against (a well-known model name like claude-opus-4-8 or deepseek-chat auto-selects its provider when --provider/--protocol/--base-url are unset)")
 	flag.StringVarP(&opts.baseURL, "base-url", "u", "", "override provider base URL (e.g. local Ollama)")
@@ -389,6 +395,9 @@ func applyFileConfig(opts *cliOptions, cfg config.FileConfig, changed func(strin
 	// the table is absent) so the interactive startup trigger has a resolved
 	// Config. NewConfig treats a nil enabled as true, so dream is on by default.
 	opts.dreamCfg = dream.NewConfig(cfg.Dream.Enabled, cfg.Dream.IntervalDays, cfg.Dream.RecentSessions)
+	// [recap] also has no CLI flag. An absent table or key defaults to on;
+	// enabled = false disables only automatic TUI recaps.
+	opts.autoRecap = cfg.Recap.IsEnabled()
 }
 
 // applyProviderProfile overlays a named provider profile after the legacy flat
@@ -586,6 +595,7 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 				ConfigPrompts:     opts.configPrompts,
 				CliPrompts:        opts.promptTemplates,
 				NoPromptTemplates: opts.noPromptTemplates,
+				AutoRecap:         opts.autoRecap,
 			}); err != nil {
 				fmt.Fprintf(errOut, "pigo: %v\n", err)
 				return 1

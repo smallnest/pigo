@@ -67,6 +67,7 @@
           <tr><td><code>/import</code></td><td data-en="Import a JSONL export as a new session: /import &lt;path.jsonl&gt;" data-zh="将 JSONL 导出导入为新会话：/import &lt;path.jsonl&gt;"></td></tr>
           <tr><td><code>/copy</code></td><td data-en="Copy the most recent assistant reply to the clipboard" data-zh="复制最近一条助手回复到剪贴板"></td></tr>
           <tr><td><code>/session</code></td><td data-en="Show session stats: messages, tokens, model, compactions" data-zh="显示会话统计：消息数、token、模型、压缩次数"></td></tr>
+          <tr><td><code>/recap</code></td><td data-en="Generate a one-line session recap without changing history" data-zh="生成单行会话概况，不修改对话历史"></td></tr>
           <tr><td><code>/status</code></td><td data-en="Show session status: config, context, telemetry, credentials, environment" data-zh="显示会话状态：配置、上下文、遥测、凭据、环境"></td></tr>
           <tr><td><code>/goal</code></td><td data-en="Run autonomously toward a goal: /goal [--tokens N] &lt;objective&gt; | pause | resume | clear" data-zh="自主奔向目标：/goal [--tokens N] &lt;目标&gt; | pause | resume | clear"></td></tr>
           <tr><td><code>/btw</code></td><td data-en="Ask a quick side question without touching the main conversation: /btw &lt;question&gt;" data-zh="不打扰主对话地问一个侧边问题：/btw &lt;问题&gt;（裸 /btw 重开上一个）"></td></tr>
@@ -74,6 +75,9 @@
           <tr><td><code>/exit</code></td><td data-en="Exit the TUI (alias /quit)" data-zh="退出 TUI（别名 /quit）"></td></tr>
         </tbody>
       </table>
+
+      <p data-en="In the TUI, pigo also generates a background recap after the terminal has been unfocused for about three minutes, once at least three turns have completed. Disable automatic recaps with <code>[recap] enabled = false</code>; manual <code>/recap</code> remains available."
+         data-zh="在 TUI 中，终端失焦约三分钟且会话至少完成三轮后，pigo 还会在后台生成 recap。可用 <code>[recap] enabled = false</code> 关闭自动 recap；手动 <code>/recap</code> 始终可用。"></p>
 
       <h2 data-en="Skill commands" data-zh="技能命令"></h2>
       <p data-en="Every installed skill is exposed as <code>/skill-name</code>. Typing it loads that skill's instructions into the run. Skills come from built-ins, your <code>~/.pigo</code> directory, plugins, and packages — <code>/help</code> lists whatever is currently available."

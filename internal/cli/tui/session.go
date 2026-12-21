@@ -32,6 +32,7 @@ import (
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
+	"github.com/smallnest/pigo/internal/recap"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
 	"github.com/smallnest/pigo/internal/trust"
@@ -363,6 +364,20 @@ func (s *runSession) rebuildCmd() tea.Cmd {
 	return func() tea.Msg {
 		summary, err := s.rebuild()
 		return rebuildDoneMsg{summary: summary, err: err}
+	}
+}
+
+// recapCmd snapshots the live request settings and conversation on the tea
+// goroutine, then runs one isolated recap request off the UI goroutine. The
+// snapshot keeps a concurrent /model switch or new turn from racing with it.
+func (s *runSession) recapCmd(turns int, auto bool, reqSeq int) tea.Cmd {
+	live := *s.live
+	msgs := append(agentcore.MessageList(nil), s.agentCtx.Messages...)
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), recap.RequestTimeout)
+		defer cancel()
+		text, err := recap.Generate(ctx, cli.BuildRecapConfig(ctx, &live, s.creds), msgs)
+		return recapDoneMsg{text: text, err: err, auto: auto, turns: turns, reqSeq: reqSeq}
 	}
 }
 

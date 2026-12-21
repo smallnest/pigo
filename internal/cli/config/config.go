@@ -73,6 +73,9 @@ type FileConfig struct {
 	// internal/dream (Config). See tasks/spec-dream-memory-consolidation.md
 	// §3.3.
 	Dream DreamConfig `toml:"dream"`
+	// Recap is the [recap] TOML table. Automatic recap is enabled unless
+	// enabled = false is set explicitly; manual /recap always works.
+	Recap RecapConfig `toml:"recap"`
 }
 
 // ModelConfig stores connection-local metadata for one model. Metadata is
@@ -157,6 +160,19 @@ type DreamConfig struct {
 	Enabled        *bool `toml:"enabled"`
 	IntervalDays   int   `toml:"interval_days"`
 	RecentSessions int   `toml:"recent_sessions"`
+}
+
+// RecapConfig is the [recap] TOML table for automatic session recaps.
+// Enabled is a pointer so an absent key (nil) stays distinct from an explicit
+// false: nil is treated as true, only enabled = false turns auto-recap off.
+type RecapConfig struct {
+	Enabled *bool `toml:"enabled"`
+}
+
+// IsEnabled reports whether automatic recap is enabled. An absent value
+// defaults to true.
+func (c RecapConfig) IsEnabled() bool {
+	return c.Enabled == nil || *c.Enabled
 }
 
 // FileConfigPath returns the path to the user config file:

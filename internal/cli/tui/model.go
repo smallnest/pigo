@@ -72,6 +72,13 @@ type Model struct {
 	// nil for a session-less model (the pure constructor / tests), in which case a
 	// submit records the prompt but starts no run.
 	startRunFn func(prompt string) (chan tea.Msg, tea.Cmd)
+	// startRecapFn launches an isolated background recap request. It is bound to
+	// runSession.recapCmd by withSession; nil for a session-less model.
+	startRecapFn func(turns int, auto bool, reqSeq int) tea.Cmd
+
+	// recap owns auto-recap focus tracking, timer/request generations, and the
+	// last turn count already recapped.
+	recap recapState
 
 	// session is the assembled run/persistence state (store, header, growing
 	// context, live config). It is nil for a session-less model; when set, the
@@ -218,6 +225,7 @@ func NewModel(opts Options) Model {
 		pastes:        make(map[int]string),
 		images:        make(map[int]string),
 		statusEnabled: programstatus.IsTerminal(os.Stdout),
+		recap:         newRecapState(opts.AutoRecap),
 	}
 }
 
@@ -229,6 +237,7 @@ func NewModel(opts Options) Model {
 func (m Model) withSession(s *runSession, history []agentcore.Message) Model {
 	m.session = s
 	m.startRunFn = s.startRun
+	m.startRecapFn = s.recapCmd
 	m.interruptFn = s.interrupt
 	// Rebind the registry to the session's own one (assembled against s.live, the
 	// very config the run loop reads via buildConfig) so /model mutates the live
@@ -275,6 +284,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		SetMarkdownDark(msg.IsDark())
 		m.transcript.reflow()
 		return m, nil
+
+	case tea.FocusMsg:
+		// Returning to the terminal cancels a pending focus timer, but an
+		// already-started recap is allowed to finish so the user can see it.
+		m.recap.focused = true
+		m.recap.timerSeq++
+		return m, nil
+
+	case tea.BlurMsg:
+		m.recap.focused = false
+		return m, m.scheduleAutoRecap()
+
+	case recapTimerMsg:
+		return m.handleRecapTimer(msg)
+
+	case recapDoneMsg:
+		return m.handleRecapDone(msg)
 
 	case tea.MouseWheelMsg:
 		// Mouse-wheel scrolling reaches the transcript viewport whether idle or
@@ -510,16 +536,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.spinner.unpin()
 		m.spinner.stop()
 		m.running = false
-		var status tea.Cmd
+		var status, autoRecap tea.Cmd
 		if msg.err != nil {
 			m.transcript.addSystem("rebuild failed: " + msg.err.Error() + " (context left unchanged)")
 			status = m.statusCmd(programstatus.Root(programstatus.StateError, msg.err.Error()))
 		} else {
+			m.recap.conversationRev++
 			m.transcript.addSystem(msg.summary)
 			status = m.statusCmd(programstatus.Root(programstatus.StateDone, "Context rebuilt"))
+			autoRecap = m.scheduleAutoRecap()
 		}
 		m.relayout()
-		return m, status
+		return m, tea.Batch(status, autoRecap)
 
 	case runEndMsg:
 		m.running = false
@@ -544,12 +572,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		rep := m.runEndReport(msg.err)
+		succeeded := msg.err == nil && !m.runInterrupted && m.runTurnError == ""
 		m.runInterrupted = false
 		m.runTurnError = ""
 		// The editor was blurred at submit; re-enable it so the next prompt can be
 		// typed, and re-probe git since a run may have changed the working tree.
 		focus := m.input.Focus()
-		return m, tea.Batch(focus, fetchGitCmd(m.cwd), m.statusCmd(rep))
+		var autoRecap tea.Cmd
+		if succeeded {
+			m.recap.conversationRev++
+			autoRecap = m.scheduleAutoRecap()
+		}
+		return m, tea.Batch(focus, fetchGitCmd(m.cwd), m.statusCmd(rep), autoRecap)
 
 	case remoteInputMsg:
 		// A prompt arrived from the paired browser (remote-control). Always re-issue
@@ -907,6 +941,12 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 		m.relayout()
 		return m, nil
 	}
+	// /recap is intercepted before registry resolution (like /session): it reads
+	// the live conversation and runs an isolated request without mutating or
+	// persisting the session.
+	if line == "/recap" {
+		return m.runRecapCommand()
+	}
 	// /rebuild is intercepted before registry resolution (like /exit): it
 	// reconstructs the shared context from a persisted checkpoint (or falls back
 	// to compaction) and replaces the message list in place — work a slash Action
@@ -917,6 +957,7 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 		m.transcript.addUser(line)
 		m.input.Clear()
 		m.menu.close()
+		m.invalidateRecap()
 		if m.session == nil {
 			m.transcript.addSystem("(rebuild unavailable: no active session)")
 			m.relayout()
@@ -1033,6 +1074,7 @@ func (m Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
 		m.transcript.addSystem("(run not wired up: see session assembly in #392)")
 		return m, nil
 	}
+	m.invalidateRecap()
 	m.input.Blur()
 	ch, cmd := m.startRunFn(prompt)
 	m.runCh = ch
@@ -1264,7 +1306,7 @@ func (m Model) View() tea.View {
 	// alt-screen swallows the wheel (no native scrollback), so history could only
 	// be reached via PgUp/PgDn; enabling it lets the wheel scroll the transcript
 	// and drives both scrollbar drag and mouse text selection.
-	return tea.View{Content: content, AltScreen: true, MouseMode: tea.MouseModeCellMotion}
+	return tea.View{Content: content, AltScreen: true, MouseMode: tea.MouseModeCellMotion, ReportFocus: true}
 }
 
 // renderContent builds the full-screen shell string (transcript, autocomplete

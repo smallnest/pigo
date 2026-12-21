@@ -301,6 +301,9 @@ func buildResponsesParams(req CompletionRequest) responses.ResponseNewParams {
 	params := responses.ResponseNewParams{
 		Model: shared.ResponsesModel(req.Model),
 	}
+	if maxTok := maxOutputTokensFor(req); maxTok > 0 {
+		params.MaxOutputTokens = openai.Int(int64(maxTok))
+	}
 	if sp := strings.TrimSpace(req.Context.SystemPrompt); sp != "" {
 		params.Instructions = openai.String(sp)
 	}

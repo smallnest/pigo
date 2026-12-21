@@ -59,4 +59,9 @@ type Options struct {
 	// settings, CLI); built-in slash commands are unaffected. Independent of
 	// --no-skills.
 	NoPromptTemplates bool
+
+	// AutoRecap enables background session recaps while the terminal is
+	// unfocused. cmd/pigo sets it from [recap] enabled (default true); manual
+	// /recap works regardless.
+	AutoRecap bool
 }
