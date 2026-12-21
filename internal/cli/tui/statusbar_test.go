@@ -20,22 +20,21 @@ func newTestStatusBar() statusBar {
 func TestStatusBarRendersAllFields(t *testing.T) {
 	s := newTestStatusBar()
 	s.SetGit(gitInfoMsg{branch: "master", dirty: 3, ahead: 4, ok: true})
-	s.SetTelemetry(telemetryEventView{util: 0.42, window: 200000})
+	s.SetTelemetry(telemetryEventView{util: 0.42, window: 200000, tokens: 84000})
 	s.SetTask("running: Read")
 
 	const width = 200
 	out := s.Render(width)
 
 	for _, want := range []string{
-		"pigo",          // app badge
-		"claude-opus",   // model
-		"high",          // thinking level
-		"~/project",     // cwd
-		"master",        // git branch
-		glyphDirty + "3", // dirty marker
-		glyphAhead + "4", // ahead marker
-		"42%",           // context usage
-		"running: Read", // task
+		"~/project",                   // cwd
+		sbGlyphBranch + " master",     // git branch
+		sbGlyphDirty,                  // dirty marker
+		sbGlyphModel + " claude-opus", // model
+		sbGlyphContext,                // context usage icon
+		"42%",                         // context usage
+		"(84.0k/200.0k)",              // token detail
+		sbSepArrow,                    // powerline separator
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("render missing %q; got %q", want, out)
@@ -52,7 +51,7 @@ func TestStatusBarHidesGitWhenNotRepo(t *testing.T) {
 	s.SetGit(gitInfoMsg{ok: false})
 
 	out := s.Render(120)
-	if strings.Contains(out, "master") || strings.Contains(out, "*") || strings.Contains(out, "+") {
+	if strings.Contains(out, "master") || strings.Contains(out, sbGlyphBranch) {
 		t.Errorf("git segment should be hidden when ok=false; got %q", out)
 	}
 }
@@ -63,7 +62,7 @@ func TestStatusBarHidesContextWhenUnknown(t *testing.T) {
 	s.SetTelemetry(telemetryEventView{util: 0.5, window: 0})
 
 	out := s.Render(120)
-	if strings.Contains(out, glyphCtx) {
+	if strings.Contains(out, sbGlyphContext) {
 		t.Errorf("context segment should be hidden when window unknown; got %q", out)
 	}
 }
@@ -72,22 +71,17 @@ func TestStatusBarTruncationKeepsPriorityFields(t *testing.T) {
 	s := newTestStatusBar()
 	s.SetGit(gitInfoMsg{branch: "master", dirty: 3, ahead: 4, ok: true})
 	s.SetTelemetry(telemetryEventView{util: 0.42, window: 200000})
-	s.SetTask("TASK")
 
-	// Narrow width: only the highest-priority fields (task > model > token)
-	// should survive; cwd and git should drop first.
+	// Narrow width: the context readout has the highest priority, so it should
+	// survive while cwd/git/model are dropped.
 	const width = 24
 	out := s.Render(width)
 
 	if w := ui.Width(out); w > width {
 		t.Fatalf("truncated render width %d exceeds %d: %q", w, width, out)
 	}
-	if !strings.Contains(out, "TASK") {
-		t.Errorf("highest-priority task field dropped under truncation: %q", out)
-	}
-	// cwd (lowest priority) must be gone before task.
-	if strings.Contains(out, "~/project") {
-		t.Errorf("lowest-priority cwd should drop first under truncation: %q", out)
+	if !strings.Contains(out, "42%") {
+		t.Errorf("highest-priority context field dropped under truncation: %q", out)
 	}
 }
 
@@ -110,17 +104,32 @@ func TestStatusBarZeroWidthEmpty(t *testing.T) {
 	}
 }
 
-// TestStatusBarContextTokenCount checks the context segment shows a
-// comma-grouped token count with the percentage once telemetry reports tokens.
+// TestStatusBarContextTokenCount checks the context segment shows the compact
+// token detail once telemetry reports tokens and the width is not compact.
 func TestStatusBarContextTokenCount(t *testing.T) {
 	s := newTestStatusBar()
 	s.SetTelemetry(telemetryEventView{util: 0.46, window: 200000, tokens: 90866})
 
 	out := s.Render(200)
-	for _, want := range []string{glyphCtx, "90,866", "46%"} {
+	for _, want := range []string{sbGlyphContext, "46%", "(90.9k/200.0k)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("render missing %q; got %q", want, out)
 		}
+	}
+
+	compactOut := s.Render(60)
+	if strings.Contains(compactOut, "90.9k") {
+		t.Errorf("compact render should omit token detail, got %q", compactOut)
+	}
+}
+
+func TestStatusBarContextEscalatesAtNinetyPercent(t *testing.T) {
+	s := newTestStatusBar()
+	s.SetTelemetry(telemetryEventView{util: 0.95, window: 200000})
+
+	out := s.Render(160)
+	if !strings.Contains(out, "/compact") {
+		t.Errorf("expected /compact hint at 95%%, got %q", out)
 	}
 }
 
@@ -149,16 +158,24 @@ func TestAbbreviateHome(t *testing.T) {
 	}
 }
 
-// TestStatusBarGitTextFormatting checks the "*N +N" markers appear only when
-// non-zero.
-func TestStatusBarGitTextFormatting(t *testing.T) {
+// TestStatusBarGitDirtyMarker checks the dirty dot appears only when dirty > 0.
+func TestStatusBarGitDirtyMarker(t *testing.T) {
 	s := newTestStatusBar()
 	s.SetGit(gitInfoMsg{branch: "main", ok: true})
 	out := s.Render(120)
-	if strings.Contains(out, "*") || strings.Contains(out, "+") {
-		t.Errorf("clean tree should show no *N/+N markers: %q", out)
+	if strings.Contains(out, sbGlyphDirty) {
+		t.Errorf("clean tree should show no dirty marker: %q", out)
 	}
 	if !strings.Contains(out, "main") {
 		t.Errorf("branch name missing: %q", out)
+	}
+}
+
+func TestStatusBarShortDirCollapsesLongPaths(t *testing.T) {
+	if got := sbDirText("~/a/b/project"); got != "~/…/b/project" {
+		t.Errorf("sbDirText long path = %q", got)
+	}
+	if got := sbDirText("~/project"); got != "~/project" {
+		t.Errorf("sbDirText short path = %q", got)
 	}
 }

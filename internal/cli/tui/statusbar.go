@@ -5,21 +5,18 @@ import (
 	"os"
 	"strings"
 
-	"charm.land/lipgloss/v2"
-
 	"github.com/smallnest/pigo/internal/cli/ui"
 )
 
-// statusBar renders the persistent bottom line described in the SPEC (US-003,
-// Section 5.1): model name, thinking level, cwd (with $HOME abbreviated to ~),
-// git branch + dirty/ahead markers, context-usage %, and the current task text.
-// It holds no styling of its own beyond the Theme's StatusBar style; all width
-// fitting is done against ui.Width so CJK/emoji count as two columns.
+// statusBar renders the persistent bottom line in the pigo-statusline layout:
+// directory, git, model, and context usage on one powerline ribbon. It keeps
+// its own palette so the ribbon matches the Claude Code statusLine output
+// rather than the Theme's other transcript styles.
 //
-// The component is a plain value: Update-side code copies it into the Model,
-// mutates the exported-to-package snapshot fields via the setters, and calls
-// Render(width) from View. It never performs I/O — the git probe lives in
-// gitinfo.go and feeds it via SetGit.
+// The ribbon mirrors pigo-statusline's default config: powerline style, dark
+// theme, blocks bar, unicode symbols, short dir style, compact_at=88, and the
+// same 24-bit-vs-256 color detection. Width fitting uses ui.Width so CJK and
+// emoji count as two columns.
 type statusBar struct {
 	theme Theme
 
@@ -39,16 +36,20 @@ type statusBar struct {
 	contextPct int
 
 	// tokens is the most recently observed context-token count (ContextTokens),
-	// shown alongside the percentage. 0 means unknown/not yet reported.
+	// shown as the used side of "(used/window)". 0 means unknown.
 	tokens int
 
-	// task is the current activity text (e.g. the running tool or turn state).
+	// window is the context-window size from telemetry. 0 means unknown.
+	window int
+
+	// task is the current activity text. The statusline layout has no slot for
+	// it, so it is retained only so callers can keep setting it.
 	task string
 }
 
 // newStatusBar builds a status bar from the theme, resolved Options, and the
-// launch directory. contextPct starts at -1 (unknown) so the token segment stays
-// hidden until telemetry arrives.
+// launch directory. contextPct starts at -1 (unknown) so the context segment
+// stays hidden until telemetry arrives.
 func newStatusBar(theme Theme, opts Options, cwd string) statusBar {
 	return statusBar{
 		theme:      theme,
@@ -65,7 +66,8 @@ func (s *statusBar) SetGit(g gitInfoMsg) { s.git = g }
 // SetModel updates the displayed model name after a /model switch.
 func (s *statusBar) SetModel(model string) { s.model = model }
 
-// SetThinking updates the displayed reasoning-effort level after a /think switch.
+// SetThinking updates the reasoning-effort level after a /think switch. The
+// statusline ribbon does not display it; the setter stays for existing callers.
 func (s *statusBar) SetThinking(level string) { s.thinking = level }
 
 // SetTelemetry updates the context-usage percentage from a telemetry event.
@@ -74,6 +76,7 @@ func (s *statusBar) SetTelemetry(ev telemetryEventView) {
 	if ev.window <= 0 {
 		s.contextPct = -1
 		s.tokens = 0
+		s.window = 0
 		return
 	}
 	pct := int(ev.util*100 + 0.5)
@@ -84,13 +87,13 @@ func (s *statusBar) SetTelemetry(ev telemetryEventView) {
 		pct = 100
 	}
 	s.contextPct = pct
+	s.window = ev.window
 	if ev.tokens > 0 {
 		s.tokens = ev.tokens
 	}
 }
 
-// SetTask records the current activity text shown at the far right / high
-// priority slot of the bar.
+// SetTask records the current activity text (not rendered in the ribbon).
 func (s *statusBar) SetTask(task string) { s.task = task }
 
 // telemetryEventView is the minimal projection of agentcore.TelemetryEvent the
@@ -102,97 +105,64 @@ type telemetryEventView struct {
 	tokens int
 }
 
-// appName is the badge shown at the far left of the bar.
-const appName = "pigo"
-
-// Glyphs prefixing each segment plus the powerline separator, matching the
-// decorated Claude-Code-plugin look. The segment icons are common Unicode; the
-// separator (sepArrow) is a powerline glyph in the private-use area that Nerd
-// Fonts and most modern terminal fonts render. Each measures one display column
-// and ui.Width accounts for it during truncation.
+// Glyphs mirror pigo-statusline's unicode symbol set.
 const (
-	glyphGit   = "⎇" // git branch
-	glyphDirty = "●" // uncommitted changes
-	glyphAhead = "⇡" // commits ahead of upstream
-	glyphModel = "✱" // model name
-	glyphThink = "✽" // thinking level
-	glyphCwd   = "▸" // working directory
-	glyphCtx   = "◔" // context-window usage
-	glyphTask  = "⏵" // current activity
-
-	sepArrow = "" // filled right arrow — used at a background transition
+	sbGlyphModel   = "✦"
+	sbGlyphBranch  = "⎇"
+	sbGlyphDirty   = "●"
+	sbGlyphContext = "◔"
+	sbGlyphArrow   = "→"
+	sbSepArrow     = "\ue0b0"
+	sbEllipsis     = "…"
 )
 
-// Powerline palette (ANSI 256-color cube, so it renders without true-color).
-// Every segment is its own colored block. The arrow between two segments is
-// drawn in the LEFT block's background color so it reads as that item's color
-// spilling into the next; a closing arrow caps the final block back to the bar.
-const (
-	sbBarBg = "236" // bar background behind the trailing pad
-
-	sbAppFg = "233" // app badge text (dark, on light gray)
-	sbAppBg = "252" // app badge block (light gray)
-
-	sbGitFg = "231" // git text
-	sbGitBg = "65"  // git block (muted green)
-
-	sbModelFg = "231" // model text
-	sbModelBg = "97"  // model block (muted purple)
-
-	sbThinkFg = "231" // thinking text
-	sbThinkBg = "60"  // thinking block (slate)
-
-	sbCwdFg = "231" // cwd text
-	sbCwdBg = "67"  // cwd block (steel blue)
-
-	sbCtxFg = "236" // context text (dark, on amber)
-	sbCtxBg = "179" // context block (amber/gold)
-
-	sbTaskFg = "231" // task text
-	sbTaskBg = "131" // task block (muted terracotta)
+// Palette mirrors pigo-statusline's default "dark" theme.
+var (
+	sbDirBg, sbDirFg         = rgb(0x8b, 0x45, 0x13), rgb(0xff, 0xff, 0xff)
+	sbGitBg, sbGitFg         = rgb(0x40, 0x40, 0x40), rgb(0xff, 0xff, 0xff)
+	sbModelBg, sbModelFg     = rgb(0x2d, 0x2d, 0x2d), rgb(0xff, 0xff, 0xff)
+	sbCtxBg, sbCtxFg         = rgb(0x4a, 0x55, 0x68), rgb(0xcb, 0xd5, 0xe0)
+	sbCtxWarnBg, sbCtxWarnFg = rgb(0x92, 0x40, 0x0e), rgb(0xfb, 0xbf, 0x24)
+	sbCtxCritBg, sbCtxCritFg = rgb(0x99, 0x1b, 0x1b), rgb(0xfc, 0xa5, 0xa5)
 )
 
-// segment is one labelled field of the bar together with its colors and
-// truncation priority. bg == "" means the segment sits on the bar background;
-// a non-empty bg gives it a filled powerline block. Higher priority survives
-// longer when the terminal is too narrow.
-type segment struct {
-	text     string
-	fg       string
-	bg       string // "" => bar background
-	priority int    // larger = kept longer under truncation
-}
+type sbRGB struct{ r, g, b uint8 }
 
-// Priority order (SPEC: task > model/app > token > git > cwd). Higher is more
-// important and dropped/truncated last.
+func rgb(r, g, b uint8) sbRGB { return sbRGB{r: r, g: g, b: b} }
+
+// Truncation priority: higher survives longer when the terminal is too narrow.
 const (
 	prioCwd   = 0
 	prioGit   = 1
-	prioToken = 2
-	prioModel = 3
-	prioApp   = 3 // the app badge rides at the model tier
-	prioTask  = 4
+	prioModel = 2
+	prioCtx   = 3
 )
 
-// Render lays the bar out to exactly the configured width as a colored powerline
-// ribbon. Each segment is a filled block joined to the next by an arrow drawn in
-// the left block's background color, and the tail is padded with the bar
-// background so the whole row is filled. When the ribbon would exceed the width
-// it drops whole segments from lowest to highest priority; if even the single
-// highest-priority segment still overflows it hard-truncates that segment's
-// text. The rendered row's display width (ui.Width, which ignores ANSI) is
-// always exactly width for width > 0; a non-positive width yields the empty
-// string.
+type segment struct {
+	text     string
+	fg, bg   sbRGB
+	priority int
+}
+
+// Render lays the bar out as a single powerline ribbon in pigo-statusline
+// order (directory, git, model, context). Each segment is a filled block
+// joined to the next by an arrow drawn in the left block's background color;
+// the ribbon closes with an arrow back to the terminal background and the tail
+// is padded with spaces so the row spans the full width. Narrow terminals drop
+// whole segments from lowest to highest priority and, as a last resort,
+// hard-truncate the highest-priority segment. The rendered row's display
+// width is always exactly width for width > 0; a non-positive width yields "".
 func (s statusBar) Render(width int) string {
 	if width <= 0 {
 		return ""
 	}
-
-	segs := s.segments()
+	compact := width < 88
+	tc := sbTrueColor()
+	segs := s.segments(compact)
 	for len(segs) > 0 {
-		ribbon, w := renderRibbon(segs)
+		ribbon, w := renderRibbon(segs, tc)
 		if w <= width {
-			return ribbon + barPad(width-w)
+			return ribbon + strings.Repeat(" ", width-w)
 		}
 		if len(segs) == 1 {
 			break
@@ -201,119 +171,225 @@ func (s statusBar) Render(width int) string {
 	}
 
 	// Even a single highest-priority segment overflows: hard-truncate its text
-	// onto the bar background (no separators, so width stays bounded).
-	txt := TruncateToWidth(s.highestText(), width)
-	base := lipgloss.NewStyle().Foreground(lipgloss.Color(sbAppFg)).Background(lipgloss.Color(sbBarBg))
-	return base.Render(txt) + barPad(width-ui.Width(txt))
+	// onto its own block.
+	if len(segs) == 0 {
+		return strings.Repeat(" ", width)
+	}
+	seg := segs[0]
+	if width == 1 {
+		return sbFg(seg.fg, tc) + sbBg(seg.bg, tc) + " " + ansiReset
+	}
+	body := sbFg(seg.fg, tc) + sbBg(seg.bg, tc) + " " + TruncateToWidth(seg.text, max(0, width-2)) + " " + ansiReset
+	return body + strings.Repeat(" ", max(0, width-ui.Width(body)))
 }
 
-// renderRibbon builds the styled powerline string for segs and returns it with
-// its visible width (excluding ANSI). The left edge starts at the first
-// segment's background; a closing arrow caps any trailing block back to the bar.
-func renderRibbon(segs []segment) (string, int) {
-	resolve := func(bg string) string {
-		if bg == "" {
-			return sbBarBg
-		}
-		return bg
-	}
-
-	var b strings.Builder
-	vis := 0
-	for i, seg := range segs {
-		curBg := resolve(seg.bg)
-		if i > 0 {
-			// The separator arrow is filled with the LEFT block's background, so
-			// it matches the item it flows out of, sitting on the next block's bg.
-			leftBg := resolve(segs[i-1].bg)
-			b.WriteString(lipgloss.NewStyle().
-				Foreground(lipgloss.Color(leftBg)).
-				Background(lipgloss.Color(curBg)).
-				Render(sepArrow))
-			vis += ui.Width(sepArrow)
-		}
-		content := " " + seg.text + " "
-		b.WriteString(lipgloss.NewStyle().
-			Foreground(lipgloss.Color(seg.fg)).
-			Background(lipgloss.Color(curBg)).
-			Render(content))
-		vis += ui.Width(content)
-	}
-
-	// Cap a trailing colored block with an arrow back to the bar background.
-	if lastBg := resolve(segs[len(segs)-1].bg); lastBg != sbBarBg {
-		b.WriteString(lipgloss.NewStyle().
-			Foreground(lipgloss.Color(lastBg)).
-			Background(lipgloss.Color(sbBarBg)).
-			Render(sepArrow))
-		vis += ui.Width(sepArrow)
-	}
-	return b.String(), vis
-}
-
-// barPad returns n spaces painted with the bar background so the row fills the
-// full terminal width. n <= 0 yields the empty string.
-func barPad(n int) string {
-	if n <= 0 {
-		return ""
-	}
-	return lipgloss.NewStyle().
-		Background(lipgloss.Color(sbBarBg)).
-		Render(strings.Repeat(" ", n))
-}
-
-// segments builds the ordered list of visible segments. Order in the slice is
-// the left-to-right display order; priority governs truncation, not position.
-func (s statusBar) segments() []segment {
+// segments builds the visible ribbon segments in display order.
+func (s statusBar) segments(compact bool) []segment {
 	var segs []segment
-
-	// App badge leads the bar as a filled block.
-	segs = append(segs, segment{text: appName, fg: sbAppFg, bg: sbAppBg, priority: prioApp})
-
-	if s.git.ok {
-		segs = append(segs, segment{text: s.gitText(), fg: sbGitFg, bg: sbGitBg, priority: prioGit})
+	if s.cwd != "" {
+		segs = append(segs, segment{text: sbDirText(s.cwd), fg: sbDirFg, bg: sbDirBg, priority: prioCwd})
+	}
+	if s.git.ok && s.git.branch != "" {
+		text := sbGlyphBranch + " " + s.git.branch
+		if s.git.dirty > 0 {
+			text += " " + sbGlyphDirty
+		}
+		segs = append(segs, segment{text: text, fg: sbGitFg, bg: sbGitBg, priority: prioGit})
 	}
 	if s.model != "" {
-		segs = append(segs, segment{text: glyphModel + " " + s.model, fg: sbModelFg, bg: sbModelBg, priority: prioModel})
-	}
-	if s.thinking != "" {
-		// Thinking rides with the model priority — it is cheap and contextual.
-		segs = append(segs, segment{text: glyphThink + " " + s.thinking, fg: sbThinkFg, bg: sbThinkBg, priority: prioModel})
-	}
-	if s.cwd != "" {
-		segs = append(segs, segment{text: glyphCwd + " " + s.cwd, fg: sbCwdFg, bg: sbCwdBg, priority: prioCwd})
+		segs = append(segs, segment{text: sbGlyphModel + " " + s.model, fg: sbModelFg, bg: sbModelBg, priority: prioModel})
 	}
 	if s.contextPct >= 0 {
-		// The context readout is the highlighted amber block on the right.
-		segs = append(segs, segment{text: s.ctxText(), fg: sbCtxFg, bg: sbCtxBg, priority: prioToken})
-	}
-	if s.task != "" {
-		segs = append(segs, segment{text: glyphTask + " " + s.task, fg: sbTaskFg, bg: sbTaskBg, priority: prioTask})
+		fg, bg := s.contextColors()
+		text := sbGlyphContext + " " + sbBar(s.contextPct, 8, fg, bg)
+		text += fmt.Sprintf(" \x1b[1m%d%%\x1b[22m", s.contextPct)
+		if !compact && s.window > 0 && s.tokens > 0 {
+			text += fmt.Sprintf(" (%s/%s)", sbCount(int64(s.tokens)), sbCount(int64(s.window)))
+		}
+		if s.contextPct >= 90 {
+			text += " \x1b[1m" + sbGlyphArrow + " /compact\x1b[22m"
+		}
+		segs = append(segs, segment{text: text, fg: fg, bg: bg, priority: prioCtx})
 	}
 	return segs
 }
 
-// gitText formats the git segment, e.g. "⎇ master ●3 ⇡4": branch, then "●N" for
-// N dirty entries and "⇡N" for N commits ahead, each shown only when non-zero.
-func (s statusBar) gitText() string {
-	var b strings.Builder
-	b.WriteString(glyphGit + " " + s.git.branch)
-	if s.git.dirty > 0 {
-		fmt.Fprintf(&b, " %s%d", glyphDirty, s.git.dirty)
+func (s statusBar) contextColors() (fg, bg sbRGB) {
+	switch {
+	case s.contextPct >= 90:
+		return sbCtxCritFg, sbCtxCritBg
+	case s.contextPct >= 75:
+		return sbCtxWarnFg, sbCtxWarnBg
+	default:
+		return sbCtxFg, sbCtxBg
 	}
-	if s.git.ahead > 0 {
-		fmt.Fprintf(&b, " %s%d", glyphAhead, s.git.ahead)
+}
+
+// sbDirText applies pigo-statusline's "short" dir style: $HOME is already ~,
+// and paths deeper than three components collapse the middle to an ellipsis.
+func sbDirText(p string) string {
+	parts := strings.Split(p, "/")
+	if len(parts) <= 3 {
+		return p
+	}
+	return strings.Join([]string{parts[0], sbEllipsis, parts[len(parts)-2], parts[len(parts)-1]}, "/")
+}
+
+// sbBar draws pigo-statusline's blocks bar: filled cells in the segment
+// foreground, empty cells in a muted mix of the segment background and
+// foreground. It uses foreground-only escapes so the segment background holds.
+func sbBar(pct, width int, fg, bg sbRGB) string {
+	if width <= 0 {
+		return ""
+	}
+	pct = clampInt(pct, 0, 100)
+	filled := (pct*width*2 + 100) / 200
+	empty := lerpRGB(bg, fg, 0.35)
+	tc := sbTrueColor()
+	var b strings.Builder
+	b.WriteString(sbFg(fg, tc))
+	inEmpty := false
+	for i := 0; i < width; i++ {
+		if i < filled {
+			if inEmpty {
+				b.WriteString(sbFg(fg, tc))
+				inEmpty = false
+			}
+		} else if !inEmpty {
+			b.WriteString(sbFg(empty, tc))
+			inEmpty = true
+		}
+		b.WriteString("▰")
+	}
+	if inEmpty {
+		b.WriteString(sbFg(fg, tc))
 	}
 	return b.String()
 }
 
-// ctxText formats the context segment, e.g. "◔ 90,866 (46%)" when the token
-// count is known, or "◔ 46%" before the first token count arrives.
-func (s statusBar) ctxText() string {
-	if s.tokens > 0 {
-		return fmt.Sprintf("%s %s (%d%%)", glyphCtx, humanizeInt(s.tokens), s.contextPct)
+func sbCount(n int64) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1fk", float64(n)/1_000)
+	default:
+		return fmt.Sprintf("%d", n)
 	}
-	return fmt.Sprintf("%s %d%%", glyphCtx, s.contextPct)
+}
+
+const (
+	ansiReset   = "\x1b[0m"
+	ansiBoldOn  = "\x1b[1m"
+	ansiBoldOff = "\x1b[22m"
+)
+
+func sbBg(c sbRGB, truecolor bool) string {
+	if truecolor {
+		return fmt.Sprintf("\x1b[48;2;%d;%d;%dm", c.r, c.g, c.b)
+	}
+	return fmt.Sprintf("\x1b[48;5;%dm", sb256(c))
+}
+
+func sbFg(c sbRGB, truecolor bool) string {
+	if truecolor {
+		return fmt.Sprintf("\x1b[38;2;%d;%d;%dm", c.r, c.g, c.b)
+	}
+	return fmt.Sprintf("\x1b[38;5;%dm", sb256(c))
+}
+
+func sb256(c sbRGB) uint8 {
+	to6 := func(v uint8) int {
+		if v < 48 {
+			return 0
+		}
+		if v < 115 {
+			return 1
+		}
+		return (int(v) - 35) / 40
+	}
+	return uint8(16 + 36*to6(c.r) + 6*to6(c.g) + to6(c.b))
+}
+
+// sbTrueColor mirrors pigo-statusline's detectTrueColor so both bars pick the
+// same color depth for the same terminal.
+func sbTrueColor() bool {
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("PIGO_STATUSLINE_COLOR"))); v != "" {
+		return v == "truecolor" || v == "24bit"
+	}
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("TERM_PROGRAM"))) {
+	case "apple_terminal":
+		return false
+	case "iterm.app", "wezterm", "vscode", "warpterminal", "ghostty", "alacritty", "kitty", "hyper", "tabby", "rio":
+		return true
+	}
+	ct := strings.ToLower(strings.TrimSpace(os.Getenv("COLORTERM")))
+	if ct == "truecolor" || ct == "24bit" {
+		return true
+	}
+	term := strings.ToLower(strings.TrimSpace(os.Getenv("TERM")))
+	if strings.Contains(term, "truecolor") || strings.Contains(term, "24bit") || strings.Contains(term, "direct") {
+		return true
+	}
+	return !strings.HasSuffix(term, "256color") && term != "dumb"
+}
+
+func lerpRGB(a, b sbRGB, t float64) sbRGB {
+	return sbRGB{
+		r: uint8(float64(a.r) + (float64(b.r)-float64(a.r))*t),
+		g: uint8(float64(a.g) + (float64(b.g)-float64(a.g))*t),
+		b: uint8(float64(a.b) + (float64(b.b)-float64(a.b))*t),
+	}
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func renderRibbon(segs []segment, tc bool) (string, int) {
+	var b strings.Builder
+	vis := 0
+	for i, seg := range segs {
+		content := " " + seg.text + " "
+		b.WriteString(sbBg(seg.bg, tc))
+		b.WriteString(sbFg(seg.fg, tc))
+		b.WriteString(content)
+		b.WriteString(ansiReset)
+		vis += ui.Width(content)
+		if i+1 < len(segs) {
+			b.WriteString(sbBg(segs[i+1].bg, tc))
+			b.WriteString(sbFg(seg.bg, tc))
+			b.WriteString(sbSepArrow)
+		} else {
+			b.WriteString(sbFg(seg.bg, tc))
+			b.WriteString(sbSepArrow)
+			b.WriteString(ansiReset)
+		}
+		vis += ui.Width(sbSepArrow)
+	}
+	return b.String(), vis
+}
+
+func dropLowest(segs []segment) []segment {
+	if len(segs) == 0 {
+		return segs
+	}
+	lowIdx := 0
+	for i, seg := range segs {
+		if seg.priority < segs[lowIdx].priority {
+			lowIdx = i
+		}
+	}
+	out := make([]segment, 0, len(segs)-1)
+	out = append(out, segs[:lowIdx]...)
+	out = append(out, segs[lowIdx+1:]...)
+	return out
 }
 
 // humanizeInt renders n with thousands separators, e.g. 90866 → "90,866".
@@ -334,40 +410,6 @@ func humanizeInt(n int) string {
 		return "-" + b.String()
 	}
 	return b.String()
-}
-
-// highestText returns the text of the highest-priority segment, used as the last
-// thing standing when the terminal cannot even fit one full segment.
-func (s statusBar) highestText() string {
-	segs := s.segments()
-	if len(segs) == 0 {
-		return ""
-	}
-	best := segs[0]
-	for _, seg := range segs[1:] {
-		if seg.priority > best.priority {
-			best = seg
-		}
-	}
-	return best.text
-}
-
-// dropLowest removes one occurrence of the lowest-priority segment, preserving
-// display order among the rest. It returns the shortened slice.
-func dropLowest(segs []segment) []segment {
-	if len(segs) == 0 {
-		return segs
-	}
-	lowIdx := 0
-	for i, seg := range segs {
-		if seg.priority < segs[lowIdx].priority {
-			lowIdx = i
-		}
-	}
-	out := make([]segment, 0, len(segs)-1)
-	out = append(out, segs[:lowIdx]...)
-	out = append(out, segs[lowIdx+1:]...)
-	return out
 }
 
 // abbreviateHome replaces a leading $HOME in path with "~" so the status bar
