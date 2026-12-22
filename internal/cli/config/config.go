@@ -52,11 +52,17 @@ type FileConfig struct {
 	Theme string `toml:"theme"`
 	// ShowThinking controls whether model thinking/reasoning blocks are shown
 	// in the TUI transcript. Absent means true.
-	ShowThinking *bool  `toml:"show_thinking"`
-	NoTools      bool   `toml:"no_tools"`
-	NoSkills     bool   `toml:"no_skills"`
-	Approve      bool   `toml:"approve"`
-	SystemPrompt string `toml:"system_prompt"`
+	ShowThinking *bool `toml:"show_thinking"`
+	// ShowToolCalls controls whether TUI tool-call cards and tool activity are
+	// shown in the transcript. Absent means true.
+	ShowToolCalls *bool `toml:"show_tool_calls"`
+	// PredictPrompt enables prefilling the TUI input with a predicted next user
+	// prompt after each completed response. Absent means false.
+	PredictPrompt *bool  `toml:"predict_prompt"`
+	NoTools       bool   `toml:"no_tools"`
+	NoSkills      bool   `toml:"no_skills"`
+	Approve       bool   `toml:"approve"`
+	SystemPrompt  string `toml:"system_prompt"`
 	// AllowedTools and DisallowedTools are the tool-level admission boundary:
 	// the config-file tier of --allowed-tools / --disallowed-tools. Names match
 	// case-insensitively and DisallowedTools wins when a name appears in both.
@@ -236,6 +242,18 @@ func (c RecapConfig) IsEnabled() bool {
 // An absent value defaults to true.
 func (c FileConfig) IsShowThinking() bool {
 	return c.ShowThinking == nil || *c.ShowThinking
+}
+
+// IsShowToolCalls reports whether TUI tool-call cards/activity should be
+// displayed. An absent value defaults to true.
+func (c FileConfig) IsShowToolCalls() bool {
+	return c.ShowToolCalls == nil || *c.ShowToolCalls
+}
+
+// IsPredictPrompt reports whether next-prompt prediction is enabled. An absent
+// value defaults to false.
+func (c FileConfig) IsPredictPrompt() bool {
+	return c.PredictPrompt != nil && *c.PredictPrompt
 }
 
 // FileConfigPath returns the path to the user config file:

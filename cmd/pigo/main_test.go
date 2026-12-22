@@ -780,3 +780,29 @@ func TestApplyFileConfig_StatusLine(t *testing.T) {
 		t.Fatalf("status line refresh = %v", opts.statusLine.RefreshInterval())
 	}
 }
+
+func TestApplyFileConfig_ShowToolCalls(t *testing.T) {
+	opts := cliOptions{}
+	applyFileConfig(&opts, config.FileConfig{}, changedSet())
+	if !opts.showToolCalls {
+		t.Error("show_tool_calls should default to true")
+	}
+	disabled := false
+	applyFileConfig(&opts, config.FileConfig{ShowToolCalls: &disabled}, changedSet())
+	if opts.showToolCalls {
+		t.Error("config show_tool_calls=false should disable tool display")
+	}
+}
+
+func TestApplyFileConfig_PredictPrompt(t *testing.T) {
+	opts := cliOptions{}
+	applyFileConfig(&opts, config.FileConfig{}, changedSet())
+	if opts.predictPrompt {
+		t.Error("predict_prompt should default to false")
+	}
+	enabled := true
+	applyFileConfig(&opts, config.FileConfig{PredictPrompt: &enabled}, changedSet())
+	if !opts.predictPrompt {
+		t.Error("config predict_prompt=true should enable prediction")
+	}
+}

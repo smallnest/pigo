@@ -80,6 +80,13 @@ type Options struct {
 	// HideThinking suppresses model thinking/reasoning blocks in the transcript.
 	// cmd/pigo sets it to !config.show_thinking (default false = show).
 	HideThinking bool
+	// HideToolCalls suppresses tool-call cards and tool activity in the
+	// transcript. cmd/pigo sets it to !config.show_tool_calls (default false).
+	HideToolCalls bool
+	// PredictPrompt enables prefilling the input with a predicted next prompt
+	// after each completed response. cmd/pigo sets it from config.toml
+	// predict_prompt (default false).
+	PredictPrompt bool
 
 	// StatusLineCommand, when non-empty, runs through the shell with the
 	// Claude Code statusline JSON on stdin and renders its stdout as the TUI

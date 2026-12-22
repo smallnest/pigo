@@ -28,6 +28,8 @@ func TestSlashConfigOpensPicker(t *testing.T) {
 		"Search settings…",
 		"Auto recap",
 		"Show thinking",
+		"Show tool calls",
+		"Predict next prompt",
 		"Disable built-in tools",
 		"Persistent memory",
 		"on", "off",
@@ -267,5 +269,55 @@ func TestConfigPickerTabsSearchAndScroll(t *testing.T) {
 	view := stripANSI(small.renderContent())
 	if !strings.Contains(view, "↓ ") || !strings.Contains(view, " more") {
 		t.Errorf("small config picker should show more-below indicator:\n%s", view)
+	}
+}
+
+func TestConfigShowToolCallsTogglesTranscriptVisibility(t *testing.T) {
+	m := NewModel(Options{})
+	m.configPath = filepath.Join(t.TempDir(), "config.toml")
+	m = apply(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.transcript.addThought("visible thought")
+	m.transcript.startActivity()
+	m.transcript.addToolCard(&toolCard{name: "bash", input: map[string]any{"command": "echo hi"}, response: []respNode{{text: "hi"}}, state: cardSuccess})
+	m.transcript.finalizeActivity(2*time.Second, "activity thought")
+	m.transcript.finalizeTurn(agentcore.AssistantMessage{})
+	m.transcript.addToolCard(&toolCard{name: "read", input: map[string]any{"path": "file.go"}, state: cardSuccess})
+
+	before := stripANSI(m.transcript.renderAll())
+	for _, want := range []string{"bash(echo hi)", "ran 1 shell command", "read", "visible thought", "activity thought"} {
+		if !strings.Contains(before, want) {
+			t.Fatalf("tool/thinking info should be visible by default, missing %q:\n%s", want, before)
+		}
+	}
+
+	next, _ := m.runSlash("/config show_tool_calls off")
+	m = next.(Model)
+	after := stripANSI(m.transcript.renderAll())
+	for _, hidden := range []string{"bash(echo hi)", "ran 1 shell command", "file.go"} {
+		if strings.Contains(after, hidden) {
+			t.Errorf("show_tool_calls=false should hide %q:\n%s", hidden, after)
+		}
+	}
+	for _, kept := range []string{"visible thought", "activity thought", "Thought for 2s"} {
+		if !strings.Contains(after, kept) {
+			t.Errorf("show_tool_calls=false should keep thinking %q:\n%s", kept, after)
+		}
+	}
+	if !m.opts.HideToolCalls || m.transcript.showTools {
+		t.Errorf("live toggle did not update tool visibility: opts=%v transcript=%v", m.opts.HideToolCalls, m.transcript.showTools)
+	}
+	cfg, err := config.LoadFileConfig(m.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.IsShowToolCalls() {
+		t.Error("show_tool_calls=false was not persisted")
+	}
+
+	next, _ = m.runSlash("/config show_tool_calls on")
+	m = next.(Model)
+	again := stripANSI(m.transcript.renderAll())
+	if !strings.Contains(again, "bash(echo hi)") || !strings.Contains(again, "ran 1 shell command") {
+		t.Errorf("show_tool_calls=true should show tools again:\n%s", again)
 	}
 }

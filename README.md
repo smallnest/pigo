@@ -306,6 +306,14 @@ pigo 会把模型、工作目录、上下文用量、thinking/effort、session i
 
 为兼容 `claude-powerline` 等按 Claude Code 格式读取 transcript 的 statusline 命令，pigo 还会把当前会话镜像为 Claude JSONL 格式到 `$PIGO_HOME/statusline-claude/projects/pigo/<session-id>.jsonl`；未设置 `CLAUDE_CONFIG_DIR` 时会把该镜像目录传给外部命令。
 
+TUI 可以在每轮回复完成后，结合当前上下文预测下一条用户提示词并预填到输入框中。该功能默认关闭，可在 `~/.config/pigo/config.toml` 开启：
+
+```toml
+predict_prompt = true
+```
+
+预测在后台独立请求中完成，不会修改会话历史；如果输入框已有内容、或者用户已经开始输入，则不会覆盖。也可以在 `/config` 中即时开关 `Predict next prompt`。
+
 **按模型名推断的前缀对照**（仅推断能唯一确定 Provider 的前缀；`llama-*`、`qwq-*`、`gemma-*`、`mixtral-*` 等被多家网关服务的家族，以及形如 `provider/model` 的 routed id，不推断，回落到 OpenRouter 默认）：
 
 | 模型名前缀 | 推断的 Provider |

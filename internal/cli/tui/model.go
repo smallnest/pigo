@@ -86,6 +86,12 @@ type Model struct {
 	// startRecapFn launches an isolated background recap request. It is bound to
 	// runSession.recapCmd by withSession; nil for a session-less model.
 	startRecapFn func(turns int, auto bool, reqSeq int) tea.Cmd
+	// startPredictFn launches an isolated next-prompt prediction request. It is
+	// bound to runSession.predictPromptCmd by withSession; nil when session-less.
+	startPredictFn func(seq int) tea.Cmd
+	// prediction owns next-prompt prediction state (enabled flag, request
+	// generation, and the currently prefilled prediction).
+	prediction predictionState
 
 	// recap owns auto-recap focus tracking, timer/request generations, and the
 	// last turn count already recapped.
@@ -230,6 +236,7 @@ func NewModel(opts Options) Model {
 	}
 	transcript := newTranscript(theme)
 	transcript.showThinking = !opts.HideThinking
+	transcript.showTools = !opts.HideToolCalls
 	return Model{
 		opts:          opts,
 		theme:         theme,
@@ -249,6 +256,7 @@ func NewModel(opts Options) Model {
 		images:        make(map[int]string),
 		statusEnabled: programstatus.IsTerminal(os.Stdout),
 		recap:         newRecapState(opts.AutoRecap),
+		prediction:    newPredictionState(opts.PredictPrompt),
 	}
 }
 
@@ -261,6 +269,7 @@ func (m Model) withSession(s *runSession, history []agentcore.Message) Model {
 	m.session = s
 	m.startRunFn = s.startRun
 	m.startRecapFn = s.recapCmd
+	m.startPredictFn = s.predictPromptCmd
 	m.interruptFn = s.interrupt
 	// Rebind the registry to the session's own one (assembled against s.live, the
 	// very config the run loop reads via buildConfig) so /model mutates the live
@@ -354,6 +363,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case recapDoneMsg:
 		return m.handleRecapDone(msg)
+
+	case predictionDoneMsg:
+		return m.handlePredictionDone(msg)
 
 	case tea.MouseWheelMsg:
 		// Mouse-wheel scrolling reaches the transcript viewport whether idle or
@@ -659,7 +671,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		succeeded := msg.err == nil && !m.runInterrupted && m.runTurnError == ""
 		if succeeded && wasRunning {
 			summary := "Finished in " + formatElapsed(runElapsed)
-			if m.runTools > 0 {
+			if m.transcript.showTools && m.runTools > 0 {
 				summary += fmt.Sprintf(" · %d tool", m.runTools)
 				if m.runTools != 1 {
 					summary += "s"
@@ -675,13 +687,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The editor was blurred at submit; re-enable it so the next prompt can be
 		// typed, and re-probe git since a run may have changed the working tree.
 		focus := m.input.Focus()
-		var autoRecap tea.Cmd
+		var autoRecap, predictionCmd tea.Cmd
 		if succeeded {
 			m.recap.conversationRev++
 			autoRecap = m.scheduleAutoRecap()
+			predictionCmd = m.schedulePromptPrediction()
 		}
 		lineCmd := m.requestStatusLine()
-		return m, tea.Batch(focus, fetchGitCmd(m.cwd), m.statusCmd(rep), autoRecap, lineCmd)
+		return m, tea.Batch(focus, fetchGitCmd(m.cwd), m.statusCmd(rep), autoRecap, lineCmd, predictionCmd)
 
 	case remoteInputMsg:
 		// A prompt arrived from the paired browser (remote-control). Always re-issue
@@ -724,6 +737,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.configPicker.active {
 		return m.handleConfigPickerKey(msg)
+	}
+	if !m.running {
+		m.invalidatePrediction()
 	}
 	// While idle with the autocomplete popup open, the arrow / Tab / Esc keys
 	// drive the menu instead of the transcript or textarea (FR-15). Enter is left
@@ -969,6 +985,8 @@ func (m Model) submitSlashSelected() (tea.Model, tea.Cmd) {
 // run; a hybrid (plugin) command shows its notifications then runs its prompt.
 // An unknown command surfaces the resolver error as a system block.
 func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
+	m.invalidatePrediction()
+	m.prediction.prefill = ""
 	// /exit and /quit terminate the TUI, mirroring the REPL loop which intercepts
 	// them before slash resolution. They register only as no-op /help builtins, so
 	// without this the registry would resolve them to an empty action.
@@ -1202,6 +1220,8 @@ func (m Model) historyNext(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // tests) it records the pre-#392 system note and stays idle. It is shared by a
 // plain submit and by a slash prompt/skill command.
 func (m Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
+	m.invalidatePrediction()
+	m.prediction.prefill = ""
 	if m.startRunFn == nil {
 		m.transcript.addSystem("(run not wired up: see session assembly in #392)")
 		return m, nil

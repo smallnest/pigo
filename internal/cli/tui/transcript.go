@@ -91,6 +91,7 @@ type transcript struct {
 	vp           viewport.Model
 	theme        Theme
 	showThinking bool
+	showTools    bool
 
 	// totalWidth is the full width the transcript may occupy (terminal columns
 	// minus any chrome the model reserves). width (below) is the content width
@@ -127,6 +128,7 @@ func newTranscript(theme Theme) transcript {
 		vp:              vp,
 		theme:           theme,
 		showThinking:    true,
+		showTools:       true,
 		activeAssistant: -1,
 		activeActivity:  -1,
 	}
@@ -184,6 +186,17 @@ func (t *transcript) setShowThinking(show bool) {
 		return
 	}
 	t.showThinking = show
+	t.invalidateAll()
+	t.reflow()
+}
+
+// setShowTools controls whether tool-call cards and tool activity are rendered,
+// invalidating cached renders and re-flowing existing turns.
+func (t *transcript) setShowTools(show bool) {
+	if t.showTools == show {
+		return
+	}
+	t.showTools = show
 	t.invalidateAll()
 	t.reflow()
 }
@@ -703,7 +716,10 @@ func (t *transcript) renderBlockCached(index int) string {
 // turn-end render); the still-streaming block (streaming==true) stays plain text
 // because Markdown can only be laid out once the whole block is known.
 func (t transcript) renderBlock(blk transcriptBlock, streaming bool) string {
-	if blk.role == roleTool && blk.card != nil {
+	if blk.role == roleTool {
+		if !t.showTools || blk.card == nil {
+			return ""
+		}
 		return blk.card.render(t.theme, t.width)
 	}
 	if blk.role == roleActivity && blk.activity != nil {
@@ -732,7 +748,7 @@ func (t transcript) renderBlock(blk transcriptBlock, streaming bool) string {
 }
 
 func (t transcript) renderActivity(activity *activityBlock) string {
-	summary := activitySummary(activity, t.showThinking)
+	summary := activitySummary(activity, t.showThinking, t.showTools)
 	if summary == "" {
 		return ""
 	}
@@ -743,31 +759,35 @@ func (t transcript) renderActivity(activity *activityBlock) string {
 	if t.showThinking && strings.TrimSpace(activity.thought) != "" {
 		parts = append(parts, t.renderMarked(" ", t.theme.Spinner, t.theme.System, activity.thought, false))
 	}
-	for _, card := range activity.tools {
-		parts = append(parts, card.render(t.theme, t.width))
+	if t.showTools {
+		for _, card := range activity.tools {
+			parts = append(parts, card.render(t.theme, t.width))
+		}
 	}
 	return strings.Join(parts, "\n\n")
 }
 
-func activitySummary(activity *activityBlock, showThinking bool) string {
+func activitySummary(activity *activityBlock, showThinking, showTools bool) string {
 	var parts []string
 	if showThinking && activity.thought != "" {
 		parts = append(parts, "Thought for "+formatThoughtDuration(activity.duration))
 	}
-	shells := 0
-	other := 0
-	for _, card := range activity.tools {
-		if isShellTool(card.name) {
-			shells++
-		} else {
-			other++
+	if showTools {
+		shells := 0
+		other := 0
+		for _, card := range activity.tools {
+			if isShellTool(card.name) {
+				shells++
+			} else {
+				other++
+			}
 		}
-	}
-	if shells > 0 {
-		parts = append(parts, fmt.Sprintf("ran %d shell command%s", shells, pluralSuffix(shells)))
-	}
-	if other > 0 {
-		parts = append(parts, fmt.Sprintf("ran %d tool%s", other, pluralSuffix(other)))
+		if shells > 0 {
+			parts = append(parts, fmt.Sprintf("ran %d shell command%s", shells, pluralSuffix(shells)))
+		}
+		if other > 0 {
+			parts = append(parts, fmt.Sprintf("ran %d tool%s", other, pluralSuffix(other)))
+		}
 	}
 	if len(parts) == 0 {
 		return ""

@@ -331,3 +331,27 @@ func TestStatusLineConfigDefaultsAndDisable(t *testing.T) {
 		t.Fatal("unsupported status line type should be disabled")
 	}
 }
+
+func TestShowToolCallsDefault(t *testing.T) {
+	var cfg FileConfig
+	if !cfg.IsShowToolCalls() {
+		t.Error("absent show_tool_calls should default to true")
+	}
+	f := false
+	cfg.ShowToolCalls = &f
+	if cfg.IsShowToolCalls() {
+		t.Error("explicit show_tool_calls=false should be false")
+	}
+}
+
+func TestPredictPromptDefaultAndExplicit(t *testing.T) {
+	var cfg FileConfig
+	if cfg.IsPredictPrompt() {
+		t.Error("absent predict_prompt should default to false")
+	}
+	enabled := true
+	cfg.PredictPrompt = &enabled
+	if !cfg.IsPredictPrompt() {
+		t.Error("explicit predict_prompt=true should be true")
+	}
+}

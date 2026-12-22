@@ -187,6 +187,12 @@ type cliOptions struct {
 	// showThinking controls whether the TUI transcript renders model
 	// thinking/reasoning blocks; config.toml show_thinking (default true).
 	showThinking bool
+	// showToolCalls controls whether the TUI transcript renders tool-call cards
+	// and tool activity; config.toml show_tool_calls (default true).
+	showToolCalls bool
+	// predictPrompt enables next-prompt prediction in the TUI input;
+	// config.toml predict_prompt (default false).
+	predictPrompt bool
 	// statusLine is the resolved [status_line] table for the TUI's external
 	// bottom status line command.
 	statusLine config.StatusLineConfig
@@ -334,7 +340,7 @@ func main() {
 
 	// Automatic TUI recap is on by default even when config.toml is absent or
 	// malformed (a parse warning must not silently turn it off).
-	opts := cliOptions{autoRecap: true, showThinking: true}
+	opts := cliOptions{autoRecap: true, showThinking: true, showToolCalls: true}
 	flag.StringVarP(&opts.prompt, "print", "p", "", "prompt to run in headless print mode")
 	flag.StringVarP(&opts.model, "model", "m", "openrouter/free", "model id to run against (a well-known model name like claude-opus-4-8 or deepseek-chat auto-selects its provider when --provider/--protocol/--base-url are unset)")
 	flag.StringVarP(&opts.baseURL, "base-url", "u", "", "override provider base URL (e.g. local Ollama)")
@@ -526,6 +532,8 @@ func applyFileConfig(opts *cliOptions, cfg config.FileConfig, changed func(strin
 	// enabled = false disables only automatic TUI recaps.
 	opts.autoRecap = cfg.Recap.IsEnabled()
 	opts.showThinking = cfg.IsShowThinking()
+	opts.showToolCalls = cfg.IsShowToolCalls()
+	opts.predictPrompt = cfg.IsPredictPrompt()
 	opts.statusLine = cfg.StatusLine
 }
 
@@ -919,6 +927,8 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 				AutoRecap:         opts.autoRecap,
 				Theme:             opts.theme,
 				HideThinking:      !opts.showThinking,
+				HideToolCalls:     !opts.showToolCalls,
+				PredictPrompt:     opts.predictPrompt,
 				StatusLineCommand: opts.statusLine.EffectiveCommand(),
 				StatusLineRefresh: opts.statusLine.RefreshInterval(),
 				StatusLineTimeout: opts.statusLine.Timeout(),

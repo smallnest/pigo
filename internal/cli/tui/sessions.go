@@ -45,6 +45,8 @@ func (m Model) resetSessionView(history []agentcore.Message) Model {
 	m.recap.lastAutoRev = -1
 	m.runInterrupted = false
 	m.runTurnError = ""
+	m.prediction.seq++
+	m.prediction.prefill = ""
 	if m.live != nil {
 		m.statusBar.SetModel(m.live.Model)
 		m.statusBar.SetThinking(string(m.live.ThinkingLevel))

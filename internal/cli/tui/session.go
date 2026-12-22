@@ -31,6 +31,7 @@ import (
 	"github.com/smallnest/pigo/internal/hooks"
 	"github.com/smallnest/pigo/internal/memory"
 	"github.com/smallnest/pigo/internal/plugin"
+	"github.com/smallnest/pigo/internal/predict"
 	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/recap"
@@ -453,6 +454,19 @@ func (s *runSession) recapCmd(turns int, auto bool, reqSeq int) tea.Cmd {
 		defer cancel()
 		text, err := recap.Generate(ctx, cli.BuildRecapConfig(ctx, &live, s.creds), msgs)
 		return recapDoneMsg{text: text, err: err, auto: auto, turns: turns, reqSeq: reqSeq}
+	}
+}
+
+// predictPromptCmd snapshots the live request settings and conversation, then
+// runs one isolated next-prompt prediction off the UI goroutine.
+func (s *runSession) predictPromptCmd(seq int) tea.Cmd {
+	live := *s.live
+	msgs := append(agentcore.MessageList(nil), s.agentCtx.Messages...)
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), predict.RequestTimeout)
+		defer cancel()
+		text, err := predict.Generate(ctx, cli.BuildPredictConfig(ctx, &live, s.creds), msgs)
+		return predictionDoneMsg{text: text, err: err, seq: seq}
 	}
 }
 

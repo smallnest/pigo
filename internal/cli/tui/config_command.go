@@ -42,6 +42,18 @@ var boolConfigSettings = []boolSetting{
 		Get:         func(c config.FileConfig) bool { return c.IsShowThinking() },
 	},
 	{
+		Key:         "show_tool_calls",
+		Label:       "Show tool calls",
+		Description: "Display tool-call cards and activity in the transcript (live)",
+		Get:         func(c config.FileConfig) bool { return c.IsShowToolCalls() },
+	},
+	{
+		Key:         "predict_prompt",
+		Label:       "Predict next prompt",
+		Description: "Prefill the input with a predicted prompt after each response (live)",
+		Get:         func(c config.FileConfig) bool { return c.IsPredictPrompt() },
+	},
+	{
 		Key:         "no_tools",
 		Label:       "Disable built-in tools",
 		Description: "Disable built-in file and shell tools (next launch)",
@@ -290,6 +302,16 @@ func (m *Model) applyBoolSettingLive(key string, value bool) {
 	case "show_thinking":
 		m.opts.HideThinking = !value
 		m.transcript.setShowThinking(value)
+	case "show_tool_calls":
+		m.opts.HideToolCalls = !value
+		m.transcript.setShowTools(value)
+	case "predict_prompt":
+		m.opts.PredictPrompt = value
+		m.prediction.enabled = value
+		m.invalidatePrediction()
+		if !value {
+			m.clearPrefilledPrediction()
+		}
 	}
 }
 
