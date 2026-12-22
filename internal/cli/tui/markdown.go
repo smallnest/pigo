@@ -58,8 +58,9 @@ func SetMarkdownDark(dark bool) {
 // rendererFor returns a glamour renderer that word-wraps to width columns,
 // building and caching one per distinct width. A build failure caches nothing
 // and returns nil so callers fall back to the raw source. The style is fixed
-// (WithStandardStyle) rather than auto-detected, so building a renderer never
-// queries the terminal.
+// (ui.MarkdownStyle) rather than auto-detected, so building a renderer never
+// queries the terminal. Inline code uses the same background-free style as the
+// REPL.
 func rendererFor(width int) *glamour.TermRenderer {
 	mdMu.Lock()
 	defer mdMu.Unlock()
@@ -70,12 +71,8 @@ func rendererFor(width int) *glamour.TermRenderer {
 	if wrap < 0 {
 		wrap = 0
 	}
-	style := "dark"
-	if !mdDark {
-		style = "light"
-	}
 	r, err := glamour.NewTermRenderer(
-		glamour.WithStandardStyle(style),
+		glamour.WithStyles(ui.MarkdownStyle(mdDark)),
 		glamour.WithWordWrap(wrap),
 	)
 	if err != nil {

@@ -39,11 +39,20 @@ type input struct {
 	// style), kept separately because textarea's own Width() reports only the
 	// inner text area (prompt column excluded).
 	width int
+	// theme supplies the prompt and border colors; updated on /theme.
+	theme Theme
 }
 
 // newInput builds a focused editor. It starts one row tall and grows with the
 // buffer (up to maxInputRows) as the user inserts newlines with Enter. The
 // buffer itself is unbounded; beyond maxInputRows textarea scrolls internally.
+func newInputWithTheme(theme Theme) input {
+	in := newInput()
+	in.theme = theme
+	in.applyTheme()
+	return in
+}
+
 func newInput() input {
 	ta := textarea.New()
 	ta.Prompt = "❯ "
@@ -90,11 +99,27 @@ func newInput() input {
 	styles := ta.Styles()
 	styles.Focused.CursorLine = lipgloss.NewStyle()
 	styles.Blurred.CursorLine = lipgloss.NewStyle()
-	styles.Focused.Prompt = lipgloss.NewStyle().Foreground(lipgloss.Color(colorAccent)).Bold(true)
-	styles.Blurred.Prompt = lipgloss.NewStyle().Foreground(lipgloss.Color(colorGray))
 	ta.SetStyles(styles)
 	ta.Focus()
-	return input{ta: ta}
+	in := input{ta: ta, theme: DefaultTheme()}
+	in.applyTheme()
+	return in
+}
+
+// setTheme updates the composer colors to match the active theme.
+func (in *input) setTheme(theme Theme) {
+	in.theme = theme
+	in.applyTheme()
+}
+
+func (in *input) applyTheme() {
+	styles := in.ta.Styles()
+	styles.Focused.Prompt = in.theme.Accent.Bold(true)
+	styles.Blurred.Prompt = in.theme.ToolBody
+	placeholder := lipgloss.NewStyle().Foreground(lipgloss.Color(in.theme.colors.gray)).Faint(true)
+	styles.Focused.Placeholder = placeholder
+	styles.Blurred.Placeholder = placeholder
+	in.ta.SetStyles(styles)
 }
 
 // Update forwards a message (typically a key press) to the underlying textarea
@@ -161,7 +186,7 @@ func (in *input) SetWidth(w int) {
 func (in input) View() string {
 	style := lipgloss.NewStyle().
 		Border(lipgloss.NormalBorder(), true, false, true, false).
-		BorderForeground(lipgloss.Color(colorGray))
+		BorderForeground(lipgloss.Color(in.theme.colors.gray))
 	if in.width > 0 {
 		style = style.Width(in.width)
 	}

@@ -69,4 +69,9 @@ type Options struct {
 	// unfocused. cmd/pigo sets it from [recap] enabled (default true); manual
 	// /recap works regardless.
 	AutoRecap bool
+
+	// Theme selects the built-in TUI palette: default|dark|light|high-contrast.
+	// cmd/pigo sets it from --theme or config.toml; empty or unknown falls back
+	// to the default theme.
+	Theme string
 }

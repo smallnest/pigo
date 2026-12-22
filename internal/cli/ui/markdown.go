@@ -16,6 +16,9 @@ import (
 	"sync"
 
 	"github.com/charmbracelet/glamour"
+	"github.com/charmbracelet/glamour/ansi"
+	"github.com/charmbracelet/glamour/styles"
+	"github.com/muesli/termenv"
 )
 
 // mdRenderer is the lazily-built glamour renderer. Building it parses a style
@@ -26,8 +29,25 @@ var (
 	mdRenderer *glamour.TermRenderer
 )
 
-// initMarkdown builds the shared renderer on first use. It uses glamour's
-// auto style, which follows the terminal's dark/light background.
+// MarkdownStyle returns glamour's dark or light palette with inline code
+// stripped of its background pill and padding, leaving just colored text.
+// Both renderers share this so inline code looks the same in the REPL and TUI.
+// The built-in configs are copied by value before editing, so the package-level
+// glamour defaults stay untouched.
+func MarkdownStyle(dark bool) ansi.StyleConfig {
+	cfg := styles.LightStyleConfig
+	if dark {
+		cfg = styles.DarkStyleConfig
+	}
+	cfg.Code.BackgroundColor = nil
+	cfg.Code.Prefix = ""
+	cfg.Code.Suffix = ""
+	return cfg
+}
+
+// initMarkdown builds the shared renderer on first use. It follows the
+// terminal's dark/light background like glamour's auto style, but applies
+// MarkdownStyle so inline code has no dark background block.
 //
 // WithWordWrap(0) disables glamour's hard word-wrap. That matters: with a fixed
 // wrap width glamour pads every line with trailing-space background cells out to
@@ -38,7 +58,7 @@ var (
 func initMarkdown() {
 	mdOnce.Do(func() {
 		r, err := glamour.NewTermRenderer(
-			glamour.WithAutoStyle(),
+			glamour.WithStyles(MarkdownStyle(termenv.HasDarkBackground())),
 			glamour.WithWordWrap(0),
 		)
 		if err != nil {

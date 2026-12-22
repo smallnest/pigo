@@ -33,6 +33,9 @@ import (
 type Model struct {
 	opts  Options
 	theme Theme
+	// themeConfigPath is where /theme persists the chosen theme name. Captured
+	// at construction so tests can point it at a temp file.
+	themeConfigPath string
 
 	// width and height track the terminal size reported by tea.WindowSizeMsg.
 	// They are zero until the first size message arrives; View degrades to a
@@ -196,7 +199,8 @@ func NewModel(opts Options) Model {
 	if err != nil {
 		cwd = ""
 	}
-	theme := DefaultTheme()
+	theme := ResolveTheme(opts.Theme)
+	SetMarkdownDark(theme.Dark)
 	live := &cli.LiveConfig{
 		Model:         opts.Model,
 		ProviderName:  opts.ProviderName,
@@ -214,21 +218,22 @@ func NewModel(opts Options) Model {
 		ServiceTier:     opts.ServiceTier,
 	}
 	return Model{
-		opts:          opts,
-		theme:         theme,
-		transcript:    newTranscript(theme),
-		input:         newInput(),
-		cwd:           cwd,
-		statusBar:     newStatusBar(theme, opts, cwd),
-		toolCards:     make(map[string]*toolCard),
-		slash:         newSlashRegistry(opts, live),
-		live:          live,
-		menu:          newSlashMenu(theme),
-		spinner:       newSpinner(theme),
-		pastes:        make(map[int]string),
-		images:        make(map[int]string),
-		statusEnabled: programstatus.IsTerminal(os.Stdout),
-		recap:         newRecapState(opts.AutoRecap),
+		opts:            opts,
+		theme:           theme,
+		themeConfigPath: defaultThemeConfigPath(),
+		transcript:      newTranscript(theme),
+		input:           newInputWithTheme(theme),
+		cwd:             cwd,
+		statusBar:       newStatusBar(theme, opts, cwd),
+		toolCards:       make(map[string]*toolCard),
+		slash:           newSlashRegistry(opts, live),
+		live:            live,
+		menu:            newSlashMenu(theme),
+		spinner:         newSpinner(theme),
+		pastes:          make(map[int]string),
+		images:          make(map[int]string),
+		statusEnabled:   programstatus.IsTerminal(os.Stdout),
+		recap:           newRecapState(opts.AutoRecap),
 	}
 }
 
@@ -279,12 +284,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.BackgroundColorMsg:
-		// Feed the terminal's real background to the Markdown renderer so glamour
-		// picks a matching light/dark palette WITHOUT issuing its own terminal
-		// query (which would leak its reply into the input — see SetMarkdownDark).
-		// Re-flow so any already-finalized assistant block re-renders in the right
-		// palette.
-		SetMarkdownDark(msg.IsDark())
+		// The active theme owns the Markdown palette (its Dark flag picks
+		// glamour's dark or light style). Keep the renderer aligned and re-flow so
+		// finalized assistant blocks use the current palette. The reply is
+		// consumed by bubbletea, avoiding glamour's own OSC query leak.
+		SetMarkdownDark(m.theme.Dark)
 		m.transcript.reflow()
 		return m, nil
 
@@ -905,6 +909,12 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 		m.shutdownRemote()
 		m.quitting = true
 		return m, tea.Quit
+	}
+	// /theme is intercepted before registry resolution: it mutates the model's
+	// palette, propagates it to every rendered component, and persists the choice
+	// to config.toml — state a pure string→string Action closure cannot reach.
+	if line == "/theme" || strings.HasPrefix(line, "/theme ") {
+		return m.runThemeCommand(line)
 	}
 	// /memory is intercepted before registry resolution (like /rebuild): it
 	// prints the persistent-memory + infinite-context report, reading the live

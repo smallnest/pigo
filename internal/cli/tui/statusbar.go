@@ -116,19 +116,28 @@ const (
 	sbEllipsis     = "…"
 )
 
-// Palette mirrors pigo-statusline's default "dark" theme.
-var (
-	sbDirBg, sbDirFg         = rgb(0x8b, 0x45, 0x13), rgb(0xff, 0xff, 0xff)
-	sbGitBg, sbGitFg         = rgb(0x40, 0x40, 0x40), rgb(0xff, 0xff, 0xff)
-	sbModelBg, sbModelFg     = rgb(0x2d, 0x2d, 0x2d), rgb(0xff, 0xff, 0xff)
-	sbCtxBg, sbCtxFg         = rgb(0x4a, 0x55, 0x68), rgb(0xcb, 0xd5, 0xe0)
-	sbCtxWarnBg, sbCtxWarnFg = rgb(0x92, 0x40, 0x0e), rgb(0xfb, 0xbf, 0x24)
-	sbCtxCritBg, sbCtxCritFg = rgb(0x99, 0x1b, 0x1b), rgb(0xfc, 0xa5, 0xa5)
-)
+// statusPalette is one theme's powerline ribbon colors. DefaultTheme matches
+// pigo-statusline's default "dark" theme; other built-in themes carry their own
+// palette so the bar stays readable on light and high-contrast terminals.
+type statusPalette struct {
+	dirBg, dirFg         sbRGB
+	gitBg, gitFg         sbRGB
+	modelBg, modelFg     sbRGB
+	ctxBg, ctxFg         sbRGB
+	ctxWarnBg, ctxWarnFg sbRGB
+	ctxCritBg, ctxCritFg sbRGB
+}
 
 type sbRGB struct{ r, g, b uint8 }
 
 func rgb(r, g, b uint8) sbRGB { return sbRGB{r: r, g: g, b: b} }
+
+func (s statusBar) palette() statusPalette {
+	if s.theme.status == (statusPalette{}) {
+		return defaultStatusPalette
+	}
+	return s.theme.status
+}
 
 // Truncation priority: higher survives longer when the terminal is too narrow.
 const (
@@ -185,22 +194,23 @@ func (s statusBar) Render(width int) string {
 
 // segments builds the visible ribbon segments in display order.
 func (s statusBar) segments(compact bool) []segment {
+	p := s.palette()
 	var segs []segment
 	if s.cwd != "" {
-		segs = append(segs, segment{text: sbDirText(s.cwd), fg: sbDirFg, bg: sbDirBg, priority: prioCwd})
+		segs = append(segs, segment{text: sbDirText(s.cwd), fg: p.dirFg, bg: p.dirBg, priority: prioCwd})
 	}
 	if s.git.ok && s.git.branch != "" {
 		text := sbGlyphBranch + " " + s.git.branch
 		if s.git.dirty > 0 {
 			text += " " + sbGlyphDirty
 		}
-		segs = append(segs, segment{text: text, fg: sbGitFg, bg: sbGitBg, priority: prioGit})
+		segs = append(segs, segment{text: text, fg: p.gitFg, bg: p.gitBg, priority: prioGit})
 	}
 	if s.model != "" {
-		segs = append(segs, segment{text: sbGlyphModel + " " + s.model, fg: sbModelFg, bg: sbModelBg, priority: prioModel})
+		segs = append(segs, segment{text: sbGlyphModel + " " + s.model, fg: p.modelFg, bg: p.modelBg, priority: prioModel})
 	}
 	if s.contextPct >= 0 {
-		fg, bg := s.contextColors()
+		fg, bg := s.contextColors(p)
 		text := sbGlyphContext + " " + sbBar(s.contextPct, 8, fg, bg)
 		text += fmt.Sprintf(" \x1b[1m%d%%\x1b[22m", s.contextPct)
 		if !compact && s.window > 0 && s.tokens > 0 {
@@ -214,14 +224,14 @@ func (s statusBar) segments(compact bool) []segment {
 	return segs
 }
 
-func (s statusBar) contextColors() (fg, bg sbRGB) {
+func (s statusBar) contextColors(p statusPalette) (fg, bg sbRGB) {
 	switch {
 	case s.contextPct >= 90:
-		return sbCtxCritFg, sbCtxCritBg
+		return p.ctxCritFg, p.ctxCritBg
 	case s.contextPct >= 75:
-		return sbCtxWarnFg, sbCtxWarnBg
+		return p.ctxWarnFg, p.ctxWarnBg
 	default:
-		return sbCtxFg, sbCtxBg
+		return p.ctxFg, p.ctxBg
 	}
 }
 

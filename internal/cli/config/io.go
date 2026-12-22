@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 )
 
 // WriteFile writes data atomically to path with 0600 permissions, creating the
@@ -64,4 +66,70 @@ func BackupFile(path string, data []byte) (string, error) {
 		return "", fmt.Errorf("write backup %s: %w", backup, err)
 	}
 	return backup, nil
+}
+
+var tomlTableHeader = regexp.MustCompile(`^\s*\[`)
+
+// UpdateTheme sets the top-level `theme` key in the config file while
+// preserving all other content (comments, ordering, nested tables). A missing
+// file is created with just that key. The file is validated before writing so a
+// malformed config is reported rather than overwritten.
+func UpdateTheme(path, theme string) error {
+	if path == "" {
+		return fmt.Errorf("config path is empty")
+	}
+	name := strings.TrimSpace(theme)
+	if name == "" {
+		return fmt.Errorf("theme must not be empty")
+	}
+	assignment := "theme = " + QuoteTOMLString(name)
+
+	existing, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return WriteFile(path, []byte(assignment+"\n"))
+		}
+		return fmt.Errorf("read config %s: %w", path, err)
+	}
+	if _, _, err := DecodeFileConfig(existing); err != nil {
+		return fmt.Errorf("parse config %s: %w", path, err)
+	}
+	updated := setTopLevelTOMLKey(string(existing), "theme", assignment)
+	return WriteFile(path, []byte(updated))
+}
+
+// setTopLevelTOMLKey replaces key's assignment in the root table, or inserts
+// it before the first table header so it stays at the top level. Lines are
+// matched only before any `[table]` header, so a same-named key inside a table
+// is left alone.
+func setTopLevelTOMLKey(content, key, assignment string) string {
+	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
+	if content == "" {
+		lines = nil
+	}
+	keyPrefix := key
+	insertAt := len(lines)
+	replaced := false
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if tomlTableHeader.MatchString(line) {
+			insertAt = i
+			break
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		eq := strings.IndexByte(trimmed, '=')
+		if eq > 0 && strings.TrimSpace(trimmed[:eq]) == keyPrefix {
+			lines[i] = assignment
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		lines = append(lines, "")
+		copy(lines[insertAt+1:], lines[insertAt:])
+		lines[insertAt] = assignment
+	}
+	return strings.Join(lines, "\n") + "\n"
 }

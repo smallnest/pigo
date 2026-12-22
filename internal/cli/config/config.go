@@ -46,10 +46,13 @@ type FileConfig struct {
 	Connections   map[string]ConnectionConfig `toml:"connections"`
 	ThinkingLevel string                      `toml:"thinking_level"`
 	OutputFormat  string                      `toml:"output_format"`
-	NoTools       bool                        `toml:"no_tools"`
-	NoSkills      bool                        `toml:"no_skills"`
-	Approve       bool                        `toml:"approve"`
-	SystemPrompt  string                      `toml:"system_prompt"`
+	// Theme selects the interactive TUI palette (default|dark|light|
+	// high-contrast). Empty means the built-in default.
+	Theme        string `toml:"theme"`
+	NoTools      bool   `toml:"no_tools"`
+	NoSkills     bool   `toml:"no_skills"`
+	Approve      bool   `toml:"approve"`
+	SystemPrompt string `toml:"system_prompt"`
 	// AllowedTools and DisallowedTools are the tool-level admission boundary:
 	// the config-file tier of --allowed-tools / --disallowed-tools. Names match
 	// case-insensitively and DisallowedTools wins when a name appears in both.

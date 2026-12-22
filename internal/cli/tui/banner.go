@@ -51,9 +51,9 @@ func renderBanner(theme Theme, opts Options, cwd string) string {
 		logo.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color(c)).Render(line))
 	}
 
-	title := lipgloss.NewStyle().Foreground(lipgloss.Color(colorAccent)).Bold(true)
-	label := lipgloss.NewStyle().Foreground(lipgloss.Color(colorGray))
-	value := lipgloss.NewStyle().Foreground(lipgloss.Color(colorUser)).Bold(true)
+	title := theme.Accent.Bold(true)
+	label := theme.ToolBody
+	value := theme.User
 
 	rows := [][2]string{
 		{"Version", firstNonEmpty(opts.Version, "dev")},
@@ -71,10 +71,10 @@ func renderBanner(theme Theme, opts Options, cwd string) string {
 	upgradeHint := ""
 	if latest, _ := selfupdate.CachedLatest(); latest != "" {
 		if avail, comparable := selfupdate.UpdateAvailable(opts.Version, latest); comparable && avail {
-			newVer := lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true).Render(latest)
+			newVer := theme.Warn.Bold(true).Render(latest)
 			rows[0][1] = rows[0][1] + "  →  " + newVer
 			upgradeHint = label.Render(strings.Repeat(" ", 11)) +
-				lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render("Run pigo update to upgrade")
+				theme.Warn.Render("Run pigo update to upgrade")
 		}
 	}
 

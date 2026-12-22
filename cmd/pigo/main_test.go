@@ -752,3 +752,17 @@ func TestCommandHelpListsSubcommands(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyFileConfig_Theme(t *testing.T) {
+	opts := cliOptions{}
+	applyFileConfig(&opts, config.FileConfig{Theme: "light"}, changedSet())
+	if opts.theme != "light" {
+		t.Errorf("config theme = %q, want light", opts.theme)
+	}
+
+	opts = cliOptions{theme: "dark"}
+	applyFileConfig(&opts, config.FileConfig{Theme: "light"}, changedSet("theme"))
+	if opts.theme != "dark" {
+		t.Errorf("CLI --theme should win over config, got %q", opts.theme)
+	}
+}

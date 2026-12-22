@@ -175,6 +175,33 @@ func (t *transcript) addBanner(text string) {
 	t.reflow()
 }
 
+// setTheme swaps the transcript's palette, invalidates every cached render, and
+// re-flows so existing turns (including finalized Markdown) repaint immediately.
+func (t *transcript) setTheme(theme Theme) {
+	t.theme = theme
+	t.invalidateAll()
+	t.reflow()
+}
+
+// invalidateAll drops cached renderings for every block; callers re-flow.
+func (t *transcript) invalidateAll() {
+	for i := range t.blocks {
+		t.blocks[i].invalidateRender()
+	}
+}
+
+// replaceBanner updates the startup splash text (for example after a theme
+// change) and invalidates its cached render without re-flowing on its own.
+func (t *transcript) replaceBanner(text string) {
+	for i := range t.blocks {
+		if t.blocks[i].role == roleBanner {
+			t.blocks[i].text = text
+			t.blocks[i].invalidateRender()
+			return
+		}
+	}
+}
+
 // addToolCard appends a rich tool-call card (#389) as an ordered block so it
 // renders inline in the transcript. The card is held by pointer, so a later
 // state change (toolEndMsg) or expand toggle (Ctrl+O) followed by reflow

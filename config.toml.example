@@ -48,6 +48,10 @@ model = "claude-opus-4-8"
 # Output format: text | stream-json
 output_format = "text"
 
+# Interactive TUI color theme: default | dark | light | high-contrast
+# Switch at runtime with /theme <name>; the choice is saved here.
+# theme = "default"
+
 # Trust the working directory for this run: skip the first-launch trust prompt.
 approve = false
 
