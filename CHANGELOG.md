@@ -11,6 +11,13 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.15] - 2026-12-22
+
+### Fixed
+- A bare ordered-list marker such as `2.` returned as the whole TUI reply is no
+  longer rendered as a Markdown list item (which put it on a new indented
+  line); it now stays on the reply line.
+
 ## [0.5.14] - 2026-12-22
 
 ### Added
@@ -308,7 +315,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.14...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.15...HEAD
+[0.5.15]: https://github.com/smallnest/pigo/compare/v0.5.14...v0.5.15
 [0.5.14]: https://github.com/smallnest/pigo/compare/v0.5.13...v0.5.14
 [0.5.13]: https://github.com/smallnest/pigo/compare/v0.4.3...v0.5.13
 [0.4.3]: https://github.com/smallnest/pigo/compare/v0.4.2...v0.4.3
