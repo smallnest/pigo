@@ -247,6 +247,7 @@ type headlessSession struct {
 // a headless run stamps onto a fresh header (or refreshes on resume).
 type sessionOpenConfig struct {
 	ResumeID      string
+	SessionID     string
 	Name          string
 	Model         string
 	ProviderName  string
@@ -277,6 +278,9 @@ func openHeadlessSessionWithConfig(cfg sessionOpenConfig) (agentcore.MessageList
 	if err != nil {
 		return nil, headlessSession{}, err
 	}
+	if cfg.ResumeID != "" && cfg.SessionID != "" {
+		return nil, headlessSession{}, fmt.Errorf("--session-id cannot be combined with --resume")
+	}
 	now := time.Now().UTC()
 
 	if cfg.ResumeID != "" {
@@ -305,8 +309,12 @@ func openHeadlessSessionWithConfig(cfg sessionOpenConfig) (agentcore.MessageList
 		}, nil
 	}
 
+	id, err := store.NewSessionID(cfg.SessionID, now)
+	if err != nil {
+		return nil, headlessSession{}, err
+	}
 	header := session.SessionHeader{
-		ID:            session.NewID(now),
+		ID:            id,
 		CreatedAt:     now,
 		UpdatedAt:     now,
 		Name:          strings.TrimSpace(cfg.Name),

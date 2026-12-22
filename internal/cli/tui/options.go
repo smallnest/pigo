@@ -43,6 +43,9 @@ type Options struct {
 	// ResumeID, when non-empty, resumes an existing session: its messages seed
 	// the context and replayed transcript. Otherwise a fresh session is created.
 	ResumeID string
+	// SessionID, when non-empty, is the id of a fresh session (--session-id).
+	// It is ignored, and rejected as a conflict, when ResumeID is set.
+	SessionID string
 
 	// Approve, when true, grants the launch directory session trust before the
 	// run so the first-launch trust prompt is skipped and side-effect tools run

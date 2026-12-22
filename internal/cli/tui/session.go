@@ -162,6 +162,9 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		history  []agentcore.Message
 		curLeaf  string
 	)
+	if opts.ResumeID != "" && opts.SessionID != "" {
+		return nil, nil, fmt.Errorf("--session-id cannot be combined with --resume")
+	}
 	if opts.ResumeID != "" {
 		res, err := store.LoadResumed(opts.ResumeID)
 		if err != nil {
@@ -188,8 +191,12 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		// session is attributed to a project and a later /dream pass can distill it
 		// under the right scope, mirroring headless/REPL. An unresolvable cwd
 		// yields "" (session stays unattributed) rather than aborting.
+		id, err := store.NewSessionID(opts.SessionID, now)
+		if err != nil {
+			return nil, nil, err
+		}
 		header = session.SessionHeader{
-			ID:            session.NewID(now),
+			ID:            id,
 			CreatedAt:     now,
 			UpdatedAt:     now,
 			Name:          strings.TrimSpace(opts.Name),

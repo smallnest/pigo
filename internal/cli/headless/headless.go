@@ -43,6 +43,7 @@ type RunParams struct {
 	MaxOutputTokens int
 	ServiceTier     string
 	ResumeID        string
+	SessionID       string
 }
 
 // Run executes one headless run over p.Prompt, writing agent output to out and
@@ -80,6 +81,7 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 	// its prior messages ahead of the new prompt.
 	priorMsgs, hs, err := openHeadlessSessionWithConfig(sessionOpenConfig{
 		ResumeID:      p.ResumeID,
+		SessionID:     p.SessionID,
 		Name:          p.Name,
 		Model:         p.Model,
 		ProviderName:  env.ProviderName,

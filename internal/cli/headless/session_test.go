@@ -6,9 +6,12 @@ package headless
 // without spawning a provider.
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/session"
 )
 
 func textUser(s string) agentcore.UserMessage {
@@ -152,5 +155,44 @@ func TestHeadlessPersistCompactionShrink(t *testing.T) {
 	}
 	if hs.persisted != 2 {
 		t.Errorf("cursor after clamp = %d, want 2", hs.persisted)
+	}
+}
+
+// TestOpenHeadlessSessionWithSessionID verifies --session-id pins a fresh
+// session's id, rejects unsafe or duplicate ids, and conflicts with resume.
+func TestOpenHeadlessSessionWithSessionID(t *testing.T) {
+	t.Setenv("PIGO_HOME", t.TempDir())
+	const id = "fixed-session-id"
+
+	_, hs, err := openHeadlessSessionWithConfig(sessionOpenConfig{SessionID: id, Model: "m", ProviderName: "p"})
+	if err != nil {
+		t.Fatalf("open with session id: %v", err)
+	}
+	if hs.header.ID != id {
+		t.Fatalf("header ID = %q, want %q", hs.header.ID, id)
+	}
+	if err := hs.persist(&agentcore.AgentContext{Messages: agentcore.MessageList{textUser("hi"), textAssistant("ok")}}); err != nil {
+		t.Fatalf("persist: %v", err)
+	}
+
+	// The same id cannot start another fresh session.
+	_, _, err = openHeadlessSessionWithConfig(sessionOpenConfig{SessionID: id})
+	if !errors.Is(err, session.ErrSessionExists) {
+		t.Errorf("duplicate id err = %v, want ErrSessionExists", err)
+	}
+	for _, bad := range []string{"../escape", "a/b", ""} {
+		if bad == "" {
+			continue
+		}
+		if err := session.ValidateID(bad); err == nil {
+			t.Errorf("ValidateID(%q) succeeded", bad)
+		}
+	}
+	_, _, err = openHeadlessSessionWithConfig(sessionOpenConfig{SessionID: "../escape"})
+	if err == nil || !strings.Contains(err.Error(), "invalid session id") {
+		t.Errorf("unsafe id err = %v", err)
+	}
+	if _, _, err := openHeadlessSessionWithConfig(sessionOpenConfig{ResumeID: id, SessionID: "other"}); err == nil || !strings.Contains(err.Error(), "cannot be combined") {
+		t.Errorf("resume+session-id err = %v", err)
 	}
 }

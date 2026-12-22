@@ -424,6 +424,51 @@ func (s *Store) Dir() string { return s.dir }
 // never escape the store directory.
 func (s *Store) Path(id string) (string, error) { return s.safePath(id) }
 
+// ValidateID reports whether id is a safe, non-empty session id that names a
+// file directly in a store directory.
+func ValidateID(id string) error { return validateSessionID(id) }
+
+// ErrSessionExists is returned when a requested session id is already stored.
+var ErrSessionExists = errors.New("session: already exists")
+
+// Exists reports whether the store already has a session file for id.
+func (s *Store) Exists(id string) (bool, error) {
+	p, err := s.safePath(id)
+	if err != nil {
+		return false, err
+	}
+	_, err = os.Stat(p)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	default:
+		return false, err
+	}
+}
+
+// NewSessionID returns requested when non-empty, after checking it is a safe id
+// not already in the store, or a fresh time-ordered id when empty. It is the
+// single entry point for --session-id (which, like Claude Code and Pi, pins a
+// new session's id).
+func (s *Store) NewSessionID(requested string, now time.Time) (string, error) {
+	if requested == "" {
+		return NewID(now), nil
+	}
+	if err := validateSessionID(requested); err != nil {
+		return "", err
+	}
+	ok, err := s.Exists(requested)
+	if err != nil {
+		return "", err
+	}
+	if ok {
+		return "", fmt.Errorf("%w: %q", ErrSessionExists, requested)
+	}
+	return requested, nil
+}
+
 // validateSessionID rejects ids that could escape the store directory.
 func validateSessionID(id string) error {
 	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\\x00") || filepath.Base(id) != id {

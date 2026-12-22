@@ -109,6 +109,34 @@ func TestDispatchResumeUnknownSessionFailsCleanly(t *testing.T) {
 	}
 }
 
+// TestDispatchSessionIDValidation covers --session-id's usage errors before
+// any provider or session work: bad id, conflict with resume, and an existing id.
+func TestDispatchSessionIDValidation(t *testing.T) {
+	t.Setenv("PIGO_HOME", t.TempDir())
+	var out, errOut bytes.Buffer
+	code := dispatch(context.Background(), cliOptions{prompt: "hi", sessionID: "../escape"}, &out, &errOut)
+	if code != 2 || !strings.Contains(errOut.String(), "--session-id") {
+		t.Fatalf("bad id: code=%d errOut=%q", code, errOut.String())
+	}
+	errOut.Reset()
+	code = dispatch(context.Background(), cliOptions{prompt: "hi", sessionID: "s1", resumeID: "s2"}, &out, &errOut)
+	if code != 2 || !strings.Contains(errOut.String(), "cannot be combined") {
+		t.Fatalf("conflict: code=%d errOut=%q", code, errOut.String())
+	}
+	store, err := session.NewStore(filepath.Join(os.Getenv("PIGO_HOME"), "sessions"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(session.SessionHeader{ID: "taken"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	errOut.Reset()
+	code = dispatch(context.Background(), cliOptions{prompt: "hi", sessionID: "taken"}, &out, &errOut)
+	if code != 2 || !strings.Contains(errOut.String(), "already exists") {
+		t.Fatalf("existing: code=%d errOut=%q", code, errOut.String())
+	}
+}
+
 func TestDispatchListSessionsShowsNameAndModel(t *testing.T) {
 	t.Setenv("PIGO_HOME", t.TempDir())
 	store, err := session.NewStore(filepath.Join(os.Getenv("PIGO_HOME"), "sessions"))

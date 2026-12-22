@@ -45,7 +45,7 @@ pigo 可以读写文件、执行命令、检索代码、抓取网页，并借助
 - **两种模式**：无头 `-p` 一次性执行（适合脚本 / CI），或直接进入交互式 REPL。
 - **多 Provider**：OpenRouter（默认）、本地 Ollama、NVIDIA NIM、Anthropic、任意 OpenAI 兼容端点。
 - **内置工具集**：`read` / `write` / `edit` / `grep` / `find` / `bash`（支持 `run_in_background` 后台执行，配套 `bash_output` / `kill_bash`）/ `todo` / `webfetch`。
-- **会话管理**：`--resume` / `--continue` / `--name` / `--fork-session` 支持按 id、名称或路径续跑、交互式选择与分叉；TUI/REPL 内置 `/resume`、`/rename`、`/branch`、`/clear`，会话按项目归属并恢复模型与连接配置。
+- **会话管理**：`--session-id` 可在启动前指定新会话 id（对标 Claude Code / Pi），`--resume` / `--continue` / `--name` / `--fork-session` 支持按 id、名称或路径续跑、交互式选择与分叉；TUI/REPL 内置 `/resume`、`/rename`、`/branch`、`/clear`，会话按项目归属并恢复模型与连接配置。
 - **stream-json 输出**：逐行 JSON 事件，首个事件携带 `session_id`，便于调用方关联。
 - **系统提示词分层组装**：base 指令 + 环境块 + `AGENTS.md`（general→specific）+ `--append-system-prompt`。
 - **项目信任**：副作用工具（bash/write/edit）在未信任目录需确认，`--approve` 一次性授权。
@@ -164,6 +164,7 @@ pigo -m ollama/qwen2.5-coder -u http://localhost:11434/v1 -p "解释 main.go 做
 | `--allowed-tools` | | `nil` | 工具白名单：只把这些工具交给模型；可重复、可逗号分隔、大小写不敏感；为空表示不限制 |
 | `--disallowed-tools` | | `nil` | 工具黑名单：从模型的工具集中移除这些工具；同名冲突时**优先于** `--allowed-tools` |
 | `--list-sessions` | `-l` | `false` | 列出已存储的会话并退出 |
+| `--session-id` | | `""` | 为新会话指定 id（与 Claude Code / Pi 一致；不能和 `--resume` / `--continue` / `--fork-session` 同用） |
 | `--resume` | `-r` | `""` | 续跑指定 id、名称或 JSONL 路径的会话；不带参数时列出当前项目会话供交互选择 |
 | `--continue` | `-c` | `false` | 续跑当前项目最近更新的会话 |
 | `--name` | | `""` | 命名当前会话（之后可用 `--resume <name>` 续跑） |

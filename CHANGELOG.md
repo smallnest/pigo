@@ -11,6 +11,12 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+### Added
+- `--session-id <id>` pins the id of a new session across headless, TUI, and
+  REPL runs, mirroring Claude Code and Pi. It validates the id, rejects
+  conflicts with `--resume`/`--continue`/`--fork-session`, and refuses an id
+  that already exists.
+
 ## [0.5.19] - 2026-12-22
 
 ### Added

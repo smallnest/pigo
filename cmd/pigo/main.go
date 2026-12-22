@@ -87,7 +87,10 @@ type cliOptions struct {
 	githubWebhookAddr      string
 	githubWebhookRepo      string
 	resumeID               string
-	continueLast           bool
+	// sessionID pins the id of a new session (--session-id), like Claude Code
+	// and Pi. It cannot be combined with --resume/--continue/--fork-session.
+	sessionID    string
+	continueLast bool
 	// resumePicker is true when --resume was passed without a value, selecting
 	// the interactive session picker.
 	resumePicker bool
@@ -358,6 +361,7 @@ func main() {
 	flag.StringArrayVar(&opts.disallowedTools, "disallowed-tools", nil, "remove these tools from the model's set (repeatable, comma-separated, case-insensitive); takes precedence over --allowed-tools")
 	flag.BoolVarP(&opts.listSessions, "list-sessions", "l", false, "list stored interactive sessions and exit")
 	flag.StringVarP(&opts.resumeID, "resume", "r", "", "resume a session by id, name, or transcript path; bare --resume opens the session picker")
+	flag.StringVar(&opts.sessionID, "session-id", "", "use this ID for a new session (cannot be combined with --resume/--continue/--fork-session)")
 	flag.BoolVarP(&opts.continueLast, "continue", "c", false, "resume the most recent session in the current project")
 	flag.StringVar(&opts.name, "name", "", "name this session (resume later with --resume <name>)")
 	flag.BoolVar(&opts.forkSession, "fork-session", false, "with --resume/--continue, copy the session to a new id and leave the original unchanged")
@@ -764,6 +768,37 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 		return 2
 	}
 
+	if opts.sessionID != "" || opts.explicit != nil && opts.explicit["session-id"] {
+		id := strings.TrimSpace(opts.sessionID)
+		if id == "" {
+			fmt.Fprintln(errOut, "pigo: --session-id needs an id")
+			return 2
+		}
+		if err := session.ValidateID(id); err != nil {
+			fmt.Fprintf(errOut, "pigo: --session-id: %v\n", err)
+			return 2
+		}
+		if opts.resumeID != "" || opts.continueLast || opts.resumePicker || opts.forkSession {
+			fmt.Fprintln(errOut, "pigo: --session-id cannot be combined with --resume/--continue/--fork-session")
+			return 2
+		}
+		store, err := headless.SessionStore()
+		if err != nil {
+			fmt.Fprintf(errOut, "pigo: %v\n", err)
+			return 1
+		}
+		exists, err := store.Exists(id)
+		if err != nil {
+			fmt.Fprintf(errOut, "pigo: --session-id: %v\n", err)
+			return 1
+		}
+		if exists {
+			fmt.Fprintf(errOut, "pigo: session %q already exists (use --resume %q to continue it)\n", id, id)
+			return 2
+		}
+		opts.sessionID = id
+	}
+
 	cwd, _ := os.Getwd()
 
 	// --continue resolves to the most recently updated session in the current
@@ -918,6 +953,7 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 				Tools:             env.Tools,
 				SysPrompt:         env.SysPrompt,
 				ResumeID:          resumeID,
+				SessionID:         opts.sessionID,
 				Approve:           opts.approve,
 				Skills:            env.Skills,
 				Plugins:           env.Plugins,
@@ -954,6 +990,7 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 			Tools:             env.Tools,
 			SysPrompt:         env.SysPrompt,
 			ResumeID:          resumeID,
+			SessionID:         opts.sessionID,
 			Approve:           opts.approve,
 			Skills:            env.Skills,
 			Plugins:           env.Plugins,
@@ -1000,6 +1037,7 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 		MaxOutputTokens: opts.maxOutputTokens,
 		ServiceTier:     opts.serviceTier,
 		ResumeID:        resumeID,
+		SessionID:       opts.sessionID,
 	}, out, errOut)
 }
 

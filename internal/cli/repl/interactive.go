@@ -64,6 +64,9 @@ type Options struct {
 	// ResumeID, when non-empty, resumes an existing session: its messages seed
 	// the context and replayed transcript. Otherwise a fresh session is created.
 	ResumeID string
+	// SessionID, when non-empty, is the id of a fresh session (--session-id).
+	// It is rejected as a conflict when ResumeID is set.
+	SessionID string
 
 	// Approve, when true, grants the launch directory session trust before the
 	// run so the first-launch trust prompt is skipped and side-effect tools run
@@ -124,6 +127,9 @@ func Run(opts Options) error {
 		history  []agentcore.AgentMessage
 		curLeaf  string // active leaf id on resume; "" for a fresh session
 	)
+	if opts.ResumeID != "" && opts.SessionID != "" {
+		return fmt.Errorf("--session-id cannot be combined with --resume")
+	}
 	if opts.ResumeID != "" {
 		// Interactive resume always appends a fresh user message before running,
 		// so a session that ended normally (trailing assistant reply) is resumable
@@ -148,8 +154,12 @@ func Run(opts Options) error {
 		}
 	} else {
 		agentCtx = &agentcore.AgentContext{SystemPrompt: opts.SysPrompt, Tools: opts.Tools}
+		id, err := store.NewSessionID(opts.SessionID, now)
+		if err != nil {
+			return err
+		}
 		header = session.SessionHeader{
-			ID:            session.NewID(now),
+			ID:            id,
 			CreatedAt:     now,
 			UpdatedAt:     now,
 			Name:          strings.TrimSpace(opts.Name),
