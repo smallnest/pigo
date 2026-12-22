@@ -34,6 +34,11 @@ type cumulativeTelemetry struct {
 	contextTokens int
 	// contextWindow is the most recent observed context window size.
 	contextWindow int
+	// inputTokens / cacheReadTokens sum the per-run token totals so /status can
+	// show the prompt-cache hit rate (cache_read / input, the Anthropic/OpenAI
+	// subset ratio).
+	inputTokens     int
+	cacheReadTokens int
 }
 
 // NewTelemetryHolder creates a new, empty TelemetryHolder with no telemetry yet.
@@ -65,6 +70,8 @@ func (h *TelemetryHolder) Fold(ev agentcore.TelemetryEvent) {
 	h.cumulative.turns += ev.Turns
 	h.cumulative.truncationCount += ev.TruncationCount
 	h.cumulative.compactionCount += ev.CompactionCount
+	h.cumulative.inputTokens += ev.InputTokens
+	h.cumulative.cacheReadTokens += ev.CacheReadTokens
 
 	// Update the latest context tokens and window (always use the most recent).
 	h.cumulative.contextTokens = ev.ContextTokens
@@ -132,4 +139,15 @@ func (h *TelemetryHolder) CumulativeContextUtilization() float64 {
 		return 0
 	}
 	return float64(h.cumulative.contextTokens) / float64(h.cumulative.contextWindow)
+}
+
+// CumulativeInputTokens returns the total input tokens across all runs.
+func (h *TelemetryHolder) CumulativeInputTokens() int {
+	return h.cumulative.inputTokens
+}
+
+// CumulativeCacheReadTokens returns the total prompt-cache read tokens across
+// all runs.
+func (h *TelemetryHolder) CumulativeCacheReadTokens() int {
+	return h.cumulative.cacheReadTokens
 }

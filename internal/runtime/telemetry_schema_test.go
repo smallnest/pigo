@@ -26,6 +26,9 @@ var goldenEvent = agentcore.TelemetryEvent{
 	ContextTokens:      96_000,
 	ContextWindow:      128_000,
 	ContextUtilization: 0.75,
+	InputTokens:        150_000,
+	CacheReadTokens:    104_000,
+	CacheWriteTokens:   12_000,
 	ToolDurationsMs: map[string]agentcore.ToolTiming{
 		"bash": {Count: 4, TotalMs: 1230},
 		"read": {Count: 12, TotalMs: 87},
@@ -89,7 +92,8 @@ func TestTelemetrySummaryFieldTypes(t *testing.T) {
 	if doc["schema_version"] != TelemetrySchemaVersion {
 		t.Errorf("schema_version = %v, want %q", doc["schema_version"], TelemetrySchemaVersion)
 	}
-	intFields := []string{"turns", "truncation_count", "compaction_count", "context_tokens", "context_window"}
+	intFields := []string{"turns", "truncation_count", "compaction_count", "context_tokens", "context_window",
+		"input_tokens", "cache_read_tokens", "cache_write_tokens"}
 	for _, f := range intFields {
 		if _, ok := doc[f].(float64); !ok {
 			t.Errorf("field %q = %T, want number", f, doc[f])

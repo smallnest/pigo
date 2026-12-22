@@ -34,8 +34,10 @@ func TestBuildSystemPromptBaseAndEnv(t *testing.T) {
 	if !strings.Contains(got, "Working directory: /work/proj") {
 		t.Errorf("environment block missing working directory:\n%s", got)
 	}
-	if !strings.Contains(got, "Date: 2026-07-10") {
-		t.Errorf("environment block missing date:\n%s", got)
+	// The date must stay out of the system prompt: it changes daily and would
+	// invalidate the prompt-cache prefix. It arrives as an ephemeral reminder.
+	if strings.Contains(got, "2026-07-10") {
+		t.Errorf("system prompt must not embed the volatile date:\n%s", got)
 	}
 	if strings.Contains(got, "Project instructions") {
 		t.Errorf("no AGENTS.md exists, but prompt injected one:\n%s", got)

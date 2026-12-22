@@ -1,8 +1,11 @@
 {
+  "cacheReadTokens": 104000,
+  "cacheWriteTokens": 12000,
   "compactionCount": 2,
   "contextTokens": 96000,
   "contextUtilization": 0.75,
   "contextWindow": 128000,
+  "inputTokens": 150000,
   "toolDurationsMs": {
     "bash": {
       "count": 4,

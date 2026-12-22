@@ -332,10 +332,12 @@ func ToolRegistry(tools []agentcore.AgentTool) *agenttool.ToolRegistry {
 // over its shared store, so the model is reminded of unfinished tasks each turn.
 // It also registers a MemoryReminderProvider over the memory_search tool's store
 // (issue #481) when present, so relevant persisted memory is recalled each turn
-// (this is the recall channel used after auto-compaction/rebuild). Returns nil
-// when neither provider applies (e.g. --no-tools), leaving injection disabled.
+// (this is the recall channel used after auto-compaction/rebuild). The date
+// provider is always registered: the date left the system prompt for
+// cache-prefix stability and now arrives as an ephemeral per-turn reminder.
+// Returns a registry that always includes the date provider.
 func TodoReminders(tools []agentcore.AgentTool) *runtime.ReminderRegistry {
-	var providers []runtime.ReminderProvider
+	providers := []runtime.ReminderProvider{&runtime.DateReminderProvider{}}
 	for _, t := range tools {
 		switch tool := t.(type) {
 		case *agenttool.TodoTool:

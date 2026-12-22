@@ -3,7 +3,7 @@
 // in order:
 //
 //  1. a base instruction (who the agent is and how it should behave),
-//  2. an environment block (working directory, OS/arch, current date), and
+//  2. an environment block (working directory, OS/arch), and
 //  3. every AGENTS.md found on the path from a root directory down to the
 //     working directory, concatenated general-to-specific.
 //
@@ -46,8 +46,10 @@ type PromptConfig struct {
 	// --append-system-prompt (mirrors pi): extra guidance layered after the base
 	// instruction, environment block, and AGENTS.md. Empty entries are skipped.
 	AppendInstructions []string
-	// Now supplies the timestamp for the environment block. When nil, time.Now
-	// is used. Injected for deterministic tests.
+	// Now is retained for source compatibility. The date no longer enters the
+	// system prompt: it changes daily (and across midnight mid-session) and
+	// would break the prompt-cache prefix. DateReminderProvider delivers it
+	// as ephemeral per-turn context instead.
 	Now func() time.Time
 	// ReadFile reads a file's contents. When nil, os.ReadFile is used. Injected
 	// for tests so AGENTS.md layout can be faked without touching disk.
@@ -108,10 +110,6 @@ func BuildSystemPrompt(cfg PromptConfig) (string, error) {
 			wd = cwd
 		}
 	}
-	now := cfg.Now
-	if now == nil {
-		now = time.Now
-	}
 	readFile := cfg.ReadFile
 	if readFile == nil {
 		readFile = os.ReadFile
@@ -122,8 +120,7 @@ func BuildSystemPrompt(cfg PromptConfig) (string, error) {
 
 	b.WriteString("\n\nEnvironment:\n")
 	fmt.Fprintf(&b, "- Working directory: %s\n", wd)
-	fmt.Fprintf(&b, "- OS: %s/%s\n", runtime.GOOS, runtime.GOARCH)
-	fmt.Fprintf(&b, "- Date: %s", now().Format("2006-01-02"))
+	fmt.Fprintf(&b, "- OS: %s/%s", runtime.GOOS, runtime.GOARCH)
 
 	dirs := agentsDirChain(cfg.Root, wd)
 	for _, dir := range dirs {

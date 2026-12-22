@@ -116,6 +116,10 @@ type openAIRequestBody struct {
 	MaxTokens       int                 `json:"max_tokens,omitempty"`
 	MaxCompletion   int                 `json:"max_completion_tokens,omitempty"`
 	Tools           []openAITool        `json:"tools,omitempty"`
+	// PromptCacheKey routes requests that share a conversation prefix to the
+	// same backend cache node (OpenAI prompt caching); the loop passes the
+	// session ID, so it stays identical across turns.
+	PromptCacheKey string `json:"prompt_cache_key,omitempty"`
 }
 
 type openAIStreamOptions struct {
@@ -184,6 +188,7 @@ func encodeOpenAIRequest(req CompletionRequest) ([]byte, error) {
 	if tools := encodeOpenAITools(req.Context.Tools); len(tools) > 0 {
 		body.Tools = tools
 	}
+	body.PromptCacheKey = promptCacheKeyFor(req)
 	return json.Marshal(body)
 }
 
@@ -388,10 +393,12 @@ func (d *anthropicCompatDriver) StreamCompletion(ctx context.Context, req Comple
 }
 
 type anthropicRequestBody struct {
-	Model     string             `json:"model"`
-	Messages  []anthropicMessage `json:"messages"`
-	Stream    bool               `json:"stream"`
-	System    string             `json:"system,omitempty"`
+	Model    string             `json:"model"`
+	Messages []anthropicMessage `json:"messages"`
+	Stream   bool               `json:"stream"`
+	// System is encoded as a one-block array carrying cache_control (or
+	// omitted when empty); the Messages API accepts the block-array shape.
+	System    any                `json:"system,omitempty"`
 	MaxTokens int                `json:"max_tokens"`
 	Thinking  *anthropicThinking `json:"thinking,omitempty"`
 	Tools     []anthropicTool    `json:"tools,omitempty"`
@@ -408,9 +415,10 @@ type anthropicThinking struct {
 }
 
 type anthropicTool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	InputSchema json.RawMessage `json:"input_schema"`
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description"`
+	InputSchema  json.RawMessage        `json:"input_schema"`
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
 }
 
 // encodeAnthropicRequest serializes a CompletionRequest into an Anthropic
@@ -438,7 +446,7 @@ func encodeAnthropicRequest(req CompletionRequest, models []Model) ([]byte, erro
 		Stream:   true,
 	}
 	if sp := req.Context.SystemPrompt; sp != "" {
-		body.System = sp
+		body.System = anthropicSystem(sp)
 	}
 	maxTok := maxOutputTokensFor(req)
 	if maxTok <= 0 {
@@ -464,7 +472,73 @@ func encodeAnthropicRequest(req CompletionRequest, models []Model) ([]byte, erro
 	if tools := encodeAnthropicTools(req.Context.Tools); len(tools) > 0 {
 		body.Tools = tools
 	}
+	if body.System != nil || len(body.Tools) > 0 || len(msgs) > 0 {
+		// At most three breakpoints (system, last tool, last message); below
+		// the four the API allows, so no request can be rejected for count.
+		applyAnthropicCacheControl(msgs, body.Tools)
+	}
 	return json.Marshal(body)
+}
+
+// promptCacheKeyFor returns the caller-supplied prompt_cache_key from the
+// request's Extra map, else "". The runtime sets it to the session ID so every
+// turn of one session hashes to the same cache node; other callers can leave
+// it unset and the key is omitted from the wire.
+func promptCacheKeyFor(req CompletionRequest) string {
+	if req.Config.Extra == nil {
+		return ""
+	}
+	if k, ok := req.Config.Extra["prompt_cache_key"].(string); ok {
+		return k
+	}
+	return ""
+}
+
+// anthropicSystem shapes the system prompt as a one-block array with
+// cache_control ephemeral, so Anthropic caches through the system block and
+// into the tools/messages that follow (the breakpoint is a prefix marker: one
+// on the last cacheable block covers everything before it). Empty stays empty.
+func anthropicSystem(sp string) any {
+	return []map[string]any{{
+		"type": "text",
+		"text": sp,
+		"cache_control": map[string]string{
+			"type": "ephemeral",
+		},
+	}}
+}
+
+// applyAnthropicCacheControl marks the last message's last content block and
+// the last tool. The message breakpoint extends the cached prefix across the
+// replayed conversation history (the common case on turn N+1 when nothing
+// before the new user message changed); the tool breakpoint covers system +
+// tools on its own. Only text/thinking/tool_use/tool_result blocks accept the
+// marker; a trailing redacted_thinking block does not, so it is left alone.
+func applyAnthropicCacheControl(msgs []anthropicMessage, tools []anthropicTool) {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		blocks := toAnthropicBlocks(msgs[i].Content)
+		if len(blocks) == 0 {
+			continue
+		}
+		last := blocks[len(blocks)-1]
+		if t, _ := last["type"].(string); t == "redacted_thinking" {
+			break
+		}
+		if _, has := last["cache_control"]; !has {
+			last["cache_control"] = map[string]string{"type": "ephemeral"}
+		}
+		msgs[i].Content = blocks
+		break
+	}
+	// Tools are a separate array in the prefix; a breakpoint on the last tool
+	// caches through it (and the system prompt before it).
+	if n := len(tools); n > 0 && tools[n-1].CacheControl == nil {
+		tools[n-1].CacheControl = &anthropicCacheControl{Type: "ephemeral"}
+	}
+}
+
+type anthropicCacheControl struct {
+	Type string `json:"type"`
 }
 
 // anthropicResponseHeadroom is the token margin reserved for the visible reply

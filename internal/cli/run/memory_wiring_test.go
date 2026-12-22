@@ -81,7 +81,9 @@ func TestTodoRemindersRegistersMemoryProvider(t *testing.T) {
 		t.Fatal("TodoReminders with a memory_search tool should yield a non-empty registry")
 	}
 
-	if reg := TodoReminders(nil); reg != nil {
-		t.Errorf("TodoReminders(nil) = %v, want nil", reg)
+	// With no tools the registry still carries the date provider, so it is
+	// non-empty; it must not contain a todo or memory provider.
+	if reg := TodoReminders(nil); reg == nil || reg.Empty() {
+		t.Errorf("TodoReminders(nil) = %v, want the date provider", reg)
 	}
 }

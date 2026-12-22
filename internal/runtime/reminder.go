@@ -26,6 +26,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/agenttool"
@@ -261,4 +262,27 @@ func (p *GoalReminderProvider) Reminder(ctx context.Context, _ agentcore.Message
 		"goal_complete tool with a summary. If you hit a true impasse you cannot work " +
 		"around, call goal_blocked with concrete evidence. Do not stop or ask the user " +
 		"to continue — keep going until the goal is done or blocked.", true
+}
+
+// DateReminderProvider delivers the current date as ephemeral per-turn context.
+// It replaced the Date line in the system prompt. It fires every turn: a
+// daily-only firing would change the request prefix mid-session (turn 1 has
+// the reminder, turn 2 does not) and cost more cache misses than the old
+// per-day Date line; the system prompt itself now never changes.
+type DateReminderProvider struct {
+	// Now is the clock; nil uses time.Now. Injected for deterministic tests.
+	Now func() time.Time
+}
+
+// Name implements ReminderProvider.
+func (p *DateReminderProvider) Name() string { return "date" }
+
+// Reminder implements ReminderProvider. It always fires with today's date in
+// YYYY-MM-DD form.
+func (p *DateReminderProvider) Reminder(ctx context.Context, _ agentcore.MessageList) (string, bool) {
+	now := time.Now
+	if p.Now != nil {
+		now = p.Now
+	}
+	return "Today's date is " + now().Format("2006-01-02") + ".", true
 }

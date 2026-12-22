@@ -184,6 +184,15 @@ type TelemetryEvent struct {
 	ContextTokens int
 	// ContextWindow is the model's total context-token budget (0 when unknown).
 	ContextWindow int
+	// CacheReadTokens is the prompt-cache read token count summed over the
+	// run's assistant messages (0 when the provider reports none).
+	CacheReadTokens int
+	// CacheWriteTokens is the prompt-cache write token count summed over the
+	// run's assistant messages (Anthropic only; 0 elsewhere).
+	CacheWriteTokens int
+	// InputTokens is the total input-token count summed over the run's
+	// assistant messages, so CacheReadTokens/InputTokens is the cache-hit rate.
+	InputTokens int
 }
 
 func (AgentStartEvent) isAgentEvent()          {}

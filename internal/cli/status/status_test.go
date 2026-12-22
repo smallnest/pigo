@@ -187,6 +187,8 @@ func TestRunStatusTelemetryPopulated(t *testing.T) {
 		ContextUtilization: 0.42,
 		ContextTokens:      53760,
 		ContextWindow:      128000,
+		InputTokens:        1000,
+		CacheReadTokens:    800,
 		ToolDurationsMs: map[string]agentcore.ToolTiming{
 			"bash": {Count: 2, TotalMs: 150},
 			"read": {Count: 4, TotalMs: 80},
@@ -212,6 +214,9 @@ func TestRunStatusTelemetryPopulated(t *testing.T) {
 	}
 	if !strings.Contains(output, "bash") || !strings.Contains(output, "2 calls") || !strings.Contains(output, "150ms") {
 		t.Error("expected bash tool row with '2 calls' / '150ms'")
+	}
+	if !strings.Contains(output, "cache reads: 800/1000 (80%)") {
+		t.Error("expected cache hit ratio line 'cache reads: 800/1000 (80%)'")
 	}
 	if !strings.Contains(output, "utilization: 42%") {
 		t.Error("expected 'utilization: 42%'")

@@ -249,32 +249,55 @@ func printTelemetryStatus(out io.Writer, color bool, host cli.Host) {
 		return
 	}
 	printTelemetryBlock(out, color, "since session start:",
-		holder.CumulativeTurns(),
-		holder.CumulativeTruncationCount(),
-		holder.CumulativeCompactionCount(),
-		holder.CumulativeContextUtilization(),
-		holder.CumulativeToolDurations(),
+		telemetryCounts{
+			turns:           holder.CumulativeTurns(),
+			truncations:     holder.CumulativeTruncationCount(),
+			compactions:     holder.CumulativeCompactionCount(),
+			utilization:     holder.CumulativeContextUtilization(),
+			inputTokens:     holder.CumulativeInputTokens(),
+			cacheReadTokens: holder.CumulativeCacheReadTokens(),
+			tools:           holder.CumulativeToolDurations(),
+		},
 	)
 	if last := holder.Last(); last != nil {
-		printTelemetryBlock(out, color, "last run:",
-			last.Turns,
-			last.TruncationCount,
-			last.CompactionCount,
-			last.ContextUtilization,
-			last.ToolDurationsMs,
-		)
+		printTelemetryBlock(out, color, "last run:", telemetryCounts{
+			turns:           last.Turns,
+			truncations:     last.TruncationCount,
+			compactions:     last.CompactionCount,
+			utilization:     last.ContextUtilization,
+			inputTokens:     last.InputTokens,
+			cacheReadTokens: last.CacheReadTokens,
+			tools:           last.ToolDurationsMs,
+		})
 	} else {
 		fmt.Fprintf(out, "  %s %s\n", ui.Colorize(color, ui.Dim, "last run:"), ui.Colorize(color, ui.Dim, "no telemetry yet"))
 	}
 }
 
+// telemetryCounts bundles the counters one telemetry sub-block prints so the
+// block signature stays readable as fields are added.
+type telemetryCounts struct {
+	turns           int
+	truncations     int
+	compactions     int
+	utilization     float64
+	inputTokens     int
+	cacheReadTokens int
+	tools           map[string]agentcore.ToolTiming
+}
+
 // printTelemetryBlock renders one telemetry sub-block (cumulative or last run).
-func printTelemetryBlock(out io.Writer, color bool, label string, turns, trunc, compact int, util float64, tools map[string]agentcore.ToolTiming) {
+func printTelemetryBlock(out io.Writer, color bool, label string, c telemetryCounts) {
+	turns, trunc, compact, util, tools := c.turns, c.truncations, c.compactions, c.utilization, c.tools
 	fmt.Fprintf(out, "  %s\n", ui.Colorize(color, ui.Cyan, label))
 	fmt.Fprintf(out, "    %s %d\n", ui.Colorize(color, ui.Dim, "turns:"), turns)
 	fmt.Fprintf(out, "    %s %d\n", ui.Colorize(color, ui.Dim, "truncations:"), trunc)
 	fmt.Fprintf(out, "    %s %d\n", ui.Colorize(color, ui.Dim, "compactions:"), compact)
 	fmt.Fprintf(out, "    %s %s\n", ui.Colorize(color, ui.Dim, "utilization:"), fmt.Sprintf("%.0f%%", util*100))
+	if c.inputTokens > 0 {
+		fmt.Fprintf(out, "    %s %d/%d (%.0f%%)\n", ui.Colorize(color, ui.Dim, "cache reads:"),
+			c.cacheReadTokens, c.inputTokens, float64(c.cacheReadTokens)/float64(c.inputTokens)*100)
+	}
 	if len(tools) == 0 {
 		fmt.Fprintf(out, "    %s (none)\n", ui.Colorize(color, ui.Dim, "tools:"))
 		return

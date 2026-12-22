@@ -33,10 +33,23 @@ type Message interface {
 // LLM messages.
 type AgentMessage = Message
 
-// Usage reports token accounting for an assistant response.
+// Usage reports token accounting for an assistant response. InputTokens is the
+// total prompt cost on the Anthropic wire (uncached + cache read + cache
+// write), while on OpenAI wires cache reads are a subset of InputTokens and are
+// also reported in CacheReadTokens. Consumers that only want the context size
+// use InputTokens + OutputTokens; cache fields are diagnostic.
 type Usage struct {
 	InputTokens  int `json:"inputTokens"`
 	OutputTokens int `json:"outputTokens"`
+	// CacheReadTokens is the prompt tokens served from the provider's prompt
+	// cache (OpenAI cached_tokens, Anthropic cache_read_input_tokens,
+	// Responses input_tokens_details.cached_tokens). Additive: providers that
+	// report no cache leave it 0.
+	CacheReadTokens int `json:"cacheReadTokens,omitempty"`
+	// CacheWriteTokens is the prompt tokens written to the prompt cache on
+	// this request (Anthropic cache_creation_input_tokens). OpenAI reports no
+	// write cost separately, so it stays 0 there.
+	CacheWriteTokens int `json:"cacheWriteTokens,omitempty"`
 }
 
 // UserMessage is input from the user. Content is restricted at construction to

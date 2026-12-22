@@ -50,12 +50,14 @@ type AnthropicDecoder struct {
 	blocks map[int]*anthropicBlock
 	order  []int // content-block indices in first-seen order
 
-	responseID    string
-	responseModel string
-	inputTokens   int
-	outputTokens  int
-	stopReason    string // mapped pigo stop reason (empty until message_delta)
-	done          bool   // message_stop / done already emitted
+	responseID       string
+	responseModel    string
+	inputTokens      int
+	outputTokens     int
+	cacheReadTokens  int    // cache_read_input_tokens reported in message_start
+	cacheWriteTokens int    // cache_creation_input_tokens reported in message_start
+	stopReason       string // mapped pigo stop reason (empty until message_delta)
+	done             bool   // message_stop / done already emitted
 }
 
 // NewAnthropicDecoder builds a fresh decoder for one streamed response.
@@ -109,8 +111,10 @@ type anthropicEvent struct {
 }
 
 type anthropicUsage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	InputTokens              int `json:"input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 }
 
 // Decode turns one Anthropic SSE data payload into zero or more StreamEvents.
@@ -170,6 +174,8 @@ func (d *AnthropicDecoder) onMessageStart(ev anthropicEvent) []StreamEvent {
 		if ev.Message.Usage != nil {
 			d.inputTokens = ev.Message.Usage.InputTokens
 			d.outputTokens = ev.Message.Usage.OutputTokens
+			d.cacheReadTokens = ev.Message.Usage.CacheReadInputTokens
+			d.cacheWriteTokens = ev.Message.Usage.CacheCreationInputTokens
 		}
 	}
 	return []StreamEvent{StreamStartEvent{Partial: d.partial()}}
@@ -244,6 +250,12 @@ func (d *AnthropicDecoder) onMessageDelta(ev anthropicEvent) []StreamEvent {
 		if ev.Usage.InputTokens != 0 {
 			d.inputTokens = ev.Usage.InputTokens
 		}
+		if ev.Usage.CacheReadInputTokens != 0 {
+			d.cacheReadTokens = ev.Usage.CacheReadInputTokens
+		}
+		if ev.Usage.CacheCreationInputTokens != 0 {
+			d.cacheWriteTokens = ev.Usage.CacheCreationInputTokens
+		}
 	}
 	// No standalone event kind for usage/stop-reason accumulation; the values
 	// surface in the terminal done message.
@@ -288,8 +300,13 @@ func (d *AnthropicDecoder) partial() agentcore.AssistantMessage {
 		ResponseModel: d.responseModel,
 		Content:       make(agentcore.ContentList, 0, len(d.order)),
 	}
-	if d.inputTokens != 0 || d.outputTokens != 0 {
-		msg.Usage = &agentcore.Usage{InputTokens: d.inputTokens, OutputTokens: d.outputTokens}
+	if d.inputTokens != 0 || d.outputTokens != 0 || d.cacheReadTokens != 0 || d.cacheWriteTokens != 0 {
+		msg.Usage = &agentcore.Usage{
+			InputTokens:      d.inputTokens,
+			OutputTokens:     d.outputTokens,
+			CacheReadTokens:  d.cacheReadTokens,
+			CacheWriteTokens: d.cacheWriteTokens,
+		}
 	}
 
 	for _, i := range d.order {

@@ -161,8 +161,19 @@ func TestBedrockProviderStreamsAnthropicWire(t *testing.T) {
 	if kinds[len(kinds)-1] != StreamEventDone {
 		t.Errorf("last event = %q, want done", kinds[len(kinds)-1])
 	}
-	if cs.body["system"] != "sys" {
-		t.Errorf("system = %v, want top-level 'sys'", cs.body["system"])
+	// The system prompt is sent as a cache_control-marked text block so
+	// Anthropic caches the prefix across turns.
+	sysBlocks, ok := cs.body["system"].([]any)
+	if !ok || len(sysBlocks) != 1 {
+		t.Fatalf("system = %#v, want one cache_control block array", cs.body["system"])
+	}
+	blk := sysBlocks[0].(map[string]any)
+	if blk["text"] != "sys" || blk["type"] != "text" {
+		t.Errorf("system block = %#v, want text 'sys'", blk)
+	}
+	cc, _ := blk["cache_control"].(map[string]any)
+	if cc["type"] != "ephemeral" {
+		t.Errorf("system cache_control = %#v, want ephemeral", blk["cache_control"])
 	}
 	if cs.body["max_tokens"] == nil {
 		t.Error("Anthropic wire requires max_tokens")

@@ -46,12 +46,13 @@ type OpenAIDecoder struct {
 	toolCalls map[int]*openaiToolCall
 	toolOrder []int // tool-call indices in first-seen order
 
-	responseID    string
-	responseModel string
-	inputTokens   int
-	outputTokens  int
-	stopReason    string // mapped pigo stop reason (empty until finish_reason)
-	done          bool
+	responseID      string
+	responseModel   string
+	inputTokens     int
+	outputTokens    int
+	cacheReadTokens int    // prompt_tokens_details.cached_tokens subset of inputTokens
+	stopReason      string // mapped pigo stop reason (empty until finish_reason)
+	done            bool
 }
 
 // NewOpenAIDecoder builds a fresh decoder for one streamed response.
@@ -77,15 +78,25 @@ type openaiChunk struct {
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	Usage *struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-	} `json:"usage"`
+	Usage *openAIChunkUsage `json:"usage"`
 	// Some gateways surface an error object inline on the stream.
 	Error *struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
 	} `json:"error"`
+}
+
+// openAIChunkUsage is the final usage chunk. prompt_tokens_details.cached_tokens
+// is a subset of prompt_tokens, not an addition; DeepSeek-compatible gateways
+// report the same figure as prompt_cache_hit_tokens, so both are read.
+type openAIChunkUsage struct {
+	PromptTokens        int `json:"prompt_tokens"`
+	CompletionTokens    int `json:"completion_tokens"`
+	PromptTokensDetails struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	// PromptCacheHitTokens is DeepSeek's equivalent field, absent on OpenAI.
+	PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
 }
 
 type openaiToolDelta struct {
@@ -124,6 +135,10 @@ func (d *OpenAIDecoder) Decode(payload []byte) ([]StreamEvent, error) {
 	if chunk.Usage != nil {
 		d.inputTokens = chunk.Usage.PromptTokens
 		d.outputTokens = chunk.Usage.CompletionTokens
+		d.cacheReadTokens = chunk.Usage.PromptTokensDetails.CachedTokens
+		if d.cacheReadTokens == 0 {
+			d.cacheReadTokens = chunk.Usage.PromptCacheHitTokens
+		}
 	}
 
 	var events []StreamEvent
@@ -206,8 +221,12 @@ func (d *OpenAIDecoder) partial() agentcore.AssistantMessage {
 		ResponseModel: d.responseModel,
 		Content:       make(agentcore.ContentList, 0, 2+len(d.toolOrder)),
 	}
-	if d.inputTokens != 0 || d.outputTokens != 0 {
-		msg.Usage = &agentcore.Usage{InputTokens: d.inputTokens, OutputTokens: d.outputTokens}
+	if d.inputTokens != 0 || d.outputTokens != 0 || d.cacheReadTokens != 0 {
+		msg.Usage = &agentcore.Usage{
+			InputTokens:     d.inputTokens,
+			OutputTokens:    d.outputTokens,
+			CacheReadTokens: d.cacheReadTokens,
+		}
 	}
 	if d.thinking.Len() > 0 {
 		msg.Content = append(msg.Content, agentcore.NewThinkingContent(d.thinking.String()))

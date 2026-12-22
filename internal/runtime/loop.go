@@ -144,6 +144,8 @@ func runLoop(ctx context.Context, agentCtx *agentcore.AgentContext, cfg RunConfi
 	// ephemeral: never written back to agentCtx.Messages, never persisted, never
 	// swept into a compaction summary.
 	if !cfg.Reminders.Empty() {
+		// Reminders ride here; the date left the system prompt so a day change
+		// cannot invalidate the cached prefix, and arrives ephemerally instead.
 		cfg.TransformContext = cfg.Reminders.wrapTransform(cfg.TransformContext)
 	}
 	startIdx := len(agentCtx.Messages)
@@ -196,7 +198,11 @@ func runLoop(ctx context.Context, agentCtx *agentcore.AgentContext, cfg RunConfi
 				return
 			}
 
-			assistant, err := streamAssistantResponse(ctx, agentCtx, cfg.LoopConfig, emitFrom)
+			loopCfg := cfg.LoopConfig
+			if loopCfg.SessionID == "" {
+				loopCfg.SessionID = cfg.SessionID
+			}
+			assistant, err := streamAssistantResponse(ctx, agentCtx, loopCfg, emitFrom)
 			if err != nil {
 				// emit was cancelled mid-stream; end the run.
 				finish()
