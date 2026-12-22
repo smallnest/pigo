@@ -187,6 +187,9 @@ type cliOptions struct {
 	// showThinking controls whether the TUI transcript renders model
 	// thinking/reasoning blocks; config.toml show_thinking (default true).
 	showThinking bool
+	// statusLine is the resolved [status_line] table for the TUI's external
+	// bottom status line command.
+	statusLine config.StatusLineConfig
 	// allowedTools and disallowedTools are the --allowed-tools/--disallowed-tools
 	// values: the tool-level admission boundary for the run, filling the gap
 	// between "all tools" and --no-tools. Each is repeatable and each value may be
@@ -523,6 +526,7 @@ func applyFileConfig(opts *cliOptions, cfg config.FileConfig, changed func(strin
 	// enabled = false disables only automatic TUI recaps.
 	opts.autoRecap = cfg.Recap.IsEnabled()
 	opts.showThinking = cfg.IsShowThinking()
+	opts.statusLine = cfg.StatusLine
 }
 
 // applyProviderProfile overlays a named provider profile after the legacy flat
@@ -915,6 +919,9 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 				AutoRecap:         opts.autoRecap,
 				Theme:             opts.theme,
 				HideThinking:      !opts.showThinking,
+				StatusLineCommand: opts.statusLine.EffectiveCommand(),
+				StatusLineRefresh: opts.statusLine.RefreshInterval(),
+				StatusLineTimeout: opts.statusLine.Timeout(),
 			}); err != nil {
 				fmt.Fprintf(errOut, "pigo: %v\n", err)
 				return 1

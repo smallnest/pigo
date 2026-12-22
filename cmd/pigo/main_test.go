@@ -766,3 +766,17 @@ func TestApplyFileConfig_Theme(t *testing.T) {
 		t.Errorf("CLI --theme should win over config, got %q", opts.theme)
 	}
 }
+
+func TestApplyFileConfig_StatusLine(t *testing.T) {
+	opts := cliOptions{}
+	applyFileConfig(&opts, config.FileConfig{StatusLine: config.StatusLineConfig{
+		Type:    "command",
+		Command: "~/.local/bin/pigo-statusline",
+	}}, changedSet())
+	if got := opts.statusLine.EffectiveCommand(); got != "~/.local/bin/pigo-statusline" {
+		t.Fatalf("status line command = %q", got)
+	}
+	if opts.statusLine.RefreshInterval() != 2*time.Second {
+		t.Fatalf("status line refresh = %v", opts.statusLine.RefreshInterval())
+	}
+}

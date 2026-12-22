@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"time"
+
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/provider"
@@ -78,4 +80,14 @@ type Options struct {
 	// HideThinking suppresses model thinking/reasoning blocks in the transcript.
 	// cmd/pigo sets it to !config.show_thinking (default false = show).
 	HideThinking bool
+
+	// StatusLineCommand, when non-empty, runs through the shell with the
+	// Claude Code statusline JSON on stdin and renders its stdout as the TUI
+	// bottom bar instead of the built-in ribbon. cmd/pigo sets it from
+	// config.toml [status_line].
+	StatusLineCommand string
+	// StatusLineRefresh and StatusLineTimeout control how often the external
+	// command is re-run and how long one invocation may take.
+	StatusLineRefresh time.Duration
+	StatusLineTimeout time.Duration
 }

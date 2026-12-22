@@ -136,7 +136,7 @@ func (m Model) runResumeCommand(line string) (tea.Model, tea.Cmd) {
 	m = m.resetSessionView(res.Messages)
 	m.transcript.addSystem(fmt.Sprintf("resumed session %s (%d messages)", res.Header.DisplayName(), len(res.Messages)))
 	m.relayout()
-	return m, nil
+	return m, m.requestStatusLine()
 }
 
 func (m Model) runRenameCommand(line string) (tea.Model, tea.Cmd) {
@@ -230,7 +230,7 @@ func (m Model) runBranchCommand(line string) (tea.Model, tea.Cmd) {
 	}
 	m.transcript.addSystem(fmt.Sprintf("branched session %s → %s (%d messages); original unchanged", sourceID, label, len(path)))
 	m.relayout()
-	return m, nil
+	return m, m.requestStatusLine()
 }
 
 func (m Model) runClearCommand(line string) (tea.Model, tea.Cmd) {
@@ -301,7 +301,7 @@ func (m Model) runClearCommand(line string) (tea.Model, tea.Cmd) {
 	m = m.resetSessionView(nil)
 	m.transcript.addSystem(fmt.Sprintf("cleared: previous session %s saved; new session %s", oldID, header.ID))
 	m.relayout()
-	return m, nil
+	return m, m.requestStatusLine()
 }
 
 func tuiMessagesFromEntries(entries []session.Entry) agentcore.MessageList {

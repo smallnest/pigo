@@ -113,6 +113,9 @@ type Model struct {
 	// terminal width, telemetry-derived context usage, and the async git probe
 	// result; View renders it just above the input line.
 	statusBar statusBar
+	// statusLine optionally runs an external statusline command and its rendered
+	// output replaces statusBar when configured.
+	statusLine statusLineState
 
 	// cwd is the launch directory, captured once at construction and reused for
 	// the git probe and the status bar's path display.
@@ -236,6 +239,7 @@ func NewModel(opts Options) Model {
 		input:         newInputWithTheme(theme),
 		cwd:           cwd,
 		statusBar:     newStatusBar(theme, opts, cwd),
+		statusLine:    newStatusLineState(opts),
 		toolCards:     make(map[string]*toolCard),
 		slash:         newSlashRegistry(opts, live),
 		live:          live,
@@ -273,9 +277,16 @@ func (m Model) withSession(s *runSession, history []agentcore.Message) Model {
 // can show the branch/dirty state as soon as it resolves; the alt-screen is
 // requested declaratively via the AltScreen field on the View returned by View.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(fetchGitCmd(m.cwd), m.input.Focus(), func() tea.Msg {
+	cmds := []tea.Cmd{fetchGitCmd(m.cwd), m.input.Focus(), func() tea.Msg {
 		return tea.RequestBackgroundColor()
-	}, m.statusCmd(programstatus.Root(programstatus.StateIdle, "Ready")))
+	}, m.statusCmd(programstatus.Root(programstatus.StateIdle, "Ready"))}
+	if cmd := m.statusLineCmd(m.statusLine.seq); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
+	if tick := m.statusLineTick(); tick != nil {
+		cmds = append(cmds, tick)
+	}
+	return tea.Batch(cmds...)
 }
 
 // Update implements tea.Model. It tracks the terminal size, drives the minimal
@@ -288,6 +299,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		m.relayout()
+		cmd := m.requestStatusLine()
+		return m, cmd
+
+	case statusLineTickMsg:
+		if !m.statusLine.enabled() {
+			return m, nil
+		}
+		cmd := m.requestStatusLine()
+		return m, tea.Batch(cmd, m.statusLineTick())
+
+	case statusLineMsg:
+		if msg.seq != m.statusLine.seq {
+			return m, nil
+		}
+		if msg.err == nil && msg.text != "" {
+			m.statusLine.text = msg.text
+			m.statusLine.hasText = true
+		}
 		return m, nil
 
 	case gitInfoMsg:
@@ -545,14 +574,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// session's telemetry holder so /status can render the cumulative + last-run
 		// telemetry report (US-002, #292). Then keep the pump running.
 		m.statusBar.SetTelemetry(telemetryEventView{
-			util:   msg.ev.ContextUtilization,
-			window: msg.ev.ContextWindow,
-			tokens: msg.ev.ContextTokens,
+			util:             msg.ev.ContextUtilization,
+			window:           msg.ev.ContextWindow,
+			tokens:           msg.ev.ContextTokens,
+			inputTokens:      msg.ev.InputTokens,
+			cacheReadTokens:  msg.ev.CacheReadTokens,
+			cacheWriteTokens: msg.ev.CacheWriteTokens,
 		})
 		if m.session != nil && m.session.telemetry != nil {
 			m.session.telemetry.Fold(msg.ev)
 		}
-		return m, m.pumpNext()
+		lineCmd := m.requestStatusLine()
+		return m, tea.Batch(m.pumpNext(), lineCmd)
 
 	case compactionStartMsg:
 		m.spinner.pin("Compacting conversation")
@@ -635,7 +668,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.recap.conversationRev++
 			autoRecap = m.scheduleAutoRecap()
 		}
-		return m, tea.Batch(focus, fetchGitCmd(m.cwd), m.statusCmd(rep), autoRecap)
+		lineCmd := m.requestStatusLine()
+		return m, tea.Batch(focus, fetchGitCmd(m.cwd), m.statusCmd(rep), autoRecap, lineCmd)
 
 	case remoteInputMsg:
 		// A prompt arrived from the paired browser (remote-control). Always re-issue
@@ -1073,16 +1107,22 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	}
 	// A live-state command (/model, /think) may have mutated m.live; sync the
 	// status bar so the model/thinking segments reflect the switch immediately.
+	var lineCmd tea.Cmd
 	if m.live != nil {
+		prevModel, prevThinking := m.statusBar.model, m.statusBar.thinking
 		m.statusBar.SetModel(m.live.Model)
 		m.statusBar.SetThinking(string(m.live.ThinkingLevel))
+		if m.statusBar.model != prevModel || m.statusBar.thinking != prevThinking {
+			lineCmd = m.requestStatusLine()
+		}
 	}
 	// An action command is complete once its status is shown; a hybrid with no
 	// prompt (notifications only) likewise starts no run.
 	if outcome.Kind == runtime.SlashAction || outcome.Prompt == "" {
-		return m, nil
+		return m, lineCmd
 	}
-	return m.startPrompt(outcome.Prompt)
+	next, cmd := m.startPrompt(outcome.Prompt)
+	return next, tea.Batch(cmd, lineCmd)
 }
 
 // recordHistory appends an submitted input to the browse history (skipping a
@@ -1410,7 +1450,7 @@ func (m Model) renderContent() string {
 		height = 24
 	}
 
-	status := m.statusBar.Render(width)
+	status := m.renderStatusLine(width)
 
 	// The input editor renders its own prompt column and cursor across as many
 	// rows as the buffer currently spans (up to maxInputRows).

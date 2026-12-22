@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestFileConfigPath_XDGOverride(t *testing.T) {
@@ -287,5 +288,46 @@ func TestLoadFileConfig_RecapTable(t *testing.T) {
 	enabled := true
 	if !(RecapConfig{Enabled: &enabled}).IsEnabled() {
 		t.Fatal("explicit enabled = true should enable auto recap")
+	}
+}
+
+func TestLoadFileConfig_StatusLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	content := `
+[status_line]
+type = "command"
+command = "~/.local/bin/pigo-statusline"
+refresh_ms = 500
+timeout_ms = 1500
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFileConfig(path)
+	if err != nil {
+		t.Fatalf("LoadFileConfig: %v", err)
+	}
+	sl := cfg.StatusLine
+	if !sl.Enabled() || sl.EffectiveCommand() != "~/.local/bin/pigo-statusline" {
+		t.Fatalf("status line config = %+v", sl)
+	}
+	if sl.RefreshInterval() != 500*time.Millisecond || sl.Timeout() != 1500*time.Millisecond {
+		t.Fatalf("intervals = %v / %v", sl.RefreshInterval(), sl.Timeout())
+	}
+}
+
+func TestStatusLineConfigDefaultsAndDisable(t *testing.T) {
+	sl := StatusLineConfig{Command: "echo hi"}
+	if !sl.Enabled() || sl.EffectiveCommand() != "echo hi" {
+		t.Fatalf("default type should be command: %+v", sl)
+	}
+	if sl.RefreshInterval() != 2*time.Second || sl.Timeout() != 2*time.Second {
+		t.Fatalf("defaults = %v / %v", sl.RefreshInterval(), sl.Timeout())
+	}
+	if (StatusLineConfig{}).Enabled() {
+		t.Fatal("empty status line config should be disabled")
+	}
+	if (StatusLineConfig{Type: "http", Command: "echo hi"}).Enabled() {
+		t.Fatal("unsupported status line type should be disabled")
 	}
 }

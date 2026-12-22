@@ -42,6 +42,13 @@ type statusBar struct {
 	// window is the context-window size from telemetry. 0 means unknown.
 	window int
 
+	// contextUtil is the unrounded context utilization percentage (0..100) and
+	// the token totals behind it, exposed to an external statusline command.
+	contextUtil      float64
+	inputTokens      int
+	cacheReadTokens  int
+	cacheWriteTokens int
+
 	// task is the current activity text. The statusline layout has no slot for
 	// it, so it is retained only so callers can keep setting it.
 	task string
@@ -73,20 +80,26 @@ func (s *statusBar) SetThinking(level string) { s.thinking = level }
 // SetTelemetry updates the context-usage percentage from a telemetry event.
 // A zero/unknown window (ContextWindow == 0) leaves the segment hidden.
 func (s *statusBar) SetTelemetry(ev telemetryEventView) {
+	s.inputTokens = ev.inputTokens
+	s.cacheReadTokens = ev.cacheReadTokens
+	s.cacheWriteTokens = ev.cacheWriteTokens
 	if ev.window <= 0 {
 		s.contextPct = -1
 		s.tokens = 0
 		s.window = 0
+		s.contextUtil = 0
 		return
 	}
-	pct := int(ev.util*100 + 0.5)
-	if pct < 0 {
-		pct = 0
+	utilPct := ev.util * 100
+	if utilPct < 0 {
+		utilPct = 0
 	}
-	if pct > 100 {
-		pct = 100
+	if utilPct > 100 {
+		utilPct = 100
 	}
+	pct := int(utilPct + 0.5)
 	s.contextPct = pct
+	s.contextUtil = utilPct
 	s.window = ev.window
 	if ev.tokens > 0 {
 		s.tokens = ev.tokens
@@ -100,9 +113,12 @@ func (s *statusBar) SetTask(task string) { s.task = task }
 // status bar needs, so the caller (model.go) adapts the event rather than this
 // file depending on agentcore directly for a two-field read.
 type telemetryEventView struct {
-	util   float64
-	window int
-	tokens int
+	util             float64
+	window           int
+	tokens           int
+	inputTokens      int
+	cacheReadTokens  int
+	cacheWriteTokens int
 }
 
 // Glyphs mirror pigo-statusline's unicode symbol set.
