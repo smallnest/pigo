@@ -123,7 +123,7 @@ func isValidBoundary(s string) bool {
 
 func TestBuiltinThemesResolve(t *testing.T) {
 	names := ThemeNames()
-	want := []string{"default", "dark", "light", "high-contrast"}
+	want := []string{"auto", "dark", "light", "dark-colorblind", "light-colorblind", "dark-ansi", "light-ansi"}
 	if len(names) != len(want) {
 		t.Fatalf("ThemeNames() = %v, want %v", names, want)
 	}
@@ -133,7 +133,7 @@ func TestBuiltinThemesResolve(t *testing.T) {
 		}
 	}
 	for _, name := range names {
-		th, ok := LookupTheme(name)
+		th, ok := LookupTheme(name, true)
 		if !ok {
 			t.Errorf("LookupTheme(%q) failed", name)
 			continue
@@ -145,19 +145,25 @@ func TestBuiltinThemesResolve(t *testing.T) {
 			t.Errorf("theme %q rendered empty success style", name)
 		}
 	}
-	light, _ := LookupTheme("light")
+	light, _ := LookupTheme("light", true)
 	if light.Dark {
 		t.Error("light theme should not be Dark")
 	}
-	dark, _ := LookupTheme("DARK")
+	dark, _ := LookupTheme("DARK", true)
 	if !dark.Dark || dark.Name != "dark" {
 		t.Errorf("case-insensitive dark lookup = %+v", dark)
 	}
-	if _, ok := LookupTheme("nope"); ok {
+	// auto follows the terminal background.
+	autoLight, _ := LookupTheme("auto", false)
+	autoDark, _ := LookupTheme("auto", true)
+	if autoLight.Name != "auto" || autoLight.Dark || !autoDark.Dark {
+		t.Errorf("auto resolution: light=%+v dark=%+v", autoLight, autoDark)
+	}
+	if _, ok := LookupTheme("nope", true); ok {
 		t.Error("unknown theme should not resolve")
 	}
-	if got := ResolveTheme("nope"); got.Name != "default" {
-		t.Errorf("ResolveTheme(unknown) = %q, want default", got.Name)
+	if got := ResolveTheme("nope", true); got.Name != "auto" {
+		t.Errorf("ResolveTheme(unknown) = %q, want auto", got.Name)
 	}
 }
 
@@ -171,22 +177,37 @@ func TestNewModelUsesConfiguredTheme(t *testing.T) {
 	}
 }
 
-func TestSlashThemeListsThemes(t *testing.T) {
+func TestSlashThemeOpensPicker(t *testing.T) {
 	m := NewModel(Options{})
 	m.themeConfigPath = filepath.Join(t.TempDir(), "config.toml")
+	m = apply(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
 	next, _ := m.runSlash("/theme")
 	got := next.(Model)
-	joined := strings.Join(blockTexts(got.transcript), "\n")
-	for _, want := range []string{"theme: default", "default", "dark", "light", "high-contrast", "/theme <name>"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("/theme output missing %q:\n%s", want, joined)
+	if !got.picker.active {
+		t.Fatalf("bare /theme should open the interactive picker")
+	}
+	view := stripANSI(got.View().Content)
+	for _, want := range []string{
+		"Theme",
+		"Choose the text style that looks best with your terminal",
+		"Auto (match terminal)",
+		"Dark mode",
+		"Light mode",
+		"Dark mode (colorblind-friendly)",
+		"Light mode (colorblind-friendly)",
+		"Dark mode (ANSI colors only)",
+		"Light mode (ANSI colors only)",
+		"Syntax theme: ansi (ctrl+t to disable)",
+		"function greet()",
+		`"Hello, World!"`,
+		`"Hello, Claude!"`,
+	} {
+		if !strings.Contains(view, want) {
+			t.Errorf("picker view missing %q:\n%s", want, view)
 		}
 	}
-	if got.theme.Name != "default" {
-		t.Errorf("bare /theme changed theme to %q", got.theme.Name)
-	}
 	if _, err := os.Stat(m.themeConfigPath); !os.IsNotExist(err) {
-		t.Errorf("bare /theme should not write config, stat err = %v", err)
+		t.Errorf("opening picker should not write config, stat err = %v", err)
 	}
 }
 
@@ -195,7 +216,7 @@ func TestSlashThemeUnknownLeavesThemeUnchanged(t *testing.T) {
 	m.themeConfigPath = filepath.Join(t.TempDir(), "config.toml")
 	next, _ := m.runSlash("/theme bogus")
 	got := next.(Model)
-	if got.theme.Name != "default" {
+	if got.theme.Name != "auto" {
 		t.Errorf("invalid theme changed active theme to %q", got.theme.Name)
 	}
 	joined := strings.Join(blockTexts(got.transcript), "\n")
@@ -251,5 +272,87 @@ func TestSlashThemeSwitchesRepaintsAndPersists(t *testing.T) {
 	joined := strings.Join(blockTexts(got.transcript), "\n")
 	if !strings.Contains(joined, "theme switched to light") {
 		t.Errorf("missing switch notice:\n%s", joined)
+	}
+}
+
+func TestThemePickerNavigationLivePreviewConfirm(t *testing.T) {
+	m := NewModel(Options{})
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	m.themeConfigPath = cfgPath
+	m = apply(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+	next, _ := m.runSlash("/theme")
+	m = next.(Model)
+	if m.theme.Name != "auto" {
+		t.Fatalf("initial theme = %q, want auto", m.theme.Name)
+	}
+
+	// Down from Auto selects Dark mode and live-previews it.
+	m = apply(t, m, keyPress("down"))
+	if m.picker.currentID() != "dark" || m.theme.Name != "dark" {
+		t.Fatalf("after down: picker=%q theme=%q, want dark", m.picker.currentID(), m.theme.Name)
+	}
+	// Down again selects Light mode and live-previews the light palette.
+	m = apply(t, m, keyPress("down"))
+	if m.picker.currentID() != "light" || m.theme.Name != "light" || m.theme.Dark {
+		t.Fatalf("after second down: picker=%q theme=%+v, want light", m.picker.currentID(), m.theme)
+	}
+	if _, err := os.Stat(cfgPath); !os.IsNotExist(err) {
+		t.Errorf("navigation must not persist config, stat err = %v", err)
+	}
+	// Enter confirms and persists the highlighted theme.
+	next, _ = m.Update(keyPress("enter"))
+	m = next.(Model)
+	if m.picker.active {
+		t.Error("picker should close after Enter")
+	}
+	if m.theme.Name != "light" {
+		t.Errorf("confirmed theme = %q, want light", m.theme.Name)
+	}
+	cfg, err := config.LoadFileConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadFileConfig: %v", err)
+	}
+	if cfg.Theme != "light" {
+		t.Errorf("persisted theme = %q, want light", cfg.Theme)
+	}
+}
+
+func TestThemePickerEscRevertsAndDoesNotPersist(t *testing.T) {
+	m := NewModel(Options{Theme: "dark"})
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	m.themeConfigPath = cfgPath
+	m = apply(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+	next, _ := m.runSlash("/theme")
+	m = next.(Model)
+	m = apply(t, m, keyPress("down"))
+	if m.theme.Name != "light" {
+		t.Fatalf("after down theme = %q, want light preview", m.theme.Name)
+	}
+	next, _ = m.Update(keyPress("esc"))
+	m = next.(Model)
+	if m.picker.active {
+		t.Error("picker should close after Esc")
+	}
+	if m.theme.Name != "dark" {
+		t.Errorf("Esc should restore original theme dark, got %q", m.theme.Name)
+	}
+	if _, err := os.Stat(cfgPath); !os.IsNotExist(err) {
+		t.Errorf("Esc must not persist config, stat err = %v", err)
+	}
+}
+
+func TestThemePickerCtrlTTogglesSyntaxPreview(t *testing.T) {
+	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 100, Height: 30})
+	next, _ := m.runSlash("/theme")
+	m = next.(Model)
+	if view := stripANSI(m.renderContent()); !strings.Contains(view, "Syntax theme: ansi (ctrl+t to disable)") {
+		t.Errorf("initial footer missing ansi state:\n%s", view)
+	}
+	m = apply(t, m, keyPress("ctrl+t"))
+	if got := m.picker.syntax; got {
+		t.Error("ctrl+t should toggle syntax preview off")
+	}
+	if view := stripANSI(m.renderContent()); !strings.Contains(view, "Syntax theme: plain (ctrl+t to enable)") {
+		t.Errorf("toggled footer missing plain state:\n%s", view)
 	}
 }

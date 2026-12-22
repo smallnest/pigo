@@ -106,7 +106,7 @@ func renderMarkdown(src string, width int) string {
 	if r == nil {
 		return src
 	}
-	out, err := r.Render(src)
+	out, err := ui.RenderMarkdownDocument(src, width, mdDark, r.Render)
 	if err != nil {
 		return src
 	}

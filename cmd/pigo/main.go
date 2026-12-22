@@ -179,8 +179,9 @@ type cliOptions struct {
 	// loses focus. It is populated by applyFileConfig from [recap] enabled and
 	// defaults to true; manual /recap is unaffected.
 	autoRecap bool
-	// theme selects the built-in TUI color theme (default|dark|light|
-	// high-contrast). Precedence: --theme > config.toml > default.
+	// theme selects the TUI color theme (auto|dark|light|dark-colorblind|
+	// light-colorblind|dark-ansi|light-ansi). Precedence: --theme > config.toml
+	// > auto.
 	theme string
 	// allowedTools and disallowedTools are the --allowed-tools/--disallowed-tools
 	// values: the tool-level admission boundary for the run, filling the gap
@@ -354,7 +355,7 @@ func main() {
 	flag.BoolVar(&opts.dream, "dream", false, "internal: run a memory-consolidation pass over the global/project memory scope, emit a Report JSON on stdout, and exit (SPEC §4.1)")
 	flag.BoolVar(&opts.dreamDryRun, "dream-dry-run", false, "internal: with --dream, analyze and report without writing files or updating dream state (SPEC §5.5)")
 	flag.BoolVar(&opts.noTUI, "no-tui", false, "use the line-based REPL instead of the full-screen TUI")
-	flag.StringVar(&opts.theme, "theme", "", "TUI color theme: default | dark | light | high-contrast (overrides config.toml)")
+	flag.StringVar(&opts.theme, "theme", "", "TUI color theme: auto | dark | light | dark-colorblind | light-colorblind | dark-ansi | light-ansi (overrides config.toml)")
 	flag.StringVarP(&opts.cwd, "cwd", "C", "", "run as if pigo was started in this directory (matches the Claude Agent SDK's cwd; like git -C): tool file access, trust, hooks, and project config all resolve against it")
 	flag.BoolVarP(&opts.showVersion, "version", "v", false, "print version information and exit")
 	// Extend the default pflag usage with a "Supported providers" block so

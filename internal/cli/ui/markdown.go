@@ -27,6 +27,7 @@ import (
 var (
 	mdOnce     sync.Once
 	mdRenderer *glamour.TermRenderer
+	mdDark     bool
 )
 
 // MarkdownStyle returns glamour's dark or light palette with inline code
@@ -57,8 +58,9 @@ func MarkdownStyle(dark bool) ansi.StyleConfig {
 // rendered output tight — the REPL doesn't track terminal size anyway.
 func initMarkdown() {
 	mdOnce.Do(func() {
+		mdDark = termenv.HasDarkBackground()
 		r, err := glamour.NewTermRenderer(
-			glamour.WithStyles(MarkdownStyle(termenv.HasDarkBackground())),
+			glamour.WithStyles(MarkdownStyle(mdDark)),
 			glamour.WithWordWrap(0),
 		)
 		if err != nil {
@@ -84,7 +86,7 @@ func RenderMarkdown(src string) string {
 	if mdRenderer == nil {
 		return src
 	}
-	out, err := mdRenderer.Render(src)
+	out, err := RenderMarkdownDocument(src, 0, mdDark, mdRenderer.Render)
 	if err != nil {
 		return src
 	}

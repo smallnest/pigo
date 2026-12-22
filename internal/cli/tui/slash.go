@@ -59,8 +59,8 @@ func newSlashRegistry(opts Options, live *cli.LiveConfig) *runtime.SlashRegistry
 	// placeholder here makes it appear in /help and autocomplete.
 	reg.AddBuiltin(runtime.SlashCommand{
 		Name:         "theme",
-		ArgumentHint: "[default|dark|light|high-contrast]",
-		Description:  "view or switch the TUI color theme",
+		ArgumentHint: "[theme]",
+		Description:  "choose the text style that looks best with your terminal",
 		Action:       func(string) string { return "" },
 	})
 	return reg

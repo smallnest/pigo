@@ -15,36 +15,40 @@ func defaultThemeConfigPath() string {
 }
 
 // themeListMessage renders the current theme plus the built-in choices for
-// bare /theme and invalid-name errors.
+// invalid-name errors and direct /theme <name> help.
 func themeListMessage(current string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "theme: %s\n\navailable themes:\n", current)
-	for _, info := range builtinThemeInfos {
+	for _, opt := range builtinThemeOptions {
 		marker := ""
-		if info.Name == current {
+		if opt.ID == current {
 			marker = " (current)"
 		}
-		fmt.Fprintf(&b, "  %-14s %s%s\n", info.Name, info.Description, marker)
+		fmt.Fprintf(&b, "  %-18s %s%s\n", opt.ID, opt.Label, marker)
 	}
-	b.WriteString("\nswitch with /theme <name>")
+	b.WriteString("\nuse /theme for the interactive picker, or /theme <name> to switch directly")
 	return b.String()
 }
 
-// runThemeCommand handles /theme [name]. With no argument it prints the
-// current theme and available list; with a valid name it repaints the model and
-// saves the choice to config.toml.
+// runThemeCommand handles /theme [name]. With no argument it opens the
+// interactive theme picker; with a valid name it repaints the model and saves
+// the choice to config.toml.
 func (m Model) runThemeCommand(line string) (tea.Model, tea.Cmd) {
+	args := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "/theme"))
+	if args == "" {
+		m.menu.close()
+		m.input.Clear()
+		m.sel = selection{}
+		m.picker = newThemePicker(m.theme.Name)
+		m.relayout()
+		return m, nil
+	}
+
 	m.transcript.addUser(line)
 	m.input.Clear()
 	m.menu.close()
 
-	args := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "/theme"))
-	if args == "" {
-		m.transcript.addSystem(themeListMessage(m.theme.Name))
-		m.relayout()
-		return m, nil
-	}
-	th, ok := LookupTheme(args)
+	th, ok := LookupTheme(args, m.terminalDark)
 	if !ok {
 		m.transcript.addSystem(fmt.Sprintf("unknown theme %q\n\n%s", args, themeListMessage(m.theme.Name)))
 		m.relayout()

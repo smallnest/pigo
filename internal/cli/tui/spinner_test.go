@@ -74,6 +74,7 @@ func TestSpinnerPinOverridesVerb(t *testing.T) {
 		t.Errorf("after unpin, view %q should not show the pinned label", got)
 	}
 }
+
 // tokens stream and the effort stat is hidden with no thinking level.
 func TestSpinnerViewOmitsEmptyStats(t *testing.T) {
 	s := newSpinner(DefaultTheme())
@@ -109,6 +110,8 @@ func TestSpinnerAdvanceRerollsVerb(t *testing.T) {
 // the terminal height (relayout shrinks the transcript by the spinner row).
 func TestModelRunningShowsSpinnerRow(t *testing.T) {
 	m := apply(t, NewModel(Options{Model: "test-model"}), tea.WindowSizeMsg{Width: 60, Height: 10})
+	// Fill the transcript viewport so its last visible row is non-empty.
+	m.transcript.addUser(strings.Repeat("transcript line\n", 12))
 	m.running = true
 	m.spinner.begin(time.Now(), "medium")
 	m.relayout()
@@ -120,4 +123,29 @@ func TestModelRunningShowsSpinnerRow(t *testing.T) {
 	if !strings.Contains(stripANSI(view), m.spinner.verb+"…") {
 		t.Errorf("running view should contain the spinner verb, got:\n%s", stripANSI(view))
 	}
+	// The working spinner row is separated from both the transcript above and the
+	// composer below by a blank line.
+	lines := strings.Split(stripANSI(view), "\n")
+	for i, line := range lines {
+		if strings.Contains(line, m.spinner.verb+"…") {
+			if i == 0 || strings.TrimSpace(lines[i-1]) != "" {
+				t.Errorf("spinner row must be preceded by a blank line; previous=%q\n%s", func() string {
+					if i == 0 {
+						return ""
+					}
+					return lines[i-1]
+				}(), stripANSI(view))
+			}
+			if i+1 >= len(lines) || strings.TrimSpace(lines[i+1]) != "" {
+				t.Errorf("spinner row must be followed by a blank line; next=%q\n%s", func() string {
+					if i+1 >= len(lines) {
+						return ""
+					}
+					return lines[i+1]
+				}(), stripANSI(view))
+			}
+			return
+		}
+	}
+	t.Errorf("spinner row not found in running view:\n%s", stripANSI(view))
 }

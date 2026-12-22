@@ -36,6 +36,11 @@ type Model struct {
 	// themeConfigPath is where /theme persists the chosen theme name. Captured
 	// at construction so tests can point it at a temp file.
 	themeConfigPath string
+	// terminalDark records the terminal background reported by bubbletea, used
+	// to resolve the "auto" theme.
+	terminalDark bool
+	// picker is the interactive /theme chooser modal.
+	picker themePicker
 
 	// width and height track the terminal size reported by tea.WindowSizeMsg.
 	// They are zero until the first size message arrives; View degrades to a
@@ -199,7 +204,7 @@ func NewModel(opts Options) Model {
 	if err != nil {
 		cwd = ""
 	}
-	theme := ResolveTheme(opts.Theme)
+	theme := ResolveTheme(opts.Theme, true)
 	SetMarkdownDark(theme.Dark)
 	live := &cli.LiveConfig{
 		Model:         opts.Model,
@@ -221,6 +226,7 @@ func NewModel(opts Options) Model {
 		opts:            opts,
 		theme:           theme,
 		themeConfigPath: defaultThemeConfigPath(),
+		terminalDark:    true,
 		transcript:      newTranscript(theme),
 		input:           newInputWithTheme(theme),
 		cwd:             cwd,
@@ -284,10 +290,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.BackgroundColorMsg:
-		// The active theme owns the Markdown palette (its Dark flag picks
-		// glamour's dark or light style). Keep the renderer aligned and re-flow so
-		// finalized assistant blocks use the current palette. The reply is
-		// consumed by bubbletea, avoiding glamour's own OSC query leak.
+		// Record the terminal background for the "auto" theme, then keep the
+		// Markdown palette aligned with the active theme. The reply is consumed by
+		// bubbletea, avoiding glamour's own OSC query leak.
+		m.terminalDark = msg.IsDark()
+		if m.theme.Name == "auto" {
+			m.applyTheme(ResolveTheme("auto", m.terminalDark))
+			return m, nil
+		}
 		SetMarkdownDark(m.theme.Dark)
 		m.transcript.reflow()
 		return m, nil
@@ -658,6 +668,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // newline) to the input editor while idle. Keys are matched via KeyPressMsg
 // .String() so the mapping is terminal-independent.
 func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.picker.active {
+		return m.handleThemePickerKey(msg)
+	}
 	// While idle with the autocomplete popup open, the arrow / Tab / Esc keys
 	// drive the menu instead of the transcript or textarea (FR-15). Enter is left
 	// to the main switch below, which routes through submit → runSlash so the
@@ -1369,6 +1382,9 @@ func (m Model) View() tea.View {
 // with applySelection for display, and selectedText reuses it to extract the
 // copied text from the exact rows the user sees.
 func (m Model) renderContent() string {
+	if m.picker.active {
+		return m.renderThemePickerContent()
+	}
 	width := m.width
 	if width <= 0 {
 		width = 80
@@ -1404,6 +1420,9 @@ func (m Model) renderContent() string {
 	// sub-agent status panel, when any `task` sub-agents are live, renders on the
 	// rows just ABOVE the spinner: one line each, elapsed refreshed every tick.
 	if m.running {
+		// Leave one blank row between the transcript and the working area so the
+		// spinner line does not butt up against the last transcript row.
+		b.WriteByte('\n')
 		if panel := m.subagents.view(m.theme, width, time.Now()); panel != "" {
 			b.WriteString(panel)
 			b.WriteByte('\n')
@@ -1412,6 +1431,8 @@ func (m Model) renderContent() string {
 			b.WriteString(line)
 			b.WriteByte('\n')
 		}
+		// Keep the working area separated from the composer below as well.
+		b.WriteByte('\n')
 	}
 	// The autocomplete popup, when open, renders just above the input line as an
 	// overlay (it contributes no rows while idle, so the empty-shell layout is
@@ -1497,7 +1518,7 @@ func (m *Model) relayout() {
 	}
 	rows := m.height - 1 - m.input.Height() - m.menu.rows()
 	if m.running {
-		rows-- // the working spinner occupies the row just above the input
+		rows -= 3 // blank rows around + the working spinner row above the input
 		// The sub-agent panel reserves one status row per live sub-agent, plus the
 		// wrapped output lines of the expanded row (if any); an empty panel reserves
 		// nothing so the single-run layout is unchanged.
