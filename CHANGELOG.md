@@ -11,6 +11,27 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.16] - 2026-12-22
+
+### Added
+- **Prompt-cache friendly LLM requests**:
+  - Anthropic requests send the system prompt as a `cache_control` block and
+    place ephemeral cache breakpoints on the last tool and last message block.
+  - OpenAI Chat Completions and Responses requests carry `prompt_cache_key`
+    set to the session id, so every turn of a session hits the same cache node.
+- `agentcore.Usage` reports `CacheReadTokens` and `CacheWriteTokens`, parsed
+  from OpenAI `prompt_tokens_details.cached_tokens` (and DeepSeek
+  `prompt_cache_hit_tokens`), Anthropic `cache_read_input_tokens` /
+  `cache_creation_input_tokens`, and Responses `input_tokens_details.cached_tokens`.
+- Telemetry now exposes `input_tokens`, `cache_read_tokens`, and
+  `cache_write_tokens` in `TelemetrySummary`, the stream-json `telemetry`
+  envelope, and the `/status` telemetry block (`cache reads: read/input (%)`).
+
+### Changed
+- The current date is no longer embedded in the system prompt. It is delivered
+  as an ephemeral per-turn `<system-reminder>` so the cached system prefix
+  stays stable across days.
+
 ## [0.5.15] - 2026-12-22
 
 ### Fixed
@@ -315,7 +336,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.15...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.16...HEAD
+[0.5.16]: https://github.com/smallnest/pigo/compare/v0.5.15...v0.5.16
 [0.5.15]: https://github.com/smallnest/pigo/compare/v0.5.14...v0.5.15
 [0.5.14]: https://github.com/smallnest/pigo/compare/v0.5.13...v0.5.14
 [0.5.13]: https://github.com/smallnest/pigo/compare/v0.4.3...v0.5.13
