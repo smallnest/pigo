@@ -33,14 +33,17 @@ import (
 type Model struct {
 	opts  Options
 	theme Theme
-	// themeConfigPath is where /theme persists the chosen theme name. Captured
-	// at construction so tests can point it at a temp file.
-	themeConfigPath string
+	// configPath is the user config.toml path used by /theme and /config to
+	// persist choices. Captured at construction so tests can point it at a temp
+	// file.
+	configPath string
 	// terminalDark records the terminal background reported by bubbletea, used
 	// to resolve the "auto" theme.
 	terminalDark bool
 	// picker is the interactive /theme chooser modal.
 	picker themePicker
+	// configPicker is the interactive /config boolean-settings modal.
+	configPicker configPicker
 
 	// width and height track the terminal size reported by tea.WindowSizeMsg.
 	// They are zero until the first size message arrives; View degrades to a
@@ -222,24 +225,26 @@ func NewModel(opts Options) Model {
 		MaxOutputTokens: opts.MaxOutputTokens,
 		ServiceTier:     opts.ServiceTier,
 	}
+	transcript := newTranscript(theme)
+	transcript.showThinking = !opts.HideThinking
 	return Model{
-		opts:            opts,
-		theme:           theme,
-		themeConfigPath: defaultThemeConfigPath(),
-		terminalDark:    true,
-		transcript:      newTranscript(theme),
-		input:           newInputWithTheme(theme),
-		cwd:             cwd,
-		statusBar:       newStatusBar(theme, opts, cwd),
-		toolCards:       make(map[string]*toolCard),
-		slash:           newSlashRegistry(opts, live),
-		live:            live,
-		menu:            newSlashMenu(theme),
-		spinner:         newSpinner(theme),
-		pastes:          make(map[int]string),
-		images:          make(map[int]string),
-		statusEnabled:   programstatus.IsTerminal(os.Stdout),
-		recap:           newRecapState(opts.AutoRecap),
+		opts:          opts,
+		theme:         theme,
+		configPath:    defaultConfigPath(),
+		terminalDark:  true,
+		transcript:    transcript,
+		input:         newInputWithTheme(theme),
+		cwd:           cwd,
+		statusBar:     newStatusBar(theme, opts, cwd),
+		toolCards:     make(map[string]*toolCard),
+		slash:         newSlashRegistry(opts, live),
+		live:          live,
+		menu:          newSlashMenu(theme),
+		spinner:       newSpinner(theme),
+		pastes:        make(map[int]string),
+		images:        make(map[int]string),
+		statusEnabled: programstatus.IsTerminal(os.Stdout),
+		recap:         newRecapState(opts.AutoRecap),
 	}
 }
 
@@ -671,6 +676,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.picker.active {
 		return m.handleThemePickerKey(msg)
 	}
+	if m.configPicker.active {
+		return m.handleConfigPickerKey(msg)
+	}
 	// While idle with the autocomplete popup open, the arrow / Tab / Esc keys
 	// drive the menu instead of the transcript or textarea (FR-15). Enter is left
 	// to the main switch below, which routes through submit → runSlash so the
@@ -928,6 +936,11 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	// to config.toml — state a pure string→string Action closure cannot reach.
 	if line == "/theme" || strings.HasPrefix(line, "/theme ") {
 		return m.runThemeCommand(line)
+	}
+	// /config is intercepted before registry resolution: it reads/writes the
+	// user config.toml and applies live settings to the model.
+	if line == "/config" || strings.HasPrefix(line, "/config ") {
+		return m.runConfigCommand(line)
 	}
 	// /memory is intercepted before registry resolution (like /rebuild): it
 	// prints the persistent-memory + infinite-context report, reading the live
@@ -1384,6 +1397,9 @@ func (m Model) View() tea.View {
 func (m Model) renderContent() string {
 	if m.picker.active {
 		return m.renderThemePickerContent()
+	}
+	if m.configPicker.active {
+		return m.renderConfigPickerContent()
 	}
 	width := m.width
 	if width <= 0 {

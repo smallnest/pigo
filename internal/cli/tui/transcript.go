@@ -88,8 +88,9 @@ type activityBlock struct {
 // the assistant block currently receiving streaming deltas, or -1 when no turn
 // is streaming.
 type transcript struct {
-	vp    viewport.Model
-	theme Theme
+	vp           viewport.Model
+	theme        Theme
+	showThinking bool
 
 	// totalWidth is the full width the transcript may occupy (terminal columns
 	// minus any chrome the model reserves). width (below) is the content width
@@ -125,6 +126,7 @@ func newTranscript(theme Theme) transcript {
 	return transcript{
 		vp:              vp,
 		theme:           theme,
+		showThinking:    true,
 		activeAssistant: -1,
 		activeActivity:  -1,
 	}
@@ -172,6 +174,17 @@ func (t *transcript) addSystem(text string) {
 // reflow untouched.
 func (t *transcript) addBanner(text string) {
 	t.blocks = append(t.blocks, transcriptBlock{role: roleBanner, text: text})
+	t.reflow()
+}
+
+// setShowThinking controls whether thinking/thought blocks are rendered,
+// invalidating cached renders and re-flowing existing turns.
+func (t *transcript) setShowThinking(show bool) {
+	if t.showThinking == show {
+		return
+	}
+	t.showThinking = show
+	t.invalidateAll()
 	t.reflow()
 }
 
@@ -705,6 +718,9 @@ func (t transcript) renderBlock(blk transcriptBlock, streaming bool) string {
 		icon, iconStyle, bodyStyle := t.systemMarker(blk.text)
 		return t.renderMarked(icon, iconStyle, bodyStyle, blk.text, false)
 	case roleThought:
+		if !t.showThinking {
+			return ""
+		}
 		return t.renderThought(blk)
 	default:
 		text := blk.displayText()
@@ -716,7 +732,7 @@ func (t transcript) renderBlock(blk transcriptBlock, streaming bool) string {
 }
 
 func (t transcript) renderActivity(activity *activityBlock) string {
-	summary := activitySummary(activity)
+	summary := activitySummary(activity, t.showThinking)
 	if summary == "" {
 		return ""
 	}
@@ -724,18 +740,18 @@ func (t transcript) renderActivity(activity *activityBlock) string {
 		return t.renderMarked("✻", t.theme.Spinner, t.theme.System, summary, false)
 	}
 	parts := []string{t.renderMarked("✻", t.theme.Spinner, t.theme.System, summary, false)}
-	if strings.TrimSpace(activity.thought) != "" {
+	if t.showThinking && strings.TrimSpace(activity.thought) != "" {
 		parts = append(parts, t.renderMarked(" ", t.theme.Spinner, t.theme.System, activity.thought, false))
 	}
 	for _, card := range activity.tools {
 		parts = append(parts, card.render(t.theme, t.width))
 	}
-	return strings.Join(parts, "\n")
+	return strings.Join(parts, "\n\n")
 }
 
-func activitySummary(activity *activityBlock) string {
+func activitySummary(activity *activityBlock, showThinking bool) string {
 	var parts []string
-	if activity.thought != "" {
+	if showThinking && activity.thought != "" {
 		parts = append(parts, "Thought for "+formatThoughtDuration(activity.duration))
 	}
 	shells := 0

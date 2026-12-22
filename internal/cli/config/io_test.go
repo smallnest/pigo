@@ -130,3 +130,127 @@ func TestUpdateTheme_RejectsMalformedConfig(t *testing.T) {
 		t.Fatalf("malformed config was modified: %q", data)
 	}
 }
+
+func TestUpdateBool_TopLevelAndPreservesContent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	original := "# keep\nmodel = \"m\"\nno_tools = false\n\n[recap]\nenabled = true\n"
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateBool(path, "no_tools", true); err != nil {
+		t.Fatalf("UpdateBool: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if !strings.Contains(got, "# keep") || !strings.Contains(got, "no_tools = true") || strings.Contains(got, "no_tools = false") {
+		t.Errorf("top-level update wrong:\n%s", got)
+	}
+	cfg, err := LoadFileConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.NoTools || cfg.Model != "m" || !cfg.Recap.IsEnabled() {
+		t.Errorf("parsed cfg = %+v", cfg)
+	}
+}
+
+func TestUpdateBool_ReplacesNestedTableKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	original := "[recap]\nenabled = true # keep me\n\n[memory]\nenabled = true\n"
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateBool(path, "recap.enabled", false); err != nil {
+		t.Fatalf("UpdateBool: %v", err)
+	}
+	cfg, err := LoadFileConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Recap.IsEnabled() {
+		t.Error("recap.enabled should now be false")
+	}
+	if got := cfg.Memory.Resolve().Enabled; !got {
+		t.Error("memory.enabled should stay true")
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "[memory]") {
+		t.Errorf("unrelated table lost:\n%s", data)
+	}
+}
+
+func TestUpdateBool_InsertsMissingKeyAndTable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("model = \"m\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateBool(path, "memory.cc_index", true); err != nil {
+		t.Fatalf("UpdateBool: %v", err)
+	}
+	cfg, err := LoadFileConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Memory.CCIndex {
+		t.Error("memory.cc_index should be true")
+	}
+
+	// Insert another key into the now-existing table.
+	if err := UpdateBool(path, "memory.reconcile_on_search", false); err != nil {
+		t.Fatalf("UpdateBool second: %v", err)
+	}
+	cfg, err = LoadFileConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Memory.Resolve().ReconcileOnSearch {
+		t.Error("memory.reconcile_on_search should be false")
+	}
+	if cfg.Memory.Resolve().Enabled != DefaultMemoryEnabled {
+		t.Error("memory.enabled default should be unchanged")
+	}
+}
+
+func TestUpdateBool_MissingFileCreates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := UpdateBool(path, "dream.enabled", false); err != nil {
+		t.Fatalf("UpdateBool: %v", err)
+	}
+	data, _ := os.ReadFile(path)
+	if string(data) != "[dream]\nenabled = false\n" {
+		t.Errorf("created config = %q", data)
+	}
+	if err := UpdateBool(path, "bad key", true); err == nil {
+		t.Error("invalid key should fail")
+	}
+}
+
+func TestUpdateBool_RejectsMalformed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	original := "model = = =\n"
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateBool(path, "no_tools", true); err == nil {
+		t.Fatal("malformed config should be rejected")
+	}
+	data, _ := os.ReadFile(path)
+	if string(data) != original {
+		t.Error("malformed config was modified")
+	}
+}
+
+func TestShowThinkingDefault(t *testing.T) {
+	var cfg FileConfig
+	if !cfg.IsShowThinking() {
+		t.Error("absent show_thinking should default to true")
+	}
+	f := false
+	cfg.ShowThinking = &f
+	if cfg.IsShowThinking() {
+		t.Error("explicit show_thinking=false should be false")
+	}
+}

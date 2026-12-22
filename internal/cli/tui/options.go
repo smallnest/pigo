@@ -74,4 +74,8 @@ type Options struct {
 	// light-colorblind|dark-ansi|light-ansi. cmd/pigo sets it from --theme or
 	// config.toml; empty or unknown falls back to auto.
 	Theme string
+
+	// HideThinking suppresses model thinking/reasoning blocks in the transcript.
+	// cmd/pigo sets it to !config.show_thinking (default false = show).
+	HideThinking bool
 }

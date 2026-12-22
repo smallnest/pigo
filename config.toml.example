@@ -53,6 +53,13 @@ output_format = "text"
 # Switch at runtime with /theme; the choice is saved here.
 # theme = "auto"
 
+# Boolean options such as no_tools, no_skills, approve, show_thinking, [recap]
+# enabled, [memory] enabled and [dream] enabled can be toggled at runtime with
+# /config and are persisted back to this file.
+# show_thinking controls whether model reasoning/thought blocks are shown in
+# the TUI transcript (default true).
+# show_thinking = true
+
 # Trust the working directory for this run: skip the first-launch trust prompt.
 approve = false
 

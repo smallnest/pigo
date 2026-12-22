@@ -183,6 +183,9 @@ type cliOptions struct {
 	// light-colorblind|dark-ansi|light-ansi). Precedence: --theme > config.toml
 	// > auto.
 	theme string
+	// showThinking controls whether the TUI transcript renders model
+	// thinking/reasoning blocks; config.toml show_thinking (default true).
+	showThinking bool
 	// allowedTools and disallowedTools are the --allowed-tools/--disallowed-tools
 	// values: the tool-level admission boundary for the run, filling the gap
 	// between "all tools" and --no-tools. Each is repeatable and each value may be
@@ -323,7 +326,7 @@ func main() {
 
 	// Automatic TUI recap is on by default even when config.toml is absent or
 	// malformed (a parse warning must not silently turn it off).
-	opts := cliOptions{autoRecap: true}
+	opts := cliOptions{autoRecap: true, showThinking: true}
 	flag.StringVarP(&opts.prompt, "print", "p", "", "prompt to run in headless print mode")
 	flag.StringVarP(&opts.model, "model", "m", "openrouter/free", "model id to run against (a well-known model name like claude-opus-4-8 or deepseek-chat auto-selects its provider when --provider/--protocol/--base-url are unset)")
 	flag.StringVarP(&opts.baseURL, "base-url", "u", "", "override provider base URL (e.g. local Ollama)")
@@ -514,6 +517,7 @@ func applyFileConfig(opts *cliOptions, cfg config.FileConfig, changed func(strin
 	// [recap] also has no CLI flag. An absent table or key defaults to on;
 	// enabled = false disables only automatic TUI recaps.
 	opts.autoRecap = cfg.Recap.IsEnabled()
+	opts.showThinking = cfg.IsShowThinking()
 }
 
 // applyProviderProfile overlays a named provider profile after the legacy flat
@@ -905,6 +909,7 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 				NoPromptTemplates: opts.noPromptTemplates,
 				AutoRecap:         opts.autoRecap,
 				Theme:             opts.theme,
+				HideThinking:      !opts.showThinking,
 			}); err != nil {
 				fmt.Fprintf(errOut, "pigo: %v\n", err)
 				return 1

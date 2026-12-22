@@ -48,7 +48,10 @@ type FileConfig struct {
 	OutputFormat  string                      `toml:"output_format"`
 	// Theme selects the interactive TUI palette (default|dark|light|
 	// high-contrast). Empty means the built-in default.
-	Theme        string `toml:"theme"`
+	Theme string `toml:"theme"`
+	// ShowThinking controls whether model thinking/reasoning blocks are shown
+	// in the TUI transcript. Absent means true.
+	ShowThinking *bool  `toml:"show_thinking"`
 	NoTools      bool   `toml:"no_tools"`
 	NoSkills     bool   `toml:"no_skills"`
 	Approve      bool   `toml:"approve"`
@@ -176,6 +179,12 @@ type RecapConfig struct {
 // defaults to true.
 func (c RecapConfig) IsEnabled() bool {
 	return c.Enabled == nil || *c.Enabled
+}
+
+// IsShowThinking reports whether thinking/reasoning blocks should be displayed.
+// An absent value defaults to true.
+func (c FileConfig) IsShowThinking() bool {
+	return c.ShowThinking == nil || *c.ShowThinking
 }
 
 // FileConfigPath returns the path to the user config file:

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -131,5 +132,109 @@ func setTopLevelTOMLKey(content, key, assignment string) string {
 		copy(lines[insertAt+1:], lines[insertAt:])
 		lines[insertAt] = assignment
 	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// UpdateBool sets a boolean setting in config.toml. keyPath is a dot-separated
+// path whose last segment is the key and the preceding segments name the TOML
+// table, e.g. "no_tools", "recap.enabled", "memory.reconcile_on_search". The
+// file is edited in place so comments, ordering and unrelated keys survive; a
+// missing file or table is created. Malformed existing TOML is rejected rather
+// than overwritten.
+func UpdateBool(path, keyPath string, value bool) error {
+	if path == "" {
+		return fmt.Errorf("config path is empty")
+	}
+	parts := strings.Split(strings.TrimSpace(keyPath), ".")
+	for _, part := range parts {
+		if !validTOMLKeyPart(part) {
+			return fmt.Errorf("invalid config key %q", keyPath)
+		}
+	}
+	key := parts[len(parts)-1]
+	section := parts[:len(parts)-1]
+	assignment := key + " = " + strconv.FormatBool(value)
+
+	existing, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			content := assignment + "\n"
+			if len(section) > 0 {
+				content = "[" + strings.Join(section, ".") + "]\n" + assignment + "\n"
+			}
+			return WriteFile(path, []byte(content))
+		}
+		return fmt.Errorf("read config %s: %w", path, err)
+	}
+	if _, _, err := DecodeFileConfig(existing); err != nil {
+		return fmt.Errorf("parse config %s: %w", path, err)
+	}
+	updated := setTOMLKey(string(existing), section, key, assignment)
+	if _, _, err := DecodeFileConfig([]byte(updated)); err != nil {
+		return fmt.Errorf("updated config %s is invalid: %w", path, err)
+	}
+	return WriteFile(path, []byte(updated))
+}
+
+func validTOMLKeyPart(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func setTOMLKey(content string, section []string, key, assignment string) string {
+	if len(section) == 0 {
+		return setTopLevelTOMLKey(content, key, assignment)
+	}
+	header := "[" + strings.Join(section, ".") + "]"
+	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
+	if content == "" {
+		lines = nil
+	}
+	headerIdx := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == header {
+			headerIdx = i
+			break
+		}
+	}
+	if headerIdx < 0 {
+		if len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) != "" {
+			lines = append(lines, "")
+		}
+		lines = append(lines, header, assignment)
+		return strings.Join(lines, "\n") + "\n"
+	}
+	end := len(lines)
+	for i := headerIdx + 1; i < len(lines); i++ {
+		if tomlTableHeader.MatchString(lines[i]) {
+			end = i
+			break
+		}
+	}
+	lastKeyLine := headerIdx
+	for i := headerIdx + 1; i < end; i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		eq := strings.IndexByte(trimmed, '=')
+		if eq > 0 && strings.TrimSpace(trimmed[:eq]) == key {
+			lines[i] = assignment
+			return strings.Join(lines, "\n") + "\n"
+		}
+		lastKeyLine = i
+	}
+	insertAt := lastKeyLine + 1
+	lines = append(lines, "")
+	copy(lines[insertAt+1:], lines[insertAt:])
+	lines[insertAt] = assignment
 	return strings.Join(lines, "\n") + "\n"
 }

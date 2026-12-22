@@ -63,6 +63,12 @@ func newSlashRegistry(opts Options, live *cli.LiveConfig) *runtime.SlashRegistry
 		Description:  "choose the text style that looks best with your terminal",
 		Action:       func(string) string { return "" },
 	})
+	reg.AddBuiltin(runtime.SlashCommand{
+		Name:         "config",
+		ArgumentHint: "[key] [on|off]",
+		Description:  "view or change boolean options in config.toml",
+		Action:       func(string) string { return "" },
+	})
 	return reg
 }
 

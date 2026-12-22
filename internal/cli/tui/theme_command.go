@@ -9,8 +9,8 @@ import (
 	"github.com/smallnest/pigo/internal/cli/config"
 )
 
-// defaultThemeConfigPath resolves the user config file used to persist /theme.
-func defaultThemeConfigPath() string {
+// defaultConfigPath resolves the user config file used by /theme and /config.
+func defaultConfigPath() string {
 	return config.FileConfigPath()
 }
 
@@ -58,8 +58,8 @@ func (m Model) runThemeCommand(line string) (tea.Model, tea.Cmd) {
 	notice := fmt.Sprintf("theme switched to %s", th.Name)
 	if err := m.saveTheme(th.Name); err != nil {
 		notice += fmt.Sprintf(" (not saved: %v)", err)
-	} else if m.themeConfigPath != "" {
-		notice += fmt.Sprintf(" (saved to %s)", m.themeConfigPath)
+	} else if m.configPath != "" {
+		notice += fmt.Sprintf(" (saved to %s)", m.configPath)
 	}
 	m.transcript.addSystem(notice)
 	m.relayout()
@@ -84,10 +84,7 @@ func (m *Model) applyTheme(th Theme) {
 }
 
 func (m Model) saveTheme(name string) error {
-	path := m.themeConfigPath
-	if path == "" {
-		path = defaultThemeConfigPath()
-	}
+	path := m.userConfigPath()
 	if path == "" {
 		return fmt.Errorf("cannot resolve config.toml path")
 	}

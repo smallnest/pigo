@@ -646,3 +646,38 @@ func TestModelScrollbarDrag(t *testing.T) {
 		t.Error("press off the scrollbar column should not start dragging")
 	}
 }
+
+// TestTranscriptActivityPartsSeparatedByBlankLines verifies expanded activity
+// sections (summary, thought, tool cards) read as separate paragraphs with a
+// blank line between them, rather than butting up against each other.
+func TestTranscriptActivityPartsSeparatedByBlankLines(t *testing.T) {
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(80, 40)
+	tr.startActivity()
+	tr.addToolCard(&toolCard{name: "bash", input: map[string]any{"command": "pwd"}, response: []respNode{{text: "/tmp"}}, state: cardSuccess})
+	tr.addToolCard(&toolCard{name: "bash", input: map[string]any{"command": "ls"}, response: []respNode{{text: "a.go"}}, state: cardSuccess})
+	tr.finalizeActivity(2*time.Second, "inspect the response")
+
+	lines := strings.Split(stripANSI(tr.renderAll()), "\n")
+	find := func(sub string) int {
+		for i, line := range lines {
+			if strings.Contains(line, sub) {
+				return i
+			}
+		}
+		t.Fatalf("rendered transcript missing %q:\n%s", sub, strings.Join(lines, "\n"))
+		return -1
+	}
+	summary := find("Thought for 2s")
+	thought := find("inspect the response")
+	first := find("bash(pwd)")
+	second := find("bash(ls)")
+	for _, pos := range []int{thought, first, second} {
+		if pos == 0 || strings.TrimSpace(lines[pos-1]) != "" {
+			t.Errorf("expected a blank line before line %d (%q):\n%s", pos, lines[pos], strings.Join(lines, "\n"))
+		}
+	}
+	if !(summary < thought && thought < first && first < second) {
+		t.Errorf("unexpected ordering summary=%d thought=%d first=%d second=%d", summary, thought, first, second)
+	}
+}

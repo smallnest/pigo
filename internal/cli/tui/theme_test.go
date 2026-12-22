@@ -179,7 +179,7 @@ func TestNewModelUsesConfiguredTheme(t *testing.T) {
 
 func TestSlashThemeOpensPicker(t *testing.T) {
 	m := NewModel(Options{})
-	m.themeConfigPath = filepath.Join(t.TempDir(), "config.toml")
+	m.configPath = filepath.Join(t.TempDir(), "config.toml")
 	m = apply(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
 	next, _ := m.runSlash("/theme")
 	got := next.(Model)
@@ -206,14 +206,14 @@ func TestSlashThemeOpensPicker(t *testing.T) {
 			t.Errorf("picker view missing %q:\n%s", want, view)
 		}
 	}
-	if _, err := os.Stat(m.themeConfigPath); !os.IsNotExist(err) {
+	if _, err := os.Stat(m.configPath); !os.IsNotExist(err) {
 		t.Errorf("opening picker should not write config, stat err = %v", err)
 	}
 }
 
 func TestSlashThemeUnknownLeavesThemeUnchanged(t *testing.T) {
 	m := NewModel(Options{})
-	m.themeConfigPath = filepath.Join(t.TempDir(), "config.toml")
+	m.configPath = filepath.Join(t.TempDir(), "config.toml")
 	next, _ := m.runSlash("/theme bogus")
 	got := next.(Model)
 	if got.theme.Name != "auto" {
@@ -223,7 +223,7 @@ func TestSlashThemeUnknownLeavesThemeUnchanged(t *testing.T) {
 	if !strings.Contains(joined, `unknown theme "bogus"`) {
 		t.Errorf("expected unknown-theme notice, got:\n%s", joined)
 	}
-	if _, err := os.Stat(m.themeConfigPath); !os.IsNotExist(err) {
+	if _, err := os.Stat(m.configPath); !os.IsNotExist(err) {
 		t.Errorf("invalid theme should not write config, stat err = %v", err)
 	}
 }
@@ -231,7 +231,7 @@ func TestSlashThemeUnknownLeavesThemeUnchanged(t *testing.T) {
 func TestSlashThemeSwitchesRepaintsAndPersists(t *testing.T) {
 	m := NewModel(Options{Model: "test-model"})
 	cfgPath := filepath.Join(t.TempDir(), "config.toml")
-	m.themeConfigPath = cfgPath
+	m.configPath = cfgPath
 	m = apply(t, m, tea.WindowSizeMsg{Width: 80, Height: 20})
 	m.transcript.addBanner(renderBanner(m.theme, m.opts, m.cwd))
 	m.transcript.addUser("hello")
@@ -278,7 +278,7 @@ func TestSlashThemeSwitchesRepaintsAndPersists(t *testing.T) {
 func TestThemePickerNavigationLivePreviewConfirm(t *testing.T) {
 	m := NewModel(Options{})
 	cfgPath := filepath.Join(t.TempDir(), "config.toml")
-	m.themeConfigPath = cfgPath
+	m.configPath = cfgPath
 	m = apply(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
 	next, _ := m.runSlash("/theme")
 	m = next.(Model)
@@ -320,7 +320,7 @@ func TestThemePickerNavigationLivePreviewConfirm(t *testing.T) {
 func TestThemePickerEscRevertsAndDoesNotPersist(t *testing.T) {
 	m := NewModel(Options{Theme: "dark"})
 	cfgPath := filepath.Join(t.TempDir(), "config.toml")
-	m.themeConfigPath = cfgPath
+	m.configPath = cfgPath
 	m = apply(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
 	next, _ := m.runSlash("/theme")
 	m = next.(Model)
