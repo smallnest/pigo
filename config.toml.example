@@ -48,6 +48,31 @@ model = "claude-opus-4-8"
 # Output format: text | stream-json
 output_format = "text"
 
+# Interactive TUI color theme: auto | dark | light | dark-colorblind |
+# light-colorblind | dark-ansi | light-ansi
+# Switch at runtime with /theme; the choice is saved here.
+# theme = "auto"
+
+# Boolean options such as no_tools, no_skills, approve, show_thinking,
+# show_tool_calls, predict_prompt, [recap] enabled, [memory] enabled and
+# [dream] enabled can be toggled at runtime with /config and are persisted back
+# to this file.
+# show_thinking controls whether model reasoning/thought blocks are shown in
+# the TUI transcript (default true).
+# show_thinking = true
+# show_tool_calls controls whether tool-call cards and tool activity are shown
+# in the TUI transcript (default true).
+# show_tool_calls = true
+# predict_prompt prefills the input with a predicted next prompt after each
+# completed response (default false).
+# predict_prompt = false
+
+# Optional external TUI statusline command. It receives Claude Code-compatible
+# JSON on stdin and its stdout (up to 6 lines) replaces the built-in bar.
+# [status_line]
+# type = "command"
+# command = "~/.local/bin/pigo-statusline"
+
 # Trust the working directory for this run: skip the first-launch trust prompt.
 approve = false
 

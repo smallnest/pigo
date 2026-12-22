@@ -42,6 +42,13 @@ type statusBar struct {
 	// window is the context-window size from telemetry. 0 means unknown.
 	window int
 
+	// contextUtil is the unrounded context utilization percentage (0..100) and
+	// the token totals behind it, exposed to an external statusline command.
+	contextUtil      float64
+	inputTokens      int
+	cacheReadTokens  int
+	cacheWriteTokens int
+
 	// task is the current activity text. The statusline layout has no slot for
 	// it, so it is retained only so callers can keep setting it.
 	task string
@@ -73,20 +80,26 @@ func (s *statusBar) SetThinking(level string) { s.thinking = level }
 // SetTelemetry updates the context-usage percentage from a telemetry event.
 // A zero/unknown window (ContextWindow == 0) leaves the segment hidden.
 func (s *statusBar) SetTelemetry(ev telemetryEventView) {
+	s.inputTokens = ev.inputTokens
+	s.cacheReadTokens = ev.cacheReadTokens
+	s.cacheWriteTokens = ev.cacheWriteTokens
 	if ev.window <= 0 {
 		s.contextPct = -1
 		s.tokens = 0
 		s.window = 0
+		s.contextUtil = 0
 		return
 	}
-	pct := int(ev.util*100 + 0.5)
-	if pct < 0 {
-		pct = 0
+	utilPct := ev.util * 100
+	if utilPct < 0 {
+		utilPct = 0
 	}
-	if pct > 100 {
-		pct = 100
+	if utilPct > 100 {
+		utilPct = 100
 	}
+	pct := int(utilPct + 0.5)
 	s.contextPct = pct
+	s.contextUtil = utilPct
 	s.window = ev.window
 	if ev.tokens > 0 {
 		s.tokens = ev.tokens
@@ -100,9 +113,12 @@ func (s *statusBar) SetTask(task string) { s.task = task }
 // status bar needs, so the caller (model.go) adapts the event rather than this
 // file depending on agentcore directly for a two-field read.
 type telemetryEventView struct {
-	util   float64
-	window int
-	tokens int
+	util             float64
+	window           int
+	tokens           int
+	inputTokens      int
+	cacheReadTokens  int
+	cacheWriteTokens int
 }
 
 // Glyphs mirror pigo-statusline's unicode symbol set.
@@ -116,19 +132,28 @@ const (
 	sbEllipsis     = "…"
 )
 
-// Palette mirrors pigo-statusline's default "dark" theme.
-var (
-	sbDirBg, sbDirFg         = rgb(0x8b, 0x45, 0x13), rgb(0xff, 0xff, 0xff)
-	sbGitBg, sbGitFg         = rgb(0x40, 0x40, 0x40), rgb(0xff, 0xff, 0xff)
-	sbModelBg, sbModelFg     = rgb(0x2d, 0x2d, 0x2d), rgb(0xff, 0xff, 0xff)
-	sbCtxBg, sbCtxFg         = rgb(0x4a, 0x55, 0x68), rgb(0xcb, 0xd5, 0xe0)
-	sbCtxWarnBg, sbCtxWarnFg = rgb(0x92, 0x40, 0x0e), rgb(0xfb, 0xbf, 0x24)
-	sbCtxCritBg, sbCtxCritFg = rgb(0x99, 0x1b, 0x1b), rgb(0xfc, 0xa5, 0xa5)
-)
+// statusPalette is one theme's powerline ribbon colors. DefaultTheme matches
+// pigo-statusline's default "dark" theme; other built-in themes carry their own
+// palette so the bar stays readable on light and high-contrast terminals.
+type statusPalette struct {
+	dirBg, dirFg         sbRGB
+	gitBg, gitFg         sbRGB
+	modelBg, modelFg     sbRGB
+	ctxBg, ctxFg         sbRGB
+	ctxWarnBg, ctxWarnFg sbRGB
+	ctxCritBg, ctxCritFg sbRGB
+}
 
 type sbRGB struct{ r, g, b uint8 }
 
 func rgb(r, g, b uint8) sbRGB { return sbRGB{r: r, g: g, b: b} }
+
+func (s statusBar) palette() statusPalette {
+	if s.theme.status == (statusPalette{}) {
+		return defaultStatusPalette
+	}
+	return s.theme.status
+}
 
 // Truncation priority: higher survives longer when the terminal is too narrow.
 const (
@@ -185,22 +210,23 @@ func (s statusBar) Render(width int) string {
 
 // segments builds the visible ribbon segments in display order.
 func (s statusBar) segments(compact bool) []segment {
+	p := s.palette()
 	var segs []segment
 	if s.cwd != "" {
-		segs = append(segs, segment{text: sbDirText(s.cwd), fg: sbDirFg, bg: sbDirBg, priority: prioCwd})
+		segs = append(segs, segment{text: sbDirText(s.cwd), fg: p.dirFg, bg: p.dirBg, priority: prioCwd})
 	}
 	if s.git.ok && s.git.branch != "" {
 		text := sbGlyphBranch + " " + s.git.branch
 		if s.git.dirty > 0 {
 			text += " " + sbGlyphDirty
 		}
-		segs = append(segs, segment{text: text, fg: sbGitFg, bg: sbGitBg, priority: prioGit})
+		segs = append(segs, segment{text: text, fg: p.gitFg, bg: p.gitBg, priority: prioGit})
 	}
 	if s.model != "" {
-		segs = append(segs, segment{text: sbGlyphModel + " " + s.model, fg: sbModelFg, bg: sbModelBg, priority: prioModel})
+		segs = append(segs, segment{text: sbGlyphModel + " " + s.model, fg: p.modelFg, bg: p.modelBg, priority: prioModel})
 	}
 	if s.contextPct >= 0 {
-		fg, bg := s.contextColors()
+		fg, bg := s.contextColors(p)
 		text := sbGlyphContext + " " + sbBar(s.contextPct, 8, fg, bg)
 		text += fmt.Sprintf(" \x1b[1m%d%%\x1b[22m", s.contextPct)
 		if !compact && s.window > 0 && s.tokens > 0 {
@@ -214,14 +240,14 @@ func (s statusBar) segments(compact bool) []segment {
 	return segs
 }
 
-func (s statusBar) contextColors() (fg, bg sbRGB) {
+func (s statusBar) contextColors(p statusPalette) (fg, bg sbRGB) {
 	switch {
 	case s.contextPct >= 90:
-		return sbCtxCritFg, sbCtxCritBg
+		return p.ctxCritFg, p.ctxCritBg
 	case s.contextPct >= 75:
-		return sbCtxWarnFg, sbCtxWarnBg
+		return p.ctxWarnFg, p.ctxWarnBg
 	default:
-		return sbCtxFg, sbCtxBg
+		return p.ctxFg, p.ctxBg
 	}
 }
 

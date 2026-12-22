@@ -88,8 +88,10 @@ type activityBlock struct {
 // the assistant block currently receiving streaming deltas, or -1 when no turn
 // is streaming.
 type transcript struct {
-	vp    viewport.Model
-	theme Theme
+	vp           viewport.Model
+	theme        Theme
+	showThinking bool
+	showTools    bool
 
 	// totalWidth is the full width the transcript may occupy (terminal columns
 	// minus any chrome the model reserves). width (below) is the content width
@@ -125,6 +127,8 @@ func newTranscript(theme Theme) transcript {
 	return transcript{
 		vp:              vp,
 		theme:           theme,
+		showThinking:    true,
+		showTools:       true,
 		activeAssistant: -1,
 		activeActivity:  -1,
 	}
@@ -173,6 +177,55 @@ func (t *transcript) addSystem(text string) {
 func (t *transcript) addBanner(text string) {
 	t.blocks = append(t.blocks, transcriptBlock{role: roleBanner, text: text})
 	t.reflow()
+}
+
+// setShowThinking controls whether thinking/thought blocks are rendered,
+// invalidating cached renders and re-flowing existing turns.
+func (t *transcript) setShowThinking(show bool) {
+	if t.showThinking == show {
+		return
+	}
+	t.showThinking = show
+	t.invalidateAll()
+	t.reflow()
+}
+
+// setShowTools controls whether tool-call cards and tool activity are rendered,
+// invalidating cached renders and re-flowing existing turns.
+func (t *transcript) setShowTools(show bool) {
+	if t.showTools == show {
+		return
+	}
+	t.showTools = show
+	t.invalidateAll()
+	t.reflow()
+}
+
+// setTheme swaps the transcript's palette, invalidates every cached render, and
+// re-flows so existing turns (including finalized Markdown) repaint immediately.
+func (t *transcript) setTheme(theme Theme) {
+	t.theme = theme
+	t.invalidateAll()
+	t.reflow()
+}
+
+// invalidateAll drops cached renderings for every block; callers re-flow.
+func (t *transcript) invalidateAll() {
+	for i := range t.blocks {
+		t.blocks[i].invalidateRender()
+	}
+}
+
+// replaceBanner updates the startup splash text (for example after a theme
+// change) and invalidates its cached render without re-flowing on its own.
+func (t *transcript) replaceBanner(text string) {
+	for i := range t.blocks {
+		if t.blocks[i].role == roleBanner {
+			t.blocks[i].text = text
+			t.blocks[i].invalidateRender()
+			return
+		}
+	}
 }
 
 // addToolCard appends a rich tool-call card (#389) as an ordered block so it
@@ -663,7 +716,10 @@ func (t *transcript) renderBlockCached(index int) string {
 // turn-end render); the still-streaming block (streaming==true) stays plain text
 // because Markdown can only be laid out once the whole block is known.
 func (t transcript) renderBlock(blk transcriptBlock, streaming bool) string {
-	if blk.role == roleTool && blk.card != nil {
+	if blk.role == roleTool {
+		if !t.showTools || blk.card == nil {
+			return ""
+		}
 		return blk.card.render(t.theme, t.width)
 	}
 	if blk.role == roleActivity && blk.activity != nil {
@@ -678,6 +734,9 @@ func (t transcript) renderBlock(blk transcriptBlock, streaming bool) string {
 		icon, iconStyle, bodyStyle := t.systemMarker(blk.text)
 		return t.renderMarked(icon, iconStyle, bodyStyle, blk.text, false)
 	case roleThought:
+		if !t.showThinking {
+			return ""
+		}
 		return t.renderThought(blk)
 	default:
 		text := blk.displayText()
@@ -689,7 +748,7 @@ func (t transcript) renderBlock(blk transcriptBlock, streaming bool) string {
 }
 
 func (t transcript) renderActivity(activity *activityBlock) string {
-	summary := activitySummary(activity)
+	summary := activitySummary(activity, t.showThinking, t.showTools)
 	if summary == "" {
 		return ""
 	}
@@ -697,34 +756,38 @@ func (t transcript) renderActivity(activity *activityBlock) string {
 		return t.renderMarked("✻", t.theme.Spinner, t.theme.System, summary, false)
 	}
 	parts := []string{t.renderMarked("✻", t.theme.Spinner, t.theme.System, summary, false)}
-	if strings.TrimSpace(activity.thought) != "" {
+	if t.showThinking && strings.TrimSpace(activity.thought) != "" {
 		parts = append(parts, t.renderMarked(" ", t.theme.Spinner, t.theme.System, activity.thought, false))
 	}
-	for _, card := range activity.tools {
-		parts = append(parts, card.render(t.theme, t.width))
-	}
-	return strings.Join(parts, "\n")
-}
-
-func activitySummary(activity *activityBlock) string {
-	var parts []string
-	if activity.thought != "" {
-		parts = append(parts, "Thought for "+formatThoughtDuration(activity.duration))
-	}
-	shells := 0
-	other := 0
-	for _, card := range activity.tools {
-		if isShellTool(card.name) {
-			shells++
-		} else {
-			other++
+	if t.showTools {
+		for _, card := range activity.tools {
+			parts = append(parts, card.render(t.theme, t.width))
 		}
 	}
-	if shells > 0 {
-		parts = append(parts, fmt.Sprintf("ran %d shell command%s", shells, pluralSuffix(shells)))
+	return strings.Join(parts, "\n\n")
+}
+
+func activitySummary(activity *activityBlock, showThinking, showTools bool) string {
+	var parts []string
+	if showThinking && activity.thought != "" {
+		parts = append(parts, "Thought for "+formatThoughtDuration(activity.duration))
 	}
-	if other > 0 {
-		parts = append(parts, fmt.Sprintf("ran %d tool%s", other, pluralSuffix(other)))
+	if showTools {
+		shells := 0
+		other := 0
+		for _, card := range activity.tools {
+			if isShellTool(card.name) {
+				shells++
+			} else {
+				other++
+			}
+		}
+		if shells > 0 {
+			parts = append(parts, fmt.Sprintf("ran %d shell command%s", shells, pluralSuffix(shells)))
+		}
+		if other > 0 {
+			parts = append(parts, fmt.Sprintf("ran %d tool%s", other, pluralSuffix(other)))
+		}
 	}
 	if len(parts) == 0 {
 		return ""

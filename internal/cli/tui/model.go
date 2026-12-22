@@ -33,6 +33,17 @@ import (
 type Model struct {
 	opts  Options
 	theme Theme
+	// configPath is the user config.toml path used by /theme and /config to
+	// persist choices. Captured at construction so tests can point it at a temp
+	// file.
+	configPath string
+	// terminalDark records the terminal background reported by bubbletea, used
+	// to resolve the "auto" theme.
+	terminalDark bool
+	// picker is the interactive /theme chooser modal.
+	picker themePicker
+	// configPicker is the interactive /config boolean-settings modal.
+	configPicker configPicker
 
 	// width and height track the terminal size reported by tea.WindowSizeMsg.
 	// They are zero until the first size message arrives; View degrades to a
@@ -75,6 +86,12 @@ type Model struct {
 	// startRecapFn launches an isolated background recap request. It is bound to
 	// runSession.recapCmd by withSession; nil for a session-less model.
 	startRecapFn func(turns int, auto bool, reqSeq int) tea.Cmd
+	// startPredictFn launches an isolated next-prompt prediction request. It is
+	// bound to runSession.predictPromptCmd by withSession; nil when session-less.
+	startPredictFn func(seq int) tea.Cmd
+	// prediction owns next-prompt prediction state (enabled flag, request
+	// generation, and the currently prefilled prediction).
+	prediction predictionState
 
 	// recap owns auto-recap focus tracking, timer/request generations, and the
 	// last turn count already recapped.
@@ -102,6 +119,9 @@ type Model struct {
 	// terminal width, telemetry-derived context usage, and the async git probe
 	// result; View renders it just above the input line.
 	statusBar statusBar
+	// statusLine optionally runs an external statusline command and its rendered
+	// output replaces statusBar when configured.
+	statusLine statusLineState
 
 	// cwd is the launch directory, captured once at construction and reused for
 	// the git probe and the status bar's path display.
@@ -196,7 +216,8 @@ func NewModel(opts Options) Model {
 	if err != nil {
 		cwd = ""
 	}
-	theme := DefaultTheme()
+	theme := ResolveTheme(opts.Theme, true)
+	SetMarkdownDark(theme.Dark)
 	live := &cli.LiveConfig{
 		Model:         opts.Model,
 		ProviderName:  opts.ProviderName,
@@ -213,13 +234,19 @@ func NewModel(opts Options) Model {
 		MaxOutputTokens: opts.MaxOutputTokens,
 		ServiceTier:     opts.ServiceTier,
 	}
+	transcript := newTranscript(theme)
+	transcript.showThinking = !opts.HideThinking
+	transcript.showTools = !opts.HideToolCalls
 	return Model{
 		opts:          opts,
 		theme:         theme,
-		transcript:    newTranscript(theme),
-		input:         newInput(),
+		configPath:    defaultConfigPath(),
+		terminalDark:  true,
+		transcript:    transcript,
+		input:         newInputWithTheme(theme),
 		cwd:           cwd,
 		statusBar:     newStatusBar(theme, opts, cwd),
+		statusLine:    newStatusLineState(opts),
 		toolCards:     make(map[string]*toolCard),
 		slash:         newSlashRegistry(opts, live),
 		live:          live,
@@ -229,6 +256,7 @@ func NewModel(opts Options) Model {
 		images:        make(map[int]string),
 		statusEnabled: programstatus.IsTerminal(os.Stdout),
 		recap:         newRecapState(opts.AutoRecap),
+		prediction:    newPredictionState(opts.PredictPrompt),
 	}
 }
 
@@ -241,6 +269,7 @@ func (m Model) withSession(s *runSession, history []agentcore.Message) Model {
 	m.session = s
 	m.startRunFn = s.startRun
 	m.startRecapFn = s.recapCmd
+	m.startPredictFn = s.predictPromptCmd
 	m.interruptFn = s.interrupt
 	// Rebind the registry to the session's own one (assembled against s.live, the
 	// very config the run loop reads via buildConfig) so /model mutates the live
@@ -248,6 +277,7 @@ func (m Model) withSession(s *runSession, history []agentcore.Message) Model {
 	// newRunSessionWithStore), and /status can list skill/plugin/user commands.
 	m.live = s.live
 	m.slash = s.slash
+	m.statusLine.resetSessionMetrics(s.header.CreatedAt, history)
 	m.transcript.addBanner(renderBanner(m.theme, m.opts, m.cwd))
 	seedTranscript(&m.transcript, history)
 	return m
@@ -257,9 +287,16 @@ func (m Model) withSession(s *runSession, history []agentcore.Message) Model {
 // can show the branch/dirty state as soon as it resolves; the alt-screen is
 // requested declaratively via the AltScreen field on the View returned by View.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(fetchGitCmd(m.cwd), m.input.Focus(), func() tea.Msg {
+	cmds := []tea.Cmd{fetchGitCmd(m.cwd), m.input.Focus(), func() tea.Msg {
 		return tea.RequestBackgroundColor()
-	}, m.statusCmd(programstatus.Root(programstatus.StateIdle, "Ready")))
+	}, m.statusCmd(programstatus.Root(programstatus.StateIdle, "Ready"))}
+	if cmd := m.statusLineCmd(m.statusLine.seq); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
+	if tick := m.statusLineTick(); tick != nil {
+		cmds = append(cmds, tick)
+	}
+	return tea.Batch(cmds...)
 }
 
 // Update implements tea.Model. It tracks the terminal size, drives the minimal
@@ -272,6 +309,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		m.relayout()
+		cmd := m.requestStatusLine()
+		return m, cmd
+
+	case statusLineTickMsg:
+		if !m.statusLine.enabled() {
+			return m, nil
+		}
+		cmd := m.requestStatusLine()
+		return m, tea.Batch(cmd, m.statusLineTick())
+
+	case statusLineMsg:
+		if msg.seq != m.statusLine.seq {
+			return m, nil
+		}
+		if msg.err == nil && len(msg.lines) > 0 {
+			m.statusLine.lines = msg.lines
+			m.statusLine.hasText = true
+			m.relayout()
+		}
 		return m, nil
 
 	case gitInfoMsg:
@@ -279,12 +335,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.BackgroundColorMsg:
-		// Feed the terminal's real background to the Markdown renderer so glamour
-		// picks a matching light/dark palette WITHOUT issuing its own terminal
-		// query (which would leak its reply into the input — see SetMarkdownDark).
-		// Re-flow so any already-finalized assistant block re-renders in the right
-		// palette.
-		SetMarkdownDark(msg.IsDark())
+		// Record the terminal background for the "auto" theme, then keep the
+		// Markdown palette aligned with the active theme. The reply is consumed by
+		// bubbletea, avoiding glamour's own OSC query leak.
+		m.terminalDark = msg.IsDark()
+		if m.theme.Name == "auto" {
+			m.applyTheme(ResolveTheme("auto", m.terminalDark))
+			return m, nil
+		}
+		SetMarkdownDark(m.theme.Dark)
 		m.transcript.reflow()
 		return m, nil
 
@@ -304,6 +363,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case recapDoneMsg:
 		return m.handleRecapDone(msg)
+
+	case predictionDoneMsg:
+		return m.handlePredictionDone(msg)
 
 	case tea.MouseWheelMsg:
 		// Mouse-wheel scrolling reaches the transcript viewport whether idle or
@@ -409,6 +471,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.pumpNext()
 
 	case turnStartMsg:
+		m.statusLine.turnStarted = time.Now()
 		m.transcript.startActivity()
 		return m, m.pumpNext()
 
@@ -419,6 +482,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.pumpNext(), tea.Raw(msg.sequence))
 
 	case turnEndMsg:
+		if !m.statusLine.turnStarted.IsZero() {
+			d := time.Since(m.statusLine.turnStarted)
+			m.statusLine.apiDuration += d
+			m.statusLine.lastResponse = d
+			m.statusLine.turnStarted = time.Time{}
+		}
 		m.transcript.finalizeActivity(msg.thoughtDuration, thinkingFromContent(msg.msg.Content))
 		m.transcript.finalizeTurn(msg.msg)
 		// Surface a failed or empty turn so a provider/API error is never silent.
@@ -509,6 +578,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if diff, ok := ui.DiffFromDetails(msg.details); ok {
 				card.diff = diff
 				result = stripDiffTail(result)
+				added, removed := countDiffLines(diff)
+				m.statusLine.linesAdded += added
+				m.statusLine.linesRemoved += removed
 			}
 			card.response = parseToolResult(result)
 			m.transcript.reflow()
@@ -526,14 +598,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// session's telemetry holder so /status can render the cumulative + last-run
 		// telemetry report (US-002, #292). Then keep the pump running.
 		m.statusBar.SetTelemetry(telemetryEventView{
-			util:   msg.ev.ContextUtilization,
-			window: msg.ev.ContextWindow,
-			tokens: msg.ev.ContextTokens,
+			util:             msg.ev.ContextUtilization,
+			window:           msg.ev.ContextWindow,
+			tokens:           msg.ev.ContextTokens,
+			inputTokens:      msg.ev.InputTokens,
+			cacheReadTokens:  msg.ev.CacheReadTokens,
+			cacheWriteTokens: msg.ev.CacheWriteTokens,
 		})
 		if m.session != nil && m.session.telemetry != nil {
 			m.session.telemetry.Fold(msg.ev)
 		}
-		return m, m.pumpNext()
+		lineCmd := m.requestStatusLine()
+		return m, tea.Batch(m.pumpNext(), lineCmd)
 
 	case compactionStartMsg:
 		m.spinner.pin("Compacting conversation")
@@ -595,7 +671,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		succeeded := msg.err == nil && !m.runInterrupted && m.runTurnError == ""
 		if succeeded && wasRunning {
 			summary := "Finished in " + formatElapsed(runElapsed)
-			if m.runTools > 0 {
+			if m.transcript.showTools && m.runTools > 0 {
 				summary += fmt.Sprintf(" · %d tool", m.runTools)
 				if m.runTools != 1 {
 					summary += "s"
@@ -611,12 +687,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The editor was blurred at submit; re-enable it so the next prompt can be
 		// typed, and re-probe git since a run may have changed the working tree.
 		focus := m.input.Focus()
-		var autoRecap tea.Cmd
+		var autoRecap, predictionCmd tea.Cmd
 		if succeeded {
 			m.recap.conversationRev++
 			autoRecap = m.scheduleAutoRecap()
+			predictionCmd = m.schedulePromptPrediction()
 		}
-		return m, tea.Batch(focus, fetchGitCmd(m.cwd), m.statusCmd(rep), autoRecap)
+		lineCmd := m.requestStatusLine()
+		return m, tea.Batch(focus, fetchGitCmd(m.cwd), m.statusCmd(rep), autoRecap, lineCmd, predictionCmd)
 
 	case remoteInputMsg:
 		// A prompt arrived from the paired browser (remote-control). Always re-issue
@@ -654,6 +732,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // newline) to the input editor while idle. Keys are matched via KeyPressMsg
 // .String() so the mapping is terminal-independent.
 func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.picker.active {
+		return m.handleThemePickerKey(msg)
+	}
+	if m.configPicker.active {
+		return m.handleConfigPickerKey(msg)
+	}
+	if !m.running {
+		m.invalidatePrediction()
+	}
 	// While idle with the autocomplete popup open, the arrow / Tab / Esc keys
 	// drive the menu instead of the transcript or textarea (FR-15). Enter is left
 	// to the main switch below, which routes through submit → runSlash so the
@@ -898,6 +985,8 @@ func (m Model) submitSlashSelected() (tea.Model, tea.Cmd) {
 // run; a hybrid (plugin) command shows its notifications then runs its prompt.
 // An unknown command surfaces the resolver error as a system block.
 func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
+	m.invalidatePrediction()
+	m.prediction.prefill = ""
 	// /exit and /quit terminate the TUI, mirroring the REPL loop which intercepts
 	// them before slash resolution. They register only as no-op /help builtins, so
 	// without this the registry would resolve them to an empty action.
@@ -905,6 +994,17 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 		m.shutdownRemote()
 		m.quitting = true
 		return m, tea.Quit
+	}
+	// /theme is intercepted before registry resolution: it mutates the model's
+	// palette, propagates it to every rendered component, and persists the choice
+	// to config.toml — state a pure string→string Action closure cannot reach.
+	if line == "/theme" || strings.HasPrefix(line, "/theme ") {
+		return m.runThemeCommand(line)
+	}
+	// /config is intercepted before registry resolution: it reads/writes the
+	// user config.toml and applies live settings to the model.
+	if line == "/config" || strings.HasPrefix(line, "/config ") {
+		return m.runConfigCommand(line)
 	}
 	// /memory is intercepted before registry resolution (like /rebuild): it
 	// prints the persistent-memory + infinite-context report, reading the live
@@ -1037,16 +1137,22 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	}
 	// A live-state command (/model, /think) may have mutated m.live; sync the
 	// status bar so the model/thinking segments reflect the switch immediately.
+	var lineCmd tea.Cmd
 	if m.live != nil {
+		prevModel, prevThinking := m.statusBar.model, m.statusBar.thinking
 		m.statusBar.SetModel(m.live.Model)
 		m.statusBar.SetThinking(string(m.live.ThinkingLevel))
+		if m.statusBar.model != prevModel || m.statusBar.thinking != prevThinking {
+			lineCmd = m.requestStatusLine()
+		}
 	}
 	// An action command is complete once its status is shown; a hybrid with no
 	// prompt (notifications only) likewise starts no run.
 	if outcome.Kind == runtime.SlashAction || outcome.Prompt == "" {
-		return m, nil
+		return m, lineCmd
 	}
-	return m.startPrompt(outcome.Prompt)
+	next, cmd := m.startPrompt(outcome.Prompt)
+	return next, tea.Batch(cmd, lineCmd)
 }
 
 // recordHistory appends an submitted input to the browse history (skipping a
@@ -1114,12 +1220,15 @@ func (m Model) historyNext(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // tests) it records the pre-#392 system note and stays idle. It is shared by a
 // plain submit and by a slash prompt/skill command.
 func (m Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
+	m.invalidatePrediction()
+	m.prediction.prefill = ""
 	if m.startRunFn == nil {
 		m.transcript.addSystem("(run not wired up: see session assembly in #392)")
 		return m, nil
 	}
 	m.invalidateRecap()
 	m.input.Blur()
+	m.statusLine.messages++
 	ch, cmd := m.startRunFn(prompt)
 	m.runCh = ch
 	m.running = true
@@ -1359,6 +1468,12 @@ func (m Model) View() tea.View {
 // with applySelection for display, and selectedText reuses it to extract the
 // copied text from the exact rows the user sees.
 func (m Model) renderContent() string {
+	if m.picker.active {
+		return m.renderThemePickerContent()
+	}
+	if m.configPicker.active {
+		return m.renderConfigPickerContent()
+	}
 	width := m.width
 	if width <= 0 {
 		width = 80
@@ -1368,7 +1483,7 @@ func (m Model) renderContent() string {
 		height = 24
 	}
 
-	status := m.statusBar.Render(width)
+	status := m.renderStatusLine(width)
 
 	// The input editor renders its own prompt column and cursor across as many
 	// rows as the buffer currently spans (up to maxInputRows).
@@ -1376,7 +1491,10 @@ func (m Model) renderContent() string {
 
 	// Fallback transcript rows before the first size message; once sized the
 	// viewport is pre-sized by relayout and pads its own content.
-	rows := transcriptHeight(height)
+	rows := height - 1 - m.statusLineHeight()
+	if rows < 0 {
+		rows = 0
+	}
 	sized := m.width > 0 && m.height > 0
 
 	var b strings.Builder
@@ -1394,6 +1512,9 @@ func (m Model) renderContent() string {
 	// sub-agent status panel, when any `task` sub-agents are live, renders on the
 	// rows just ABOVE the spinner: one line each, elapsed refreshed every tick.
 	if m.running {
+		// Leave one blank row between the transcript and the working area so the
+		// spinner line does not butt up against the last transcript row.
+		b.WriteByte('\n')
 		if panel := m.subagents.view(m.theme, width, time.Now()); panel != "" {
 			b.WriteString(panel)
 			b.WriteByte('\n')
@@ -1402,6 +1523,8 @@ func (m Model) renderContent() string {
 			b.WriteString(line)
 			b.WriteByte('\n')
 		}
+		// Keep the working area separated from the composer below as well.
+		b.WriteByte('\n')
 	}
 	// The autocomplete popup, when open, renders just above the input line as an
 	// overlay (it contributes no rows while idle, so the empty-shell layout is
@@ -1474,7 +1597,8 @@ func (m Model) selectedText() string {
 }
 
 // relayout re-sizes the transcript to the rows left after reserving the status
-// bar (1 row), the current input editor height, and any open autocomplete popup.
+// bar (one or more rows for an external multiline statusline), the current input
+// editor height, and any open autocomplete popup.
 // It hands the transcript the full width; the transcript itself spends one column
 // on the scrollbar only while its content overflows (see transcript.reflow), so a
 // short conversation uses the whole width and shows no bar, while a scrolling one
@@ -1485,9 +1609,9 @@ func (m *Model) relayout() {
 	if m.width <= 0 || m.height <= 0 {
 		return
 	}
-	rows := m.height - 1 - m.input.Height() - m.menu.rows()
+	rows := m.height - m.statusLineHeight() - m.input.Height() - m.menu.rows()
 	if m.running {
-		rows-- // the working spinner occupies the row just above the input
+		rows -= 3 // blank rows around + the working spinner row above the input
 		// The sub-agent panel reserves one status row per live sub-agent, plus the
 		// wrapped output lines of the expanded row (if any); an empty panel reserves
 		// nothing so the single-run layout is unchanged.

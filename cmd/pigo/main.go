@@ -39,6 +39,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/repl"
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/cli/sessioncmd"
+	"github.com/smallnest/pigo/internal/cli/subagentscmd"
 	"github.com/smallnest/pigo/internal/cli/tui"
 	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/dream"
@@ -179,6 +180,22 @@ type cliOptions struct {
 	// loses focus. It is populated by applyFileConfig from [recap] enabled and
 	// defaults to true; manual /recap is unaffected.
 	autoRecap bool
+	// theme selects the TUI color theme (auto|dark|light|dark-colorblind|
+	// light-colorblind|dark-ansi|light-ansi). Precedence: --theme > config.toml
+	// > auto.
+	theme string
+	// showThinking controls whether the TUI transcript renders model
+	// thinking/reasoning blocks; config.toml show_thinking (default true).
+	showThinking bool
+	// showToolCalls controls whether the TUI transcript renders tool-call cards
+	// and tool activity; config.toml show_tool_calls (default true).
+	showToolCalls bool
+	// predictPrompt enables next-prompt prediction in the TUI input;
+	// config.toml predict_prompt (default false).
+	predictPrompt bool
+	// statusLine is the resolved [status_line] table for the TUI's external
+	// bottom status line command.
+	statusLine config.StatusLineConfig
 	// allowedTools and disallowedTools are the --allowed-tools/--disallowed-tools
 	// values: the tool-level admission boundary for the run, filling the gap
 	// between "all tools" and --no-tools. Each is repeatable and each value may be
@@ -273,6 +290,7 @@ func printSubcommandHelp(w io.Writer) {
   doctor      check and repair config.toml
   provider    inspect provider connections (list|status|models|check)
   session     list or export stored sessions (list|export <session-id>)
+  subagents   show sub-agent status snapshots (--json, --pane, --session)
   install     install a package, e.g. pigo install npm:<pkg>
   list        list installed packages
   uninstall   remove an installed package
@@ -284,6 +302,9 @@ func main() {
 	// Session subcommands (pigo session export|list, issue #570) dispatch early
 	// like the package-management ones: they are standalone actions that never
 	// touch the interactive/headless flag surface.
+	if len(os.Args) > 1 && os.Args[1] == "subagents" {
+		os.Exit(subagentscmd.Run(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "session" {
 		if len(os.Args) < 3 {
 			fmt.Fprintln(os.Stderr, "usage: pigo session export <session-id> [flags] | pigo session list")
@@ -319,7 +340,7 @@ func main() {
 
 	// Automatic TUI recap is on by default even when config.toml is absent or
 	// malformed (a parse warning must not silently turn it off).
-	opts := cliOptions{autoRecap: true}
+	opts := cliOptions{autoRecap: true, showThinking: true, showToolCalls: true}
 	flag.StringVarP(&opts.prompt, "print", "p", "", "prompt to run in headless print mode")
 	flag.StringVarP(&opts.model, "model", "m", "openrouter/free", "model id to run against (a well-known model name like claude-opus-4-8 or deepseek-chat auto-selects its provider when --provider/--protocol/--base-url are unset)")
 	flag.StringVarP(&opts.baseURL, "base-url", "u", "", "override provider base URL (e.g. local Ollama)")
@@ -351,6 +372,7 @@ func main() {
 	flag.BoolVar(&opts.dream, "dream", false, "internal: run a memory-consolidation pass over the global/project memory scope, emit a Report JSON on stdout, and exit (SPEC §4.1)")
 	flag.BoolVar(&opts.dreamDryRun, "dream-dry-run", false, "internal: with --dream, analyze and report without writing files or updating dream state (SPEC §5.5)")
 	flag.BoolVar(&opts.noTUI, "no-tui", false, "use the line-based REPL instead of the full-screen TUI")
+	flag.StringVar(&opts.theme, "theme", "", "TUI color theme: auto | dark | light | dark-colorblind | light-colorblind | dark-ansi | light-ansi (overrides config.toml)")
 	flag.StringVarP(&opts.cwd, "cwd", "C", "", "run as if pigo was started in this directory (matches the Claude Agent SDK's cwd; like git -C): tool file access, trust, hooks, and project config all resolve against it")
 	flag.BoolVarP(&opts.showVersion, "version", "v", false, "print version information and exit")
 	// Extend the default pflag usage with a "Supported providers" block so
@@ -464,6 +486,9 @@ func applyFileConfig(opts *cliOptions, cfg config.FileConfig, changed func(strin
 	if cfg.OutputFormat != "" && !changed("output-format") {
 		opts.outputFmt = cfg.OutputFormat
 	}
+	if cfg.Theme != "" && !changed("theme") {
+		opts.theme = cfg.Theme
+	}
 	if cfg.NoTools && !changed("no-tools") {
 		opts.noTools = true
 	}
@@ -506,6 +531,10 @@ func applyFileConfig(opts *cliOptions, cfg config.FileConfig, changed func(strin
 	// [recap] also has no CLI flag. An absent table or key defaults to on;
 	// enabled = false disables only automatic TUI recaps.
 	opts.autoRecap = cfg.Recap.IsEnabled()
+	opts.showThinking = cfg.IsShowThinking()
+	opts.showToolCalls = cfg.IsShowToolCalls()
+	opts.predictPrompt = cfg.IsPredictPrompt()
+	opts.statusLine = cfg.StatusLine
 }
 
 // applyProviderProfile overlays a named provider profile after the legacy flat
@@ -896,6 +925,13 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 				CliPrompts:        opts.promptTemplates,
 				NoPromptTemplates: opts.noPromptTemplates,
 				AutoRecap:         opts.autoRecap,
+				Theme:             opts.theme,
+				HideThinking:      !opts.showThinking,
+				HideToolCalls:     !opts.showToolCalls,
+				PredictPrompt:     opts.predictPrompt,
+				StatusLineCommand: opts.statusLine.EffectiveCommand(),
+				StatusLineRefresh: opts.statusLine.RefreshInterval(),
+				StatusLineTimeout: opts.statusLine.Timeout(),
 			}); err != nil {
 				fmt.Fprintf(errOut, "pigo: %v\n", err)
 				return 1

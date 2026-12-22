@@ -29,6 +29,7 @@ import (
 	"github.com/smallnest/pigo/internal/agenttool"
 	"github.com/smallnest/pigo/internal/compaction"
 	"github.com/smallnest/pigo/internal/provider"
+	"github.com/smallnest/pigo/internal/subagentstatus"
 )
 
 // nowMillis returns the current Unix time in milliseconds, the timestamp unit
@@ -103,6 +104,10 @@ type RunConfig struct {
 	// resume the run later (mirrors pi/Claude Code). It is also the session key
 	// under which auto-compaction checkpoints are persisted (see MemoryRoot).
 	SessionID string
+
+	// Subagents, when set, receives sub-agent lifecycle updates from the task
+	// tool so their status can be queried outside the process.
+	Subagents *subagentstatus.Tracker
 
 	// MemoryRoot, when non-empty (together with SessionID), enables checkpoint
 	// persistence for the "infinite context" feature (#480/#481): after a
@@ -250,6 +255,9 @@ func runLoop(ctx context.Context, agentCtx *agentcore.AgentContext, cfg RunConfi
 			// emitFrom feeds the parent stream and is run-scoped, so a child's
 			// SubAgentProgressEvent lands on the right run's stream.
 			toolCtx := agentcore.WithProgressEmitter(ctx, emitFrom)
+			if cfg.Subagents != nil {
+				toolCtx = subagentstatus.WithTracker(toolCtx, cfg.Subagents)
+			}
 			toolResults, allTerminate := agenttool.ExecuteToolCalls(toolCtx, cfg.Batch, calls, emitFrom)
 			for _, tr := range toolResults {
 				agentCtx.Messages = append(agentCtx.Messages, tr)

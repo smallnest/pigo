@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -46,10 +47,22 @@ type FileConfig struct {
 	Connections   map[string]ConnectionConfig `toml:"connections"`
 	ThinkingLevel string                      `toml:"thinking_level"`
 	OutputFormat  string                      `toml:"output_format"`
-	NoTools       bool                        `toml:"no_tools"`
-	NoSkills      bool                        `toml:"no_skills"`
-	Approve       bool                        `toml:"approve"`
-	SystemPrompt  string                      `toml:"system_prompt"`
+	// Theme selects the interactive TUI palette (default|dark|light|
+	// high-contrast). Empty means the built-in default.
+	Theme string `toml:"theme"`
+	// ShowThinking controls whether model thinking/reasoning blocks are shown
+	// in the TUI transcript. Absent means true.
+	ShowThinking *bool `toml:"show_thinking"`
+	// ShowToolCalls controls whether TUI tool-call cards and tool activity are
+	// shown in the transcript. Absent means true.
+	ShowToolCalls *bool `toml:"show_tool_calls"`
+	// PredictPrompt enables prefilling the TUI input with a predicted next user
+	// prompt after each completed response. Absent means false.
+	PredictPrompt *bool  `toml:"predict_prompt"`
+	NoTools       bool   `toml:"no_tools"`
+	NoSkills      bool   `toml:"no_skills"`
+	Approve       bool   `toml:"approve"`
+	SystemPrompt  string `toml:"system_prompt"`
 	// AllowedTools and DisallowedTools are the tool-level admission boundary:
 	// the config-file tier of --allowed-tools / --disallowed-tools. Names match
 	// case-insensitively and DisallowedTools wins when a name appears in both.
@@ -76,6 +89,8 @@ type FileConfig struct {
 	// Recap is the [recap] TOML table. Automatic recap is enabled unless
 	// enabled = false is set explicitly; manual /recap always works.
 	Recap RecapConfig `toml:"recap"`
+	// StatusLine configures the TUI's external bottom status line command.
+	StatusLine StatusLineConfig `toml:"status_line"`
 }
 
 // ModelConfig stores connection-local metadata for one model. Metadata is
@@ -162,6 +177,54 @@ type DreamConfig struct {
 	RecentSessions int   `toml:"recent_sessions"`
 }
 
+// StatusLineConfig is the [status_line] TOML table. When type is empty or
+// "command" and command is non-empty, the TUI runs command through the shell and
+// renders its stdout as the bottom status line. RefreshMs and TimeoutMs are
+// optional millisecond overrides; non-positive values use the defaults.
+type StatusLineConfig struct {
+	Type      string `toml:"type"`
+	Command   string `toml:"command"`
+	RefreshMs int    `toml:"refresh_ms"`
+	TimeoutMs int    `toml:"timeout_ms"`
+}
+
+const (
+	defaultStatusLineRefreshMs = 2000
+	defaultStatusLineTimeoutMs = 5000
+)
+
+// Enabled reports whether the status line command should run.
+func (c StatusLineConfig) Enabled() bool {
+	t := strings.ToLower(strings.TrimSpace(c.Type))
+	return (t == "" || t == "command") && strings.TrimSpace(c.Command) != ""
+}
+
+// EffectiveCommand returns the trimmed command to run, or "" when disabled.
+func (c StatusLineConfig) EffectiveCommand() string {
+	if !c.Enabled() {
+		return ""
+	}
+	return strings.TrimSpace(c.Command)
+}
+
+// RefreshInterval returns how often the command is re-run.
+func (c StatusLineConfig) RefreshInterval() time.Duration {
+	ms := c.RefreshMs
+	if ms <= 0 {
+		ms = defaultStatusLineRefreshMs
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+// Timeout returns the per-invocation timeout for the command.
+func (c StatusLineConfig) Timeout() time.Duration {
+	ms := c.TimeoutMs
+	if ms <= 0 {
+		ms = defaultStatusLineTimeoutMs
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
 // RecapConfig is the [recap] TOML table for automatic session recaps.
 // Enabled is a pointer so an absent key (nil) stays distinct from an explicit
 // false: nil is treated as true, only enabled = false turns auto-recap off.
@@ -173,6 +236,24 @@ type RecapConfig struct {
 // defaults to true.
 func (c RecapConfig) IsEnabled() bool {
 	return c.Enabled == nil || *c.Enabled
+}
+
+// IsShowThinking reports whether thinking/reasoning blocks should be displayed.
+// An absent value defaults to true.
+func (c FileConfig) IsShowThinking() bool {
+	return c.ShowThinking == nil || *c.ShowThinking
+}
+
+// IsShowToolCalls reports whether TUI tool-call cards/activity should be
+// displayed. An absent value defaults to true.
+func (c FileConfig) IsShowToolCalls() bool {
+	return c.ShowToolCalls == nil || *c.ShowToolCalls
+}
+
+// IsPredictPrompt reports whether next-prompt prediction is enabled. An absent
+// value defaults to false.
+func (c FileConfig) IsPredictPrompt() bool {
+	return c.PredictPrompt != nil && *c.PredictPrompt
 }
 
 // FileConfigPath returns the path to the user config file:

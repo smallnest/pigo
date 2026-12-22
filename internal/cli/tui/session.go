@@ -31,11 +31,13 @@ import (
 	"github.com/smallnest/pigo/internal/hooks"
 	"github.com/smallnest/pigo/internal/memory"
 	"github.com/smallnest/pigo/internal/plugin"
+	"github.com/smallnest/pigo/internal/predict"
 	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/recap"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
+	"github.com/smallnest/pigo/internal/subagentstatus"
 	"github.com/smallnest/pigo/internal/trust"
 )
 
@@ -54,6 +56,9 @@ type runSession struct {
 	reminders *runtime.ReminderRegistry
 	schedule  *agenttool.Schedule
 	creds     *provider.CredentialStore
+	// subagentTracker publishes the session's sub-agent status snapshot for
+	// external consumers (see internal/subagentstatus).
+	subagentTracker *subagentstatus.Tracker
 
 	// cwd is the directory pigo was launched in, captured once at session
 	// assembly. It is the trust key and the /status environment display.
@@ -239,22 +244,23 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 	}
 
 	s := &runSession{
-		store:      store,
-		header:     header,
-		agentCtx:   agentCtx,
-		live:       live,
-		reg:        run.ToolRegistry(opts.Tools),
-		reminders:  run.TodoReminders(opts.Tools),
-		schedule:   agenttool.ScheduleFromTools(opts.Tools),
-		creds:      creds,
-		cwd:        cwd,
-		trust:      mgr,
-		slash:      newSlashRegistry(opts, live),
-		telemetry:  cli.NewTelemetryHolder(),
-		curLeaf:    curLeaf,
-		persisted:  len(history),
-		memoryRoot: run.MemoryRootFromTools(opts.Tools),
-		memstore:   run.MemoryStoreFromTools(opts.Tools),
+		store:           store,
+		header:          header,
+		agentCtx:        agentCtx,
+		live:            live,
+		reg:             run.ToolRegistry(opts.Tools),
+		reminders:       run.TodoReminders(opts.Tools),
+		schedule:        agenttool.ScheduleFromTools(opts.Tools),
+		creds:           creds,
+		subagentTracker: subagentstatus.New(header.ID, cwd),
+		cwd:             cwd,
+		trust:           mgr,
+		slash:           newSlashRegistry(opts, live),
+		telemetry:       cli.NewTelemetryHolder(),
+		curLeaf:         curLeaf,
+		persisted:       len(history),
+		memoryRoot:      run.MemoryRootFromTools(opts.Tools),
+		memstore:        run.MemoryStoreFromTools(opts.Tools),
 	}
 	// /trust is a per-session command (its closure captures mgr + cwd), so it is
 	// registered here rather than in newSlashRegistry. A nil mgr is a no-op.
@@ -296,6 +302,7 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 // bindHookSession rebinds the hook deps and event observer chain to a session
 // after a switch, so later runs carry the new session id and transcript path.
 func (s *runSession) bindHookSession(id string) {
+	s.subagentTracker.SetSession(id)
 	s.hookDeps.SessionID = id
 	if p, err := s.store.Path(id); err == nil {
 		s.hookDeps.TranscriptPath = p
@@ -384,6 +391,7 @@ func (s *runSession) buildConfig() runtime.RunConfig {
 		},
 		Reminders:  s.reminders,
 		SessionID:  s.header.ID,
+		Subagents:  s.subagentTracker,
 		MemoryRoot: s.memoryRoot,
 	}
 	if s.live.MaxOutputTokens > 0 || s.live.ServiceTier != "" {
@@ -449,6 +457,19 @@ func (s *runSession) recapCmd(turns int, auto bool, reqSeq int) tea.Cmd {
 	}
 }
 
+// predictPromptCmd snapshots the live request settings and conversation, then
+// runs one isolated next-prompt prediction off the UI goroutine.
+func (s *runSession) predictPromptCmd(seq int) tea.Cmd {
+	live := *s.live
+	msgs := append(agentcore.MessageList(nil), s.agentCtx.Messages...)
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), predict.RequestTimeout)
+		defer cancel()
+		text, err := predict.Generate(ctx, cli.BuildPredictConfig(ctx, &live, s.creds), msgs)
+		return predictionDoneMsg{text: text, err: err, seq: seq}
+	}
+}
+
 // rebuild reconstructs the shared context from the session's persisted checkpoint
 // (collapsing the pre-watermark prefix to the checkpoint summary and preserving
 // the recent tail verbatim), falling back to lossy compaction when no checkpoint
@@ -510,6 +531,7 @@ func (s *runSession) startRun(prompt string) (chan tea.Msg, tea.Cmd) {
 	// Use a cancellable context so the two-stage interrupt (FR-14) can stop this
 	// run: cancelling propagates through StartRun/DrainStream, which then emits a
 	// runEndMsg and the model returns to idle.
+	s.subagentTracker.SetSession(s.header.ID)
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancelRun = cancel
 	ctx = programstatus.WithReporter(ctx, programstatus.New(func(seq string) {
@@ -570,10 +592,16 @@ func (s *runSession) persist() error {
 // seedTranscript replays a resumed session's prior messages into the transcript
 // so the user sees the conversation so far before re-prompting (the TUI analogue
 // of repl.replayTranscript). User and assistant text become their respective
-// blocks; assistant tool calls render as system lines (tool cards land in #389).
-// Tool-result messages are omitted here — their content is echoed live during a
-// run, and replaying raw results would clutter the resumed view.
+// blocks; each assistant tool call is rebuilt as a real tool card paired with
+// its stored ToolResultMessage, so the command/input and output are visible and
+// the card expands/collapses like a live one.
 func seedTranscript(t *transcript, history []agentcore.Message) {
+	results := make(map[string]agentcore.ToolResultMessage)
+	for _, m := range history {
+		if res, ok := m.(agentcore.ToolResultMessage); ok && res.ToolCallID != "" {
+			results[res.ToolCallID] = res
+		}
+	}
 	for _, m := range history {
 		switch msg := m.(type) {
 		case agentcore.UserMessage:
@@ -585,8 +613,34 @@ func seedTranscript(t *transcript, history []agentcore.Message) {
 				t.finalizeTurn(msg)
 			}
 			for _, c := range msg.ToolCalls() {
-				t.addSystem("· " + c.Name)
+				res, hasResult := results[c.ID]
+				t.addToolCard(replayToolCard(c, res, hasResult))
 			}
 		}
 	}
+}
+
+// replayToolCard rebuilds a tool card from a persisted tool call and its
+// matching result. A call without a stored result (e.g. an interrupted run)
+// still renders its input with a warning marker rather than an empty row.
+func replayToolCard(call agentcore.ToolCallContent, res agentcore.ToolResultMessage, hasResult bool) *toolCard {
+	card := &toolCard{
+		id:    call.ID,
+		name:  call.Name,
+		input: argsToMap(call.Arguments),
+		state: cardWarn,
+	}
+	if !hasResult {
+		return card
+	}
+	if !res.IsError {
+		card.state = cardSuccess
+	}
+	result := agentcore.ContentToText(res.Content)
+	if diff, ok := ui.DiffFromDetails(res.Details); ok {
+		card.diff = diff
+		result = stripDiffTail(result)
+	}
+	card.response = parseToolResult(result)
+	return card
 }

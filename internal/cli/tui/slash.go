@@ -55,6 +55,20 @@ func newSlashRegistry(opts Options, live *cli.LiveConfig) *runtime.SlashRegistry
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pigo: slash-commands: %v\n", err)
 	}
+	// /theme is TUI-only and intercepted in Model.runSlash; registering the
+	// placeholder here makes it appear in /help and autocomplete.
+	reg.AddBuiltin(runtime.SlashCommand{
+		Name:         "theme",
+		ArgumentHint: "[theme]",
+		Description:  "choose the text style that looks best with your terminal",
+		Action:       func(string) string { return "" },
+	})
+	reg.AddBuiltin(runtime.SlashCommand{
+		Name:         "config",
+		ArgumentHint: "[key] [on|off]",
+		Description:  "view or change boolean options in config.toml",
+		Action:       func(string) string { return "" },
+	})
 	return reg
 }
 

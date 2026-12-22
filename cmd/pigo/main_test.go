@@ -752,3 +752,57 @@ func TestCommandHelpListsSubcommands(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyFileConfig_Theme(t *testing.T) {
+	opts := cliOptions{}
+	applyFileConfig(&opts, config.FileConfig{Theme: "light"}, changedSet())
+	if opts.theme != "light" {
+		t.Errorf("config theme = %q, want light", opts.theme)
+	}
+
+	opts = cliOptions{theme: "dark"}
+	applyFileConfig(&opts, config.FileConfig{Theme: "light"}, changedSet("theme"))
+	if opts.theme != "dark" {
+		t.Errorf("CLI --theme should win over config, got %q", opts.theme)
+	}
+}
+
+func TestApplyFileConfig_StatusLine(t *testing.T) {
+	opts := cliOptions{}
+	applyFileConfig(&opts, config.FileConfig{StatusLine: config.StatusLineConfig{
+		Type:    "command",
+		Command: "~/.local/bin/pigo-statusline",
+	}}, changedSet())
+	if got := opts.statusLine.EffectiveCommand(); got != "~/.local/bin/pigo-statusline" {
+		t.Fatalf("status line command = %q", got)
+	}
+	if opts.statusLine.RefreshInterval() != 2*time.Second {
+		t.Fatalf("status line refresh = %v", opts.statusLine.RefreshInterval())
+	}
+}
+
+func TestApplyFileConfig_ShowToolCalls(t *testing.T) {
+	opts := cliOptions{}
+	applyFileConfig(&opts, config.FileConfig{}, changedSet())
+	if !opts.showToolCalls {
+		t.Error("show_tool_calls should default to true")
+	}
+	disabled := false
+	applyFileConfig(&opts, config.FileConfig{ShowToolCalls: &disabled}, changedSet())
+	if opts.showToolCalls {
+		t.Error("config show_tool_calls=false should disable tool display")
+	}
+}
+
+func TestApplyFileConfig_PredictPrompt(t *testing.T) {
+	opts := cliOptions{}
+	applyFileConfig(&opts, config.FileConfig{}, changedSet())
+	if opts.predictPrompt {
+		t.Error("predict_prompt should default to false")
+	}
+	enabled := true
+	applyFileConfig(&opts, config.FileConfig{PredictPrompt: &enabled}, changedSet())
+	if !opts.predictPrompt {
+		t.Error("config predict_prompt=true should enable prediction")
+	}
+}

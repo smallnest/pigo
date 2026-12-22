@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"time"
+
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/provider"
@@ -69,4 +71,30 @@ type Options struct {
 	// unfocused. cmd/pigo sets it from [recap] enabled (default true); manual
 	// /recap works regardless.
 	AutoRecap bool
+
+	// Theme selects the TUI palette: auto|dark|light|dark-colorblind|
+	// light-colorblind|dark-ansi|light-ansi. cmd/pigo sets it from --theme or
+	// config.toml; empty or unknown falls back to auto.
+	Theme string
+
+	// HideThinking suppresses model thinking/reasoning blocks in the transcript.
+	// cmd/pigo sets it to !config.show_thinking (default false = show).
+	HideThinking bool
+	// HideToolCalls suppresses tool-call cards and tool activity in the
+	// transcript. cmd/pigo sets it to !config.show_tool_calls (default false).
+	HideToolCalls bool
+	// PredictPrompt enables prefilling the input with a predicted next prompt
+	// after each completed response. cmd/pigo sets it from config.toml
+	// predict_prompt (default false).
+	PredictPrompt bool
+
+	// StatusLineCommand, when non-empty, runs through the shell with the
+	// Claude Code statusline JSON on stdin and renders its stdout as the TUI
+	// bottom bar instead of the built-in ribbon. cmd/pigo sets it from
+	// config.toml [status_line].
+	StatusLineCommand string
+	// StatusLineRefresh and StatusLineTimeout control how often the external
+	// command is re-run and how long one invocation may take.
+	StatusLineRefresh time.Duration
+	StatusLineTimeout time.Duration
 }
