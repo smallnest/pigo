@@ -11,6 +11,22 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.14] - 2026-12-22
+
+### Added
+- **Status bar**: the TUI bottom bar now renders the pigo-statusline powerline
+  ribbon (directory, git, model, context usage) instead of the old ribbon.
+
+### Changed
+- TUI renders are cached and stream updates are batched, which reduces render
+  work during token streaming.
+
+### Fixed
+- Reduced per-token allocations in the agent loop, compaction cutpoint, and
+  provider hot paths.
+
+## [0.5.13] - 2026-12-21
+
 ### Added
 - **Claude Code-style session management**: sessions are attributed to their
   project (`sha256(abs cwd)` project id, shared with memory/dream), named with
@@ -292,7 +308,9 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.14...HEAD
+[0.5.14]: https://github.com/smallnest/pigo/compare/v0.5.13...v0.5.14
+[0.5.13]: https://github.com/smallnest/pigo/compare/v0.4.3...v0.5.13
 [0.4.3]: https://github.com/smallnest/pigo/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/smallnest/pigo/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/smallnest/pigo/compare/v0.4.0...v0.4.1
