@@ -296,15 +296,21 @@ func stripDiffTail(text string) string {
 
 // parseToolResult splits a tool's textual result into response tree nodes,
 // inferring depth from leading whitespace (every two leading spaces is one
-// level). Trailing empty lines are trimmed so the card does not render blank
-// tail rows.
+// level). Blank lines are dropped, CRLF is normalized, and terminal carriage
+// returns keep only the final visible segment so HTML/curl output does not
+// render as a mostly-empty card or leak raw control characters.
 func parseToolResult(result string) []respNode {
+	result = strings.ReplaceAll(result, "\r\n", "\n")
 	lines := strings.Split(result, "\n")
-	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
-		lines = lines[:len(lines)-1]
-	}
 	nodes := make([]respNode, 0, len(lines))
 	for _, ln := range lines {
+		ln = strings.TrimRight(ln, "\r")
+		if i := strings.LastIndexByte(ln, '\r'); i >= 0 {
+			ln = ln[i+1:]
+		}
+		if strings.TrimSpace(ln) == "" {
+			continue
+		}
 		leading := len(ln) - len(strings.TrimLeft(ln, " "))
 		nodes = append(nodes, respNode{text: ln[leading:], depth: leading / 2})
 	}

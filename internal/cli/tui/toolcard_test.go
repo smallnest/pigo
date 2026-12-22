@@ -33,6 +33,45 @@ func TestParseToolResult(t *testing.T) {
 	}
 }
 
+func TestParseToolResultCRLFCRAndBlankLines(t *testing.T) {
+	nodes := parseToolResult("first\r\n\r\n\t\t\r\n  second\r\nprogress 10%\rprogress 20%\r\n   \nthird")
+	want := []respNode{
+		{text: "first", depth: 0},
+		{text: "second", depth: 1},
+		{text: "progress 20%", depth: 0},
+		{text: "third", depth: 0},
+	}
+	if len(nodes) != len(want) {
+		t.Fatalf("nodes = %+v, want %+v", nodes, want)
+	}
+	for i := range want {
+		if nodes[i] != want[i] {
+			t.Errorf("node[%d] = %+v, want %+v", i, nodes[i], want[i])
+		}
+	}
+}
+
+func TestToolCardSkipsBlankOutputRows(t *testing.T) {
+	theme := DefaultTheme()
+	var b strings.Builder
+	b.WriteString("=== https://example.test\n\n\n\t\t\n\n")
+	for i := 0; i < 20; i++ {
+		b.WriteString("\r\n")
+	}
+	b.WriteString("<html>\n</html>\n")
+	card := toolCard{name: "bash", response: parseToolResult(b.String()), state: cardSuccess}
+	out := stripANSI(card.render(theme, 80))
+	lines := strings.Split(out, "\n")
+	if len(lines) != 4 {
+		t.Fatalf("render produced %d lines, want header + 3 output lines:\n%s", len(lines), out)
+	}
+	for i, ln := range lines[1:] {
+		if strings.TrimSpace(ln) == "" || strings.TrimSpace(ln) == "\r" {
+			t.Errorf("blank output row %d: %q", i+1, ln)
+		}
+	}
+}
+
 // TestToolCardRender checks the compact header (status-colored marker + name and
 // primary argument), the ⎿ output gutter with hanging indentation, and that the
 // marker color reflects the card state. It also guards against the old bordered
