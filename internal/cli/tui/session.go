@@ -570,10 +570,16 @@ func (s *runSession) persist() error {
 // seedTranscript replays a resumed session's prior messages into the transcript
 // so the user sees the conversation so far before re-prompting (the TUI analogue
 // of repl.replayTranscript). User and assistant text become their respective
-// blocks; assistant tool calls render as system lines (tool cards land in #389).
-// Tool-result messages are omitted here — their content is echoed live during a
-// run, and replaying raw results would clutter the resumed view.
+// blocks; each assistant tool call is rebuilt as a real tool card paired with
+// its stored ToolResultMessage, so the command/input and output are visible and
+// the card expands/collapses like a live one.
 func seedTranscript(t *transcript, history []agentcore.Message) {
+	results := make(map[string]agentcore.ToolResultMessage)
+	for _, m := range history {
+		if res, ok := m.(agentcore.ToolResultMessage); ok && res.ToolCallID != "" {
+			results[res.ToolCallID] = res
+		}
+	}
 	for _, m := range history {
 		switch msg := m.(type) {
 		case agentcore.UserMessage:
@@ -585,8 +591,34 @@ func seedTranscript(t *transcript, history []agentcore.Message) {
 				t.finalizeTurn(msg)
 			}
 			for _, c := range msg.ToolCalls() {
-				t.addSystem("· " + c.Name)
+				res, hasResult := results[c.ID]
+				t.addToolCard(replayToolCard(c, res, hasResult))
 			}
 		}
 	}
+}
+
+// replayToolCard rebuilds a tool card from a persisted tool call and its
+// matching result. A call without a stored result (e.g. an interrupted run)
+// still renders its input with a warning marker rather than an empty row.
+func replayToolCard(call agentcore.ToolCallContent, res agentcore.ToolResultMessage, hasResult bool) *toolCard {
+	card := &toolCard{
+		id:    call.ID,
+		name:  call.Name,
+		input: argsToMap(call.Arguments),
+		state: cardWarn,
+	}
+	if !hasResult {
+		return card
+	}
+	if !res.IsError {
+		card.state = cardSuccess
+	}
+	result := agentcore.ContentToText(res.Content)
+	if diff, ok := ui.DiffFromDetails(res.Details); ok {
+		card.diff = diff
+		result = stripDiffTail(result)
+	}
+	card.response = parseToolResult(result)
+	return card
 }

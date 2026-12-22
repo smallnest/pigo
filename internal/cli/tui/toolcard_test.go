@@ -413,3 +413,55 @@ func TestModelCtrlOTogglesExpanded(t *testing.T) {
 		t.Errorf("second Ctrl+O should collapse the card")
 	}
 }
+
+// TestToolCardBashHeaderCapsAtThreeLines verifies a multi-line bash command
+// (e.g. a heredoc python script) is shown as at most three header rows: two
+// content rows and an ellipsis, never the entire script.
+func TestToolCardBashHeaderCapsAtThreeLines(t *testing.T) {
+	theme := DefaultTheme()
+	command := "python3 - <<'PY'\nimport json\nprint(json.dumps({'a': 1}))\nfor i in range(3):\n    print(i)\nPY"
+	card := toolCard{
+		name:  "bash",
+		input: map[string]any{"command": command},
+		state: cardSuccess,
+	}
+	out := stripANSI(card.render(theme, 80))
+	lines := strings.Split(out, "\n")
+	if len(lines) != maxToolHeaderLines {
+		t.Fatalf("render produced %d lines, want %d:\n%s", len(lines), maxToolHeaderLines, out)
+	}
+	want := []string{
+		"⏺ bash(python3 - <<'PY'",
+		"  import json",
+		"  ...",
+	}
+	for i, w := range want {
+		if lines[i] != w {
+			t.Errorf("line %d = %q, want %q", i, lines[i], w)
+		}
+		if got := ui.Width(lines[i]); got > 80 {
+			t.Errorf("line %d width = %d, want <= 80", i, got)
+		}
+	}
+	for _, unwanted := range []string{"print(", "for i in", "\nPY)"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("capped header should not contain %q:\n%s", unwanted, out)
+		}
+	}
+}
+
+// TestToolCardThreeLineHeaderNotTruncated verifies exactly three header rows
+// are shown in full without an ellipsis.
+func TestToolCardThreeLineHeaderNotTruncated(t *testing.T) {
+	theme := DefaultTheme()
+	card := toolCard{
+		name:  "bash",
+		input: map[string]any{"command": "echo one\necho two\necho three"},
+		state: cardSuccess,
+	}
+	out := stripANSI(card.render(theme, 80))
+	want := "⏺ bash(echo one\n  echo two\n  echo three)"
+	if out != want {
+		t.Fatalf("render = %q, want %q", out, want)
+	}
+}

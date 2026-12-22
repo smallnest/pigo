@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -227,5 +228,78 @@ func TestPersistAfterCompaction(t *testing.T) {
 	}
 	if len(msgs) != 2 {
 		t.Fatalf("persisted messages = %d, want 2 (flattened compacted context)", len(msgs))
+	}
+}
+
+// TestSeedTranscriptRebuildsToolCards verifies resumed sessions replay tool
+// calls as real tool cards paired with their results instead of empty "· bash"
+// system lines, preserving both input and output and the expandable card role.
+func TestSeedTranscriptRebuildsToolCards(t *testing.T) {
+	history := agentcore.MessageList{
+		agentcore.UserMessage{RoleField: agentcore.RoleUser, Content: agentcore.ContentList{agentcore.NewTextContent("run checks")}},
+		agentcore.AssistantMessage{RoleField: agentcore.RoleAssistant, Content: agentcore.ContentList{
+			agentcore.NewTextContent("running checks"),
+			agentcore.NewToolCallContent("call-1", "bash", []byte(`{"command":"ls -la"}`)),
+			agentcore.NewToolCallContent("call-2", "read_file", []byte(`{"path":"missing.txt"}`)),
+		}},
+		agentcore.ToolResultMessage{RoleField: agentcore.RoleToolResult, ToolCallID: "call-1", ToolName: "bash",
+			Content: agentcore.ContentList{agentcore.NewTextContent("a.go\nb.go")}},
+		agentcore.ToolResultMessage{RoleField: agentcore.RoleToolResult, ToolCallID: "call-2", ToolName: "read_file", IsError: true,
+			Content: agentcore.ContentList{agentcore.NewTextContent("not found")}},
+	}
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(80, 20)
+	seedTranscript(&tr, history)
+
+	var cards []*toolCard
+	for _, b := range tr.blocks {
+		if b.role == roleSystem {
+			t.Errorf("tool calls must not replay as system lines, got %q", b.text)
+		}
+		if b.role == roleTool && b.card != nil {
+			cards = append(cards, b.card)
+		}
+	}
+	if len(cards) != 2 {
+		t.Fatalf("replayed tool cards = %d, want 2", len(cards))
+	}
+	if cards[0].name != "bash" || cards[0].input["command"] != "ls -la" || cards[0].state != cardSuccess {
+		t.Errorf("card[0] = %+v", cards[0])
+	}
+	if len(cards[0].response) != 2 || cards[0].response[0].text != "a.go" || cards[0].response[1].text != "b.go" {
+		t.Errorf("card[0] response = %+v", cards[0].response)
+	}
+	if cards[1].name != "read_file" || cards[1].state != cardWarn || len(cards[1].response) != 1 || cards[1].response[0].text != "not found" {
+		t.Errorf("card[1] = %+v response=%+v", cards[1], cards[1].response)
+	}
+	out := stripANSI(tr.renderAll())
+	if !strings.Contains(out, "bash(ls -la)") || !strings.Contains(out, "a.go") {
+		t.Errorf("rendered replay missing bash card content:\n%s", out)
+	}
+	if strings.Contains(out, "· bash") {
+		t.Errorf("rendered replay still has empty bash system line:\n%s", out)
+	}
+}
+
+// TestSeedTranscriptOrphanToolCallStillHasInput verifies a tool call whose run
+// was interrupted before a result was stored still replays as a card carrying
+// its input, not an empty row.
+func TestSeedTranscriptOrphanToolCallStillHasInput(t *testing.T) {
+	history := agentcore.MessageList{
+		agentcore.AssistantMessage{RoleField: agentcore.RoleAssistant, Content: agentcore.ContentList{
+			agentcore.NewToolCallContent("call-orphan", "bash", []byte(`{"command":"echo hi"}`)),
+		}},
+	}
+	tr := newTranscript(DefaultTheme())
+	seedTranscript(&tr, history)
+	if len(tr.blocks) != 1 || tr.blocks[0].role != roleTool || tr.blocks[0].card == nil {
+		t.Fatalf("blocks = %+v, want one tool card", tr.blocks)
+	}
+	card := tr.blocks[0].card
+	if card.name != "bash" || card.input["command"] != "echo hi" {
+		t.Errorf("orphan card = %+v", card)
+	}
+	if out := stripANSI(tr.renderAll()); !strings.Contains(out, "bash(echo hi)") {
+		t.Errorf("orphan card render missing input:\n%s", out)
 	}
 }

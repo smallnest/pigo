@@ -67,6 +67,11 @@ type compactOutputRow struct {
 // truncated.
 const maxToolOutputLines = 10
 
+// maxToolHeaderLines caps the invocation header (name + primary argument) at
+// three physical rows, including the ellipsis row when a multi-line argument
+// such as a heredoc python script is truncated.
+const maxToolHeaderLines = 3
+
 const (
 	// toolMarker begins every tool invocation row.
 	toolMarker = "⏺"
@@ -106,21 +111,7 @@ func (c toolCard) styledIcon(theme Theme) string {
 // ellipsis; when expanded every line is shown. Each tool card has its own
 // budget.
 func (c toolCard) render(theme Theme, width int) string {
-	var lines []string
-
-	icon := c.styledIcon(theme)
-	header := c.name
-	if arg := c.primaryArg(); arg != "" {
-		header = c.name + "(" + arg + ")"
-	}
-	if width > 0 {
-		nameBudget := width - ui.Width(icon) - 1
-		if nameBudget < 1 {
-			nameBudget = 1
-		}
-		header = TruncateToWidth(header, nameBudget)
-	}
-	lines = append(lines, icon+" "+theme.ToolHeader.Render(header))
+	lines := c.renderHeader(theme, width)
 
 	var output []string
 	if len(c.response) > 0 {
@@ -146,6 +137,59 @@ func (c toolCard) render(theme Theme, width int) string {
 	lines = append(lines, output...)
 
 	return strings.Join(lines, "\n")
+}
+
+// renderHeader lays out the invocation header (status marker + tool name and
+// primary argument). Multi-line arguments are capped at maxToolHeaderLines
+// physical rows, with a trailing ellipsis row when truncated, so a heredoc
+// script does not flood the transcript. Every row is width-truncated to the
+// content column and continuation rows align under the first row's text.
+func (c toolCard) renderHeader(theme Theme, width int) []string {
+	icon := c.styledIcon(theme)
+	raw := c.name
+	if arg := c.primaryArg(); arg != "" {
+		raw = c.name + "(" + arg + ")"
+	}
+	raw = strings.TrimRight(raw, "\n")
+
+	budget := 0
+	if width > 0 {
+		budget = width - ui.Width(icon+" ")
+		if budget < 1 {
+			budget = 1
+		}
+	}
+	rawLines := strings.Split(raw, "\n")
+	truncated := false
+	if len(rawLines) > maxToolHeaderLines {
+		rawLines = rawLines[:maxToolHeaderLines-1]
+		truncated = true
+	}
+	renderLines := make([]string, 0, len(rawLines)+1)
+	for _, line := range rawLines {
+		if budget > 0 {
+			line = TruncateToWidth(line, budget)
+		}
+		renderLines = append(renderLines, line)
+	}
+	if truncated {
+		marker := "..."
+		if budget > 0 {
+			marker = TruncateToWidth(marker, budget)
+		}
+		renderLines = append(renderLines, marker)
+	}
+
+	indent := strings.Repeat(" ", ui.Width(icon+" "))
+	out := make([]string, 0, len(renderLines))
+	for i, line := range renderLines {
+		if i == 0 {
+			out = append(out, icon+" "+theme.ToolHeader.Render(line))
+		} else {
+			out = append(out, indent+theme.ToolHeader.Render(line))
+		}
+	}
+	return out
 }
 
 // renderCompactOutput renders one tool output block under a ⎿ gutter: the
