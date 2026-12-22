@@ -11,6 +11,17 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.19] - 2026-12-22
+
+### Added
+- Stop and SubagentStop hook inputs now include `last_assistant_message`,
+  carrying the text of the final assistant message.
+- PreToolUse `additionalContext` is appended to the executed tool's result as
+  feedback text.
+- Telemetry now reports `output_tokens` in the run summary, telemetry schema,
+  and stream-json telemetry envelope; stream-json `turn_end` events also carry
+  the response `model`.
+
 ## [0.5.18] - 2026-12-22
 
 ### Added
@@ -394,7 +405,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.18...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.19...HEAD
+[0.5.19]: https://github.com/smallnest/pigo/compare/v0.5.18...v0.5.19
 [0.5.18]: https://github.com/smallnest/pigo/compare/v0.5.17...v0.5.18
 [0.5.17]: https://github.com/smallnest/pigo/compare/v0.5.16...v0.5.17
 [0.5.16]: https://github.com/smallnest/pigo/compare/v0.5.15...v0.5.16
