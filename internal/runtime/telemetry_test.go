@@ -90,6 +90,35 @@ func TestTelemetryObserveCounters(t *testing.T) {
 	}
 }
 
+// TestTelemetryAccumulatesOutputTokens verifies assistant usage sums both input
+// and output tokens.
+func TestTelemetryAccumulatesOutputTokens(t *testing.T) {
+	tel := newTelemetry()
+	tel.observe(agentcore.MessageEndEvent{Message: agentcore.AssistantMessage{
+		Usage: &agentcore.Usage{InputTokens: 100, OutputTokens: 25},
+	}})
+	tel.observe(agentcore.MessageEndEvent{Message: agentcore.AssistantMessage{
+		Usage: &agentcore.Usage{InputTokens: 50, OutputTokens: 10},
+	}})
+	sum := tel.summary()
+	if sum.InputTokens != 150 || sum.OutputTokens != 35 {
+		t.Errorf("tokens = in %d out %d, want in 150 out 35", sum.InputTokens, sum.OutputTokens)
+	}
+}
+
+// TestTurnEndEnvelopeModel verifies the stream-json turn_end carries the
+// assistant message's model when known.
+func TestTurnEndEnvelopeModel(t *testing.T) {
+	env := eventEnvelope(agentcore.TurnEndEvent{Message: agentcore.AssistantMessage{
+		RoleField: agentcore.RoleAssistant, Model: "deepseek-chat",
+		StopReason: agentcore.StopReasonEndTurn,
+		Content:    agentcore.ContentList{agentcore.NewTextContent("hi")},
+	}})
+	if env["model"] != "deepseek-chat" {
+		t.Errorf("model = %v", env["model"])
+	}
+}
+
 // TestTelemetryContextUtilization verifies the ratio is used/window and is 0
 // when the window is unknown.
 func TestTelemetryContextUtilization(t *testing.T) {
@@ -198,6 +227,8 @@ func TestTelemetryEventEnvelope(t *testing.T) {
 		ContextUtilization: 0.5,
 		ContextTokens:      1000,
 		ContextWindow:      2000,
+		InputTokens:        1200,
+		OutputTokens:       80,
 		ToolDurationsMs:    map[string]agentcore.ToolTiming{"echo": {Count: 2, TotalMs: 40}},
 	})
 	if env["type"] != agentcore.EventTelemetry {
@@ -208,6 +239,9 @@ func TestTelemetryEventEnvelope(t *testing.T) {
 	}
 	if env["contextUtilization"] != 0.5 || env["contextTokens"] != 1000 || env["contextWindow"] != 2000 {
 		t.Errorf("context fields wrong: %+v", env)
+	}
+	if env["inputTokens"] != 1200 || env["outputTokens"] != 80 {
+		t.Errorf("token fields wrong: %+v", env)
 	}
 	tools, ok := env["toolDurationsMs"].(map[string]map[string]any)
 	if !ok {

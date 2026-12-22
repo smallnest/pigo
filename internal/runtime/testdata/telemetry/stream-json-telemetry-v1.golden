@@ -6,6 +6,7 @@
   "contextUtilization": 0.75,
   "contextWindow": 128000,
   "inputTokens": 150000,
+  "outputTokens": 2400,
   "toolDurationsMs": {
     "bash": {
       "count": 4,

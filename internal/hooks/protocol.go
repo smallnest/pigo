@@ -31,9 +31,12 @@ type HookInput struct {
 	ToolResponse   json.RawMessage `json:"tool_response,omitempty"` // PostToolUse
 	Prompt         string          `json:"prompt,omitempty"`        // UserPromptSubmit
 	StopReason     string          `json:"stop_reason,omitempty"`   // Stop/SessionEnd
-	Source         string          `json:"source,omitempty"`        // SessionStart (startup/resume)
-	Trigger        string          `json:"trigger,omitempty"`       // PreCompact (manual/auto)
-	Message        string          `json:"message,omitempty"`       // Notification
+	// LastAssistantMessage is the text of the last assistant message, on
+	// Stop/SubagentStop, mirroring Claude Code's hook input field.
+	LastAssistantMessage string `json:"last_assistant_message,omitempty"`
+	Source               string `json:"source,omitempty"`  // SessionStart (startup/resume)
+	Trigger              string `json:"trigger,omitempty"` // PreCompact (manual/auto)
+	Message              string `json:"message,omitempty"` // Notification
 }
 
 // HookOutput is the optional JSON a hook may print to stdout to influence the

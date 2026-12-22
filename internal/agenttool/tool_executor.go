@@ -53,7 +53,7 @@ type ToolExecutorConfig struct {
 // failure is encoded into the returned message with IsError=true.
 func executeToolCall(ctx context.Context, cfg ToolExecutorConfig, call agentcore.AgentToolCall, emit agentcore.EmitFunc) (agentcore.ToolResultMessage, bool) {
 	// 1. prepare: lookup, prepareArguments, validate, beforeToolCall.
-	tool, args, prep, isError := prepareToolCall(ctx, cfg, call)
+	tool, args, feedback, prep, isError := prepareToolCall(ctx, cfg, call)
 	if prep != nil {
 		// Prepare short-circuited (unknown tool / prepare error / validation /
 		// block / abort): finalize the error result without executing.
@@ -67,6 +67,11 @@ func executeToolCall(ctx context.Context, cfg ToolExecutorConfig, call agentcore
 		}
 	}
 	result, isError := runToolWithRetry(ctx, cfg, tool, call, args, emit)
+	if feedback != "" {
+		content := append(agentcore.ContentList{}, result.Content...)
+		content = append(content, agentcore.NewTextContent(feedback))
+		result.Content = content
+	}
 
 	// 3. finalize: afterToolCall overrides.
 	return finalizeToolCall(ctx, cfg, call, result, isError, emit)
@@ -75,17 +80,18 @@ func executeToolCall(ctx context.Context, cfg ToolExecutorConfig, call agentcore
 // prepareToolCall performs the prepare phase. On success it returns the tool and
 // the (possibly rewritten) arguments with a nil result. On any short-circuit it
 // returns a non-nil *AgentToolResult and the isError flag.
-func prepareToolCall(ctx context.Context, cfg ToolExecutorConfig, call agentcore.AgentToolCall) (agentcore.AgentTool, json.RawMessage, *agentcore.AgentToolResult, bool) {
+func prepareToolCall(ctx context.Context, cfg ToolExecutorConfig, call agentcore.AgentToolCall) (agentcore.AgentTool, json.RawMessage, string, *agentcore.AgentToolResult, bool) {
+	var feedback string
 	if ctx.Err() != nil {
 		r := errorResult(fmt.Sprintf("tool %q aborted before execution", call.Name))
-		return nil, nil, &r, true
+		return nil, nil, "", &r, true
 	}
 
 	// Registry lookup.
 	tool, ok := cfg.Registry.Get(call.Name)
 	if !ok {
 		r := errorResult(fmt.Sprintf("unknown tool %q", call.Name))
-		return nil, nil, &r, true
+		return nil, nil, "", &r, true
 	}
 
 	// prepareArguments (optional).
@@ -94,7 +100,7 @@ func prepareToolCall(ctx context.Context, cfg ToolExecutorConfig, call agentcore
 		prepared, err := cfg.PrepareArguments(ctx, call.Name, args)
 		if err != nil {
 			r := errorResult(fmt.Sprintf("prepareArguments for %q failed: %v", call.Name, err))
-			return nil, nil, &r, true
+			return nil, nil, "", &r, true
 		}
 		args = prepared
 	}
@@ -102,10 +108,10 @@ func prepareToolCall(ctx context.Context, cfg ToolExecutorConfig, call agentcore
 	// JSON Schema validation.
 	if errs := cfg.Registry.Validate(call.Name, args); len(errs) > 0 {
 		r := ValidationErrorResult(call.Name, errs)
-		return nil, nil, &r, true
+		return nil, nil, "", &r, true
 	}
 
-	// beforeToolCall hook (may block or rewrite arguments).
+	// beforeToolCall hook (may block, rewrite arguments or add feedback).
 	if cfg.BeforeToolCall != nil {
 		if dec := cfg.BeforeToolCall(ctx, agentcore.AgentToolCall{ID: call.ID, Name: call.Name, Arguments: args}); dec != nil {
 			if dec.Block {
@@ -118,7 +124,7 @@ func prepareToolCall(ctx context.Context, cfg ToolExecutorConfig, call agentcore
 				if dec.Details != nil {
 					r.Details = *dec.Details
 				}
-				return nil, nil, &r, true
+				return nil, nil, "", &r, true
 			}
 			// Argument rewrite (PreToolUse updatedInput): replace and re-validate
 			// so a hook cannot smuggle schema-invalid args past the tool.
@@ -126,13 +132,14 @@ func prepareToolCall(ctx context.Context, cfg ToolExecutorConfig, call agentcore
 				args = dec.UpdatedInput
 				if errs := cfg.Registry.Validate(call.Name, args); len(errs) > 0 {
 					r := ValidationErrorResult(call.Name, errs)
-					return nil, nil, &r, true
+					return nil, nil, "", &r, true
 				}
 			}
+			feedback = dec.AdditionalContext
 		}
 	}
 
-	return tool, args, nil, false
+	return tool, args, feedback, nil, false
 }
 
 // runToolWithRetry wraps runTool with the classified, bounded retry policy at

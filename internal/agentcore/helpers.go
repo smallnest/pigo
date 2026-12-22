@@ -65,12 +65,14 @@ type PrepareArgumentsFunc func(ctx context.Context, toolName string, args json.R
 // Content/Details override the default block message when set. When Block is
 // false and UpdatedInput is non-empty, it replaces the tool's raw arguments
 // before execution (PreToolUse rewrite, FR-8); the replacement is re-validated
-// against the tool schema.
+// against the tool schema. AdditionalContext is appended to the executed
+// tool's result as a text block (PreToolUse feedback).
 type BeforeToolCallDecision struct {
-	Block        bool
-	Content      *ContentList
-	Details      *any
-	UpdatedInput json.RawMessage
+	Block             bool
+	Content           *ContentList
+	Details           *any
+	UpdatedInput      json.RawMessage
+	AdditionalContext string
 }
 
 // BeforeToolCallFunc runs after validation and may block the call (permission /

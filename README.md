@@ -663,6 +663,7 @@ pigo 向 hook 命令的 stdin 写入**单行 JSON**。只包含可观察、非�
 | `tool_response` | 工具返回（PostToolUse） |
 | `prompt` | 用户输入（UserPromptSubmit） |
 | `stop_reason` | 结束原因（Stop/SessionEnd） |
+| `last_assistant_message` | 最后一条 assistant 消息的文本（Stop/SubagentStop） |
 | `source` | `startup` 或 `resume`（SessionStart） |
 | `trigger` | `manual` 或 `auto`（PreCompact） |
 | `message` | 通知内容（Notification） |

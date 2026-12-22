@@ -7,6 +7,7 @@
   "context_window": 128000,
   "context_utilization": 0.75,
   "input_tokens": 150000,
+  "output_tokens": 2400,
   "cache_read_tokens": 104000,
   "cache_write_tokens": 12000,
   "tool_durations_ms": {

@@ -2,9 +2,13 @@ package run
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/hooks"
 )
 
@@ -80,5 +84,30 @@ func TestSubagentStopEvent(t *testing.T) {
 	dec := seam(context.Background(), nil)
 	if dec == nil || !dec.Block || !strings.Contains(dec.Guidance, "sub not done") {
 		t.Fatalf("SubagentStop block not honored, got %+v", dec)
+	}
+}
+
+// TestStopHookSendsLastAssistantMessage verifies the Stop hook input carries
+// the text of the run's last assistant message, as Claude Code's does.
+func TestStopHookSendsLastAssistantMessage(t *testing.T) {
+	in := filepath.Join(t.TempDir(), "hook.json")
+	d := stopDispatcher(t, "Stop", fmt.Sprintf(`cat > %q`, in))
+	seam := stopHook(d, HookDeps{SessionID: "s1"}, "Stop", 2)
+	ctx := &agentcore.AgentContext{Messages: agentcore.MessageList{
+		agentcore.UserMessage{RoleField: agentcore.RoleUser, Content: agentcore.ContentList{agentcore.NewTextContent("hi")}},
+		agentcore.AssistantMessage{RoleField: agentcore.RoleAssistant, Content: agentcore.ContentList{agentcore.NewTextContent("Done.")}},
+	}}
+	if dec := seam(context.Background(), ctx); dec != nil {
+		t.Fatalf("unexpected decision: %+v", dec)
+	}
+	b, err := os.ReadFile(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"last_assistant_message":"Done."`) {
+		t.Errorf("hook input lacks last_assistant_message: %s", b)
+	}
+	if !strings.Contains(string(b), `"event_type":"Stop"`) {
+		t.Errorf("hook input lacks event_type: %s", b)
 	}
 }

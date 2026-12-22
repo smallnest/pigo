@@ -44,6 +44,7 @@ type TelemetrySummary struct {
 	ContextWindow      int                          `json:"context_window"`
 	ContextUtilization float64                      `json:"context_utilization"`
 	InputTokens        int                          `json:"input_tokens"`
+	OutputTokens       int                          `json:"output_tokens"`
 	CacheReadTokens    int                          `json:"cache_read_tokens"`
 	CacheWriteTokens   int                          `json:"cache_write_tokens"`
 	ToolDurations      map[string]ToolTimingSummary `json:"tool_durations_ms"`
@@ -66,6 +67,7 @@ func TelemetrySummaryFromEvent(e agentcore.TelemetryEvent) TelemetrySummary {
 		ContextWindow:      e.ContextWindow,
 		ContextUtilization: e.ContextUtilization,
 		InputTokens:        e.InputTokens,
+		OutputTokens:       e.OutputTokens,
 		CacheReadTokens:    e.CacheReadTokens,
 		CacheWriteTokens:   e.CacheWriteTokens,
 		ToolDurations:      tools,

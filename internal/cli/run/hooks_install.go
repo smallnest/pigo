@@ -109,8 +109,11 @@ func preToolCallHook(d *hooks.Dispatcher, deps HookDeps) agentcore.BeforeToolCal
 			content := agentcore.ContentList{agentcore.NewTextContent(hookReason(dec.Reason, call.Name))}
 			return &agentcore.BeforeToolCallDecision{Block: true, Content: &content}
 		}
-		if len(dec.UpdatedInput) > 0 {
-			return &agentcore.BeforeToolCallDecision{UpdatedInput: dec.UpdatedInput}
+		if len(dec.UpdatedInput) > 0 || dec.AdditionalContext != "" {
+			return &agentcore.BeforeToolCallDecision{
+				UpdatedInput:      dec.UpdatedInput,
+				AdditionalContext: dec.AdditionalContext,
+			}
 		}
 		return nil
 	}

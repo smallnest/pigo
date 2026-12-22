@@ -36,11 +36,13 @@ type telemetry struct {
 	// toolTimings aggregates finished tool durations by tool name.
 	toolTimings map[string]agentcore.ToolTiming
 
-	// cacheReadTokens / cacheWriteTokens / inputTokens sum Usage across the
-	// run's assistant messages so the summary can report cache-hit rates.
+	// cacheReadTokens / cacheWriteTokens / inputTokens / outputTokens sum Usage
+	// across the run's assistant messages so the summary can report cache-hit
+	// rates and token totals.
 	cacheReadTokens  int
 	cacheWriteTokens int
 	inputTokens      int
+	outputTokens     int
 	// countedUsage dedupes by (API, ResponseID) so a re-delivered MessageEnd
 	// for the same response (e.g. a partial and a final copy both carrying
 	// Usage) cannot double count. Entries with no ResponseID are not deduped.
@@ -146,6 +148,7 @@ func (t *telemetry) countUsage(msg agentcore.AssistantMessage) {
 		t.countedUsage[key] = struct{}{}
 	}
 	t.inputTokens += u.InputTokens
+	t.outputTokens += u.OutputTokens
 	t.cacheReadTokens += u.CacheReadTokens
 	t.cacheWriteTokens += u.CacheWriteTokens
 }
@@ -190,5 +193,6 @@ func (t *telemetry) summary() agentcore.TelemetryEvent {
 		CacheReadTokens:    t.cacheReadTokens,
 		CacheWriteTokens:   t.cacheWriteTokens,
 		InputTokens:        t.inputTokens,
+		OutputTokens:       t.outputTokens,
 	}
 }

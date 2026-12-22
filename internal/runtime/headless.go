@@ -203,6 +203,13 @@ func eventEnvelope(ev agentcore.AgentEvent) map[string]any {
 		env["messageCount"] = len(e.Messages)
 	case agentcore.TurnEndEvent:
 		env["stopReason"] = e.Message.StopReason
+		model := e.Message.Model
+		if model == "" {
+			model = e.Message.ResponseModel
+		}
+		if model != "" {
+			env["model"] = model
+		}
 		if text := agentcore.ContentToText(e.Message.Content); text != "" {
 			env["text"] = text
 		}
@@ -250,6 +257,7 @@ func eventEnvelope(ev agentcore.AgentEvent) map[string]any {
 		env["contextTokens"] = e.ContextTokens
 		env["contextWindow"] = e.ContextWindow
 		env["inputTokens"] = e.InputTokens
+		env["outputTokens"] = e.OutputTokens
 		env["cacheReadTokens"] = e.CacheReadTokens
 		env["cacheWriteTokens"] = e.CacheWriteTokens
 		tools := make(map[string]map[string]any, len(e.ToolDurationsMs))

@@ -118,6 +118,32 @@ func TestPostToolUseAppendsFeedback(t *testing.T) {
 	}
 }
 
+// TestPreToolUseAdditionalContextAppendsFeedback: a PreToolUse hook that allows
+// the call and returns additionalContext has that context appended to the
+// tool's result, as PostToolUse feedback is.
+func TestPreToolUseAdditionalContextAppendsFeedback(t *testing.T) {
+	ran := false
+	tool := recordingTool{name: "write", ran: &ran}
+	cmd := `echo '{"additionalContext":"path claimed by another pane"}'`
+	set := hooks.HookSet{
+		"PreToolUse": {{Matcher: "write", Hooks: []hooks.HookConfig{{Command: cmd}}}},
+	}
+	cfg := wiredConfig(t, tool, set)
+
+	call := agentcore.AgentToolCall{ID: "1", Name: "write", Arguments: json.RawMessage(`{"path":"a.go"}`)}
+	msgs, _ := agenttool.ExecuteToolCalls(context.Background(), cfg.Batch, []agentcore.AgentToolCall{call}, nil)
+	if !ran {
+		t.Fatal("tool should execute; an allowing PreToolUse hook must not block")
+	}
+	if msgs[0].IsError {
+		t.Fatalf("call should not error: %+v", msgs[0])
+	}
+	txt := allTextOfMsg(msgs[0])
+	if !strings.Contains(txt, "executed") || !strings.Contains(txt, "path claimed by another pane") {
+		t.Fatalf("result = %q, want it to carry the tool output and hook context", txt)
+	}
+}
+
 // TestPreToolUseUpdatedInputRewritesArgs: a PreToolUse hook returns updatedInput,
 // which must replace the tool's arguments before execution.
 func TestPreToolUseUpdatedInputRewritesArgs(t *testing.T) {
