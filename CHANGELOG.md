@@ -11,6 +11,8 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.20] - 2026-12-22
+
 ### Added
 - `--session-id <id>` pins the id of a new session across headless, TUI, and
   REPL runs, mirroring Claude Code and Pi. It validates the id, rejects
@@ -411,7 +413,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.19...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.20...HEAD
+[0.5.20]: https://github.com/smallnest/pigo/compare/v0.5.19...v0.5.20
 [0.5.19]: https://github.com/smallnest/pigo/compare/v0.5.18...v0.5.19
 [0.5.18]: https://github.com/smallnest/pigo/compare/v0.5.17...v0.5.18
 [0.5.17]: https://github.com/smallnest/pigo/compare/v0.5.16...v0.5.17
