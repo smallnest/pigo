@@ -98,8 +98,8 @@ func EstimateTokens(msg agentcore.Message) int {
 }
 
 // calculateContextTokens derives total context tokens from a provider usage
-// block. pigo's Usage only reports input/output, so we sum them (pi additionally
-// folds cache read/write, which pigo does not track).
+// block. Usage.InputTokens is the full prompt cost, including cache reads and
+// writes, so adding output gives the complete context size.
 func calculateContextTokens(u agentcore.Usage) int {
 	return u.InputTokens + u.OutputTokens
 }

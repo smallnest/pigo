@@ -115,6 +115,27 @@ func TestBuildConfigAssembly(t *testing.T) {
 	}
 }
 
+func TestBuildConfigForwardsOutputSettings(t *testing.T) {
+	store := newTestStore(t)
+	s, _, err := newRunSessionWithStore(store, Options{
+		Model:           "opus-test",
+		ProviderName:    "anthropic",
+		MaxOutputTokens: 4096,
+		ServiceTier:     "priority",
+	})
+	if err != nil {
+		t.Fatalf("newRunSessionWithStore: %v", err)
+	}
+
+	cfg := s.buildConfig()
+	if got := cfg.Extra["max_tokens"]; got != 4096 {
+		t.Errorf("cfg.Extra[max_tokens] = %v, want 4096", got)
+	}
+	if got := cfg.Extra["service_tier"]; got != "priority" {
+		t.Errorf("cfg.Extra[service_tier] = %v, want priority", got)
+	}
+}
+
 // TestFreshSessionPersists starts a fresh session, appends a turn to the context,
 // persists it, and confirms it round-trips back through the store (FR-16 persist).
 func TestFreshSessionPersists(t *testing.T) {

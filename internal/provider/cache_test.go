@@ -49,7 +49,8 @@ data: [DONE]
 }
 
 // TestAnthropicDecoderReadsCacheUsage verifies cache_read/creation tokens
-// reported in message_start are carried into Usage.
+// reported in message_start are carried into Usage and folded into InputTokens
+// as the total prompt cost.
 func TestAnthropicDecoderReadsCacheUsage(t *testing.T) {
 	body := `event: message_start
 data: {"type":"message_start","message":{"id":"msg_1","model":"claude-opus-4-8","usage":{"input_tokens":12,"output_tokens":1,"cache_read_input_tokens":400,"cache_creation_input_tokens":50}}}
@@ -75,8 +76,8 @@ data: {"type":"message_stop"}
 		t.Fatal("usage missing")
 	}
 	u := *final.Usage
-	if u.InputTokens != 12 || u.OutputTokens != 9 || u.CacheReadTokens != 400 || u.CacheWriteTokens != 50 {
-		t.Errorf("usage = %+v, want input=12 output=9 cacheRead=400 cacheWrite=50", u)
+	if u.InputTokens != 462 || u.OutputTokens != 9 || u.CacheReadTokens != 400 || u.CacheWriteTokens != 50 {
+		t.Errorf("usage = %+v, want input=462 (12 uncached + 400 cache_read + 50 cache_write) output=9 cacheRead=400 cacheWrite=50", u)
 	}
 }
 

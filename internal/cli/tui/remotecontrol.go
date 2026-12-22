@@ -7,8 +7,9 @@
 // while a client is connected.
 //
 // The non-remote path is unchanged: when no session is active the mirror is a
-// no-op, waitRemoteInput returns a nil Cmd, and buildConfig installs no
-// BeforeToolCall (tools run under the up-front trust the TUI already grants).
+// no-op and waitRemoteInput returns a nil Cmd. buildConfig always installs the
+// session trust gate when trust is enabled; remote control adds the browser
+// confirmation path for untrusted side-effect calls.
 package tui
 
 import (
@@ -78,24 +79,26 @@ func (s *runSession) stopRemote() {
 	s.remote = nil
 }
 
-// remoteConfirmSeam builds the BeforeToolCall seam that routes side-effect
-// tool-call confirmations to the paired browser while one is connected. When no
-// browser is connected (or the tool is not side-effecting, or the cwd is
-// trusted) it returns nil so the tool runs under the up-front trust the TUI
-// grants — the non-remote behavior is unchanged.
+// toolTrustSeam builds the BeforeToolCall gate for TUI sessions. Trusted
+// directories allow side-effect tools. Untrusted directories ask the paired
+// browser when remote control has a client, and otherwise block with a /trust
+// hint because the full-screen TUI has no local stdin confirmation prompt.
 //
 // A ctx cancellation (interrupt) makes Confirm return remote=false, which is
 // treated as a denial so an interrupted run does not silently proceed.
-func remoteConfirmSeam(rs *remoteSession, mgr *trust.Manager, cwd string) agentcore.BeforeToolCallFunc {
+func toolTrustSeam(rs *remoteSession, mgr *trust.Manager, cwd string) agentcore.BeforeToolCallFunc {
+	if mgr == nil {
+		return nil
+	}
 	return func(ctx context.Context, call agentcore.AgentToolCall) *agentcore.BeforeToolCallDecision {
-		if !rs.hasClient() || mgr == nil {
-			return nil
-		}
 		if !trust.SideEffectTools[call.Name] {
 			return nil
 		}
 		if mgr.IsTrusted(cwd) {
 			return nil
+		}
+		if !rs.hasClient() {
+			return blockUntrustedToolCall(call, cwd)
 		}
 		summary := trust.ToolCallSummary(call)
 		status := programstatus.FromContext(ctx)
@@ -107,19 +110,19 @@ func remoteConfirmSeam(rs *remoteSession, mgr *trust.Manager, cwd string) agentc
 			status.Working("Thinking")
 		}
 		if !remote {
-			return blockRemoteToolCall(call, cwd)
+			return blockUntrustedToolCall(call, cwd)
 		}
 		if d.Always {
 			mgr.SetSessionTrust(cwd)
 		}
 		if !d.Approve {
-			return blockRemoteToolCall(call, cwd)
+			return blockUntrustedToolCall(call, cwd)
 		}
 		return nil
 	}
 }
 
-func blockRemoteToolCall(call agentcore.AgentToolCall, cwd string) *agentcore.BeforeToolCallDecision {
+func blockUntrustedToolCall(call agentcore.AgentToolCall, cwd string) *agentcore.BeforeToolCallDecision {
 	msg := fmt.Sprintf("tool %q blocked: %s is not trusted (use /trust to trust this project)", call.Name, cwd)
 	return &agentcore.BeforeToolCallDecision{
 		Block:   true,

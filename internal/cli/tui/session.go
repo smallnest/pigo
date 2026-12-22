@@ -234,6 +234,9 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		fmt.Fprintf(os.Stderr, "pigo: cannot resolve working directory, trust disabled\n")
 		mgr = nil
 	}
+	if opts.Approve && mgr != nil {
+		mgr.SetSessionTrust(cwd)
+	}
 
 	s := &runSession{
 		store:      store,
@@ -265,7 +268,7 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 	// warning rather than failing the TUI launch.
 	transcriptPath, _ := store.Path(header.ID)
 	s.hookDeps = run.HookDeps{SessionID: header.ID, ProjectDir: cwd, TranscriptPath: transcriptPath, WarnLog: os.Stderr}
-	trusted := opts.Approve || (mgr != nil && mgr.IsTrusted(cwd))
+	trusted := mgr != nil && mgr.IsTrusted(cwd)
 	var baseOnEvent func(agentcore.AgentEvent)
 	if n := plugin.NewEventNotifier(opts.Plugins, os.Stderr); n != nil {
 		baseOnEvent = n.Handle
@@ -358,10 +361,10 @@ func chainTUIEvent(prev, next func(agentcore.AgentEvent)) func(agentcore.AgentEv
 
 // buildConfig assembles the RunConfig for one turn from the live config and
 // collaborators. It replicates repl.streamRun's assembly (same LoopConfig fields,
-// tool registry and reminders) minus the interactive trust confirmation hook: the
-// TUI has no stdin prompt to confirm side-effect tool calls on, so tools run
-// under the trust granted up front by --approve (Options.Approve) rather than a
-// per-call BeforeToolCall prompt. The stream fn is derived from the live provider
+// tool registry and reminders), with a TUI trust gate instead of the REPL's
+// stdin confirmation prompt: trusted directories allow side-effect tools,
+// paired remote control can confirm in the browser, and otherwise the call is
+// blocked with a /trust hint. The stream fn is derived from the live provider
 // and the API key resolved through the credential store, exactly as the REPL does.
 func (s *runSession) buildConfig() runtime.RunConfig {
 	cfg := runtime.RunConfig{
@@ -383,6 +386,15 @@ func (s *runSession) buildConfig() runtime.RunConfig {
 		SessionID:  s.header.ID,
 		MemoryRoot: s.memoryRoot,
 	}
+	if s.live.MaxOutputTokens > 0 || s.live.ServiceTier != "" {
+		cfg.Extra = make(map[string]any)
+		if s.live.MaxOutputTokens > 0 {
+			cfg.Extra["max_tokens"] = s.live.MaxOutputTokens
+		}
+		if s.live.ServiceTier != "" {
+			cfg.Extra["service_tier"] = s.live.ServiceTier
+		}
+	}
 	// Per-turn wiring of the tool-execution + Stop seams; nil dispatcher is a
 	// no-op so the hot path pays nothing when no hooks are configured (FR-18).
 	if s.dispatcher != nil {
@@ -393,17 +405,13 @@ func (s *runSession) buildConfig() runtime.RunConfig {
 	if s.schedule != nil {
 		cfg.GetFollowUpMessages = s.schedule.FollowUpMessages
 	}
-	// When remote control is active, route side-effect tool-call confirmations to
-	// the paired browser (no-op when no client is connected or the cwd is trusted,
-	// so the non-remote path is unchanged). The trust manager is read from the
-	// shared store; a nil manager disables the seam.
-	if s.remote != nil {
-		if mgr, err := trust.NewManager(trust.DefaultPath()); err == nil {
-			cfg.Batch.ToolExecutorConfig.BeforeToolCall = run.ChainBeforeToolCall(
-				remoteConfirmSeam(s.remote, mgr, s.hookDeps.ProjectDir),
-				cfg.Batch.ToolExecutorConfig.BeforeToolCall,
-			)
-		}
+	// The trust gate runs before hook seams so an untrusted cwd cannot bypass
+	// confirmation through a project hook.
+	if s.trust != nil {
+		cfg.Batch.ToolExecutorConfig.BeforeToolCall = run.ChainBeforeToolCall(
+			toolTrustSeam(s.remote, s.trust, s.cwd),
+			cfg.Batch.ToolExecutorConfig.BeforeToolCall,
+		)
 	}
 	return cfg
 }

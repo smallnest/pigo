@@ -302,7 +302,7 @@ func (d *AnthropicDecoder) partial() agentcore.AssistantMessage {
 	}
 	if d.inputTokens != 0 || d.outputTokens != 0 || d.cacheReadTokens != 0 || d.cacheWriteTokens != 0 {
 		msg.Usage = &agentcore.Usage{
-			InputTokens:      d.inputTokens,
+			InputTokens:      d.inputTokens + d.cacheReadTokens + d.cacheWriteTokens,
 			OutputTokens:     d.outputTokens,
 			CacheReadTokens:  d.cacheReadTokens,
 			CacheWriteTokens: d.cacheWriteTokens,

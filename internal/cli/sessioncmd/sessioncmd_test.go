@@ -76,6 +76,23 @@ func TestRunExportStdoutJSONLRequiresNoRedact(t *testing.T) {
 	}
 }
 
+// TestRunExportStdoutRejectsHTML verifies stdout export rejects the
+// file-oriented HTML format instead of silently emitting Markdown.
+func TestRunExportStdoutRejectsHTML(t *testing.T) {
+	_, id := seedSession(t)
+	var stdout, stderr bytes.Buffer
+	code := Run("export", []string{id, "--format", "html"}, &stdout, &stderr)
+	if code != 2 {
+		t.Fatalf("exit = %d, want 2 (stderr=%q)", code, stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "--output") {
+		t.Errorf("stderr = %q, want guidance to use --output", stderr.String())
+	}
+}
+
 // TestRunExportUsageErrors verifies the usage guardrails: unknown subcommand,
 // missing id, unknown flag.
 func TestRunExportUsageErrors(t *testing.T) {
@@ -84,6 +101,7 @@ func TestRunExportUsageErrors(t *testing.T) {
 		{},
 		{"--format", "md"},
 		{"some-id", "--bogus"},
+		{"some-id", "--format", "xml"},
 	}
 	for _, args := range cases {
 		if code := Run("export", args, &stdout, &stderr); code != 2 {

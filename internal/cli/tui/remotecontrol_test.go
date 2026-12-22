@@ -12,6 +12,7 @@ import (
 // remote-control lifecycle tests (no resume, no tools).
 func newRemoteTestSession(t *testing.T) *runSession {
 	t.Helper()
+	t.Setenv("PIGO_HOME", t.TempDir())
 	store := newTestStore(t)
 	s, _, err := newRunSessionWithStore(store, Options{})
 	if err != nil {
@@ -70,30 +71,11 @@ func TestStartStopRemote(t *testing.T) {
 	s.stopRemote()
 }
 
-// TestBuildConfigInstallsRemoteSeam asserts buildConfig only installs the
-// BeforeToolCall confirm seam while a remote session is present: off by default
-// (up-front trust unchanged), wired once /remote-control is running.
-func TestBuildConfigInstallsRemoteSeam(t *testing.T) {
-	s := newRemoteTestSession(t)
-
-	if cfg := s.buildConfig(); cfg.Batch.ToolExecutorConfig.BeforeToolCall != nil {
-		t.Error("BeforeToolCall should be nil when remote control is off")
-	}
-
-	if _, err := s.startRemote(); err != nil {
-		t.Fatalf("startRemote: %v", err)
-	}
-	defer s.stopRemote()
-
-	if cfg := s.buildConfig(); cfg.Batch.ToolExecutorConfig.BeforeToolCall == nil {
-		t.Error("BeforeToolCall should be installed when remote control is on")
-	}
-}
-
 // TestBuildConfigChainsRemoteSeamWithHooks verifies enabling /remote-control
 // does not overwrite PreToolUse hooks installed by InstallSeams.
 func TestBuildConfigChainsRemoteSeamWithHooks(t *testing.T) {
 	s := newRemoteTestSession(t)
+	s.trust.SetSessionTrust(s.cwd)
 	s.dispatcher = hooks.NewDispatcher(hooks.HookSet{
 		hooks.EventPreToolUse: {{
 			Matcher: "bash",
@@ -115,20 +97,18 @@ func TestBuildConfigChainsRemoteSeamWithHooks(t *testing.T) {
 	}
 }
 
-// TestRemoteConfirmSeamAllowsWhenNoClient verifies the confirm seam is a no-op
-// (returns nil = allow under up-front trust) when no browser is connected, so a
-// running-but-unpaired server never blocks tool calls.
-func TestRemoteConfirmSeamAllowsWhenNoClient(t *testing.T) {
-	s := newRemoteTestSession(t)
+// TestTrustSeamBlocksUnpairedRemote verifies a running-but-unpaired remote
+// server does not bypass the TUI trust gate for side-effect tools.
+func TestTrustSeamBlocksUnpairedRemote(t *testing.T) {
+	s := newTrustTestSession(t, Options{})
 	if _, err := s.startRemote(); err != nil {
 		t.Fatalf("startRemote: %v", err)
 	}
 	defer s.stopRemote()
 
-	// No client is paired, so hasClient() is false and the seam must allow.
-	seam := remoteConfirmSeam(s.remote, nil, "/tmp/project")
-	if d := seam(t.Context(), agentcore.AgentToolCall{Name: "bash"}); d != nil {
-		t.Errorf("seam should allow (nil) with no client, got %+v", d)
+	seam := s.buildConfig().Batch.ToolExecutorConfig.BeforeToolCall
+	if d := seam(t.Context(), agentcore.AgentToolCall{Name: "bash"}); d == nil || !d.Block {
+		t.Fatalf("unpaired remote bash = %+v, want block", d)
 	}
 }
 

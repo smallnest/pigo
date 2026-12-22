@@ -128,11 +128,18 @@ func runExport(args []string, out, errOut io.Writer) int {
 	// No explicit --output: stream the document to stdout so the command
 	// composes in pipelines (pigo session export <id> | less).
 	if outputPath == "" {
-		if format == "" {
-			format = "md"
+		normalized, normErr := normalizeShareFormat(format)
+		if normErr != nil {
+			fmt.Fprintf(errOut, "pigo session export: %v\n", normErr)
+			return 2
 		}
-		if (strings.ToLower(strings.TrimPrefix(format, ".")) == "json" || strings.ToLower(strings.TrimPrefix(format, ".")) == "jsonl") && opts.Redact {
+		format = normalized
+		if (format == "json" || format == "jsonl") && opts.Redact {
 			fmt.Fprintln(errOut, "pigo session export: redaction does not apply to the lossless JSONL export; use --no-redact or the md format")
+			return 2
+		}
+		if format == "html" || format == "htm" {
+			fmt.Fprintln(errOut, "pigo session export: html export requires --output <path>")
 			return 2
 		}
 		header, entries, err := store.LoadEntries(id)
@@ -159,14 +166,34 @@ func runExport(args []string, out, errOut io.Writer) int {
 	return 0
 }
 
+func normalizeShareFormat(format string) (string, error) {
+	normalized := strings.ToLower(strings.TrimPrefix(format, "."))
+	switch normalized {
+	case "":
+		return "md", nil
+	case "md", "markdown", "json", "jsonl", "html", "htm":
+		return normalized, nil
+	default:
+		return "", fmt.Errorf("unknown share format %q (want md, json, or html)", format)
+	}
+}
+
 // writeShareFormat dispatches one in-memory rendering for the stdout path.
 // The html format is file-oriented (self-contained transcript) and is not
 // offered on the stdout path; use --output.
 func writeShareFormat(w io.Writer, header session.SessionHeader, entries []session.Entry, format string, opts session.ShareOptions) error {
-	switch strings.ToLower(strings.TrimPrefix(format, ".")) {
+	normalized, err := normalizeShareFormat(format)
+	if err != nil {
+		return err
+	}
+	switch normalized {
+	case "md", "markdown":
+		return session.WriteMarkdown(w, header, entries, opts)
 	case "json", "jsonl":
 		return session.WriteJSONL(w, header, entries)
+	case "html", "htm":
+		return fmt.Errorf("html export requires --output <path>")
 	default:
-		return session.WriteMarkdown(w, header, entries, opts)
+		return fmt.Errorf("unknown share format %q (want md, json, or html)", format)
 	}
 }
