@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "started_at": "2026-07-19T01:53:23Z",
+  "updated_at": "2026-07-27T22:21:51Z",
+  "repo": "smallnest/pigo",
+  "total_issues": 15,
+  "issues": {
+    "134": {
+      "status": "shipped",
+      "branch": "feat/issue-134-project-trust",
+      "pr": 152,
+      "commit": "823ff6a",
+      "started_at": "2026-07-19T01:55:00Z",
+      "completed_at": "2026-07-19T03:12:28Z",
+      "attempts": 1
+    },
+    "135": {
+      "status": "shipped",
+      "branch": "feat/issue-135-subagent-process",
+      "pr": 153,
+      "commit": "265148c",
+      "started_at": "2026-07-19T03:20:00Z",
+      "completed_at": "2026-07-19T03:47:30Z",
+      "attempts": 1
+    },
+    "331": {
+      "status": "shipped",
+      "phase": "shipped",
+      "branch": "feat/issue-331-shell-arg-tokenizer",
+      "started_at": "2026-07-27T14:37:50Z",
+      "updated_at": "2026-07-27T14:42:37Z",
+      "attempts": 1,
+      "pr": 344,
+      "commit": "fcd1ecf",
+      "completed_at": "2026-07-27T14:42:37Z"
+    },
+    "332": {
+      "status": "shipped",
+      "phase": "shipped",
+      "branch": "feat/issue-332-template-expand-engine",
+      "started_at": "2026-07-27T14:57:14Z",
+      "updated_at": "2026-07-27T14:59:00Z",
+      "attempts": 1,
+      "pr": 346,
+      "commit": "bac907e",
+      "completed_at": "2026-07-27T14:59:00Z"
+    },
+    "333": {
+      "status": "shipped",
+      "phase": "shipped",
+      "branch": "feat/issue-333-parseusercommand-engine",
+      "started_at": "2026-07-27T15:04:09Z",
+      "updated_at": "2026-07-27T15:05:37Z",
+      "attempts": 1,
+      "pr": 348,
+      "commit": "6c17ec4",
+      "completed_at": "2026-07-27T15:05:37Z"
+    },
+    "334": {
+      "status": "shipped",
+      "phase": "shipped",
+      "branch": "feat/issue-334-argument-hint-frontmatter",
+      "started_at": "2026-07-27T15:07:44Z",
+      "updated_at": "2026-07-27T15:09:09Z",
+      "attempts": 1,
+      "pr": 349,
+      "commit": "6bcf3c6",
+      "completed_at": "2026-07-27T15:09:09Z"
+    },
+    "335": {
+      "status": "shipped",
+      "phase": "shipped",
+      "branch": "feat/issue-335-slash-tier-priority",
+      "started_at": "2026-07-27T14:49:24Z",
+      "updated_at": "2026-07-27T14:52:54Z",
+      "attempts": 1,
+      "pr": 345,
+      "commit": "041ee11",
+      "completed_at": "2026-07-27T14:52:54Z"
+    },
+    "336": {
+      "status": "shipped",
+      "phase": "shipped",
+      "branch": "feat/issue-336-global-prompts-dir",
+      "started_at": "2026-07-27T15:00:35Z",
+      "updated_at": "2026-07-27T15:02:37Z",
+      "attempts": 1,
+      "pr": 347,
+      "commit": "e6c4d55",
+      "completed_at": "2026-07-27T15:02:37Z"
+    },
+    "337": {
+      "status": "shipped",
+      "phase": "shipped",
+      "branch": "feat/issue-337-project-prompts",
+      "started_at": "2026-07-27T15:27:52Z",
+      "updated_at": "2026-07-27T15:29:13Z",
+      "attempts": 1,
+      "pr": 352,
+      "commit": "d668ab5",
+      "completed_at": "2026-07-27T15:29:13Z"
+    },
+    "338": {
+      "status": "shipped",
+      "phase": "shipped",
+      "branch": "feat/issue-338-config-prompts-array",
+      "started_at": "2026-07-27T15:18:49Z",
+      "updated_at": "2026-07-27T15:20:33Z",
+      "attempts": 1,
+      "pr": 350,
+      "commit": "3440881",
+      "completed_at": "2026-07-27T15:20:33Z"
+    },
+    "339": {
+      "status": "shipped",
+      "phase": "shipped",
+      "branch": "feat/issue-339-cli-prompt-flags",
+      "started_at": "2026-07-27T15:24:03Z",
+      "updated_at": "2026-07-27T15:25:49Z",
+      "attempts": 1,
+      "pr": 351,
+      "commit": "f09f63c",
+      "completed_at": "2026-07-27T15:25:49Z"
+    },
+    "340": {
+      "status": "shipped",
+      "phase": "shipped",
+      "branch": "feat/issue-340-autocomplete-argument-hint",
+      "started_at": "2026-07-27T15:36:19Z",
+      "updated_at": "2026-07-27T15:37:44Z",
+      "attempts": 1,
+      "pr": 353,
+      "commit": "2db365d",
+      "completed_at": "2026-07-27T15:37:44Z"
+    },
+    "341": {
+      "status": "shipped",
+      "phase": "shipped",
+      "branch": "feat/issue-341-help-lists-templates",
+      "started_at": "2026-07-27T15:43:00Z",
+      "updated_at": "2026-07-27T15:44:22Z",
+      "attempts": 1,
+      "pr": 354,
+      "commit": "910fb41",
+      "completed_at": "2026-07-27T15:44:22Z"
+    },
+    "342": {
+      "status": "shipped",
+      "phase": "shipped",
+      "branch": "feat/issue-342-pkgmgr-prompts-dir",
+      "started_at": "2026-07-27T15:47:33Z",
+      "updated_at": "2026-07-27T15:48:55Z",
+      "attempts": 1,
+      "pr": 355,
+      "commit": "78ad9f0",
+      "completed_at": "2026-07-27T15:48:55Z"
+    },
+    "343": {
+      "status": "shipped",
+      "phase": "shipped",
+      "branch": "feat/issue-343-docs-prompt-templates",
+      "started_at": "2026-07-27T22:20:31Z",
+      "updated_at": "2026-07-27T22:21:51Z",
+      "attempts": 1,
+      "pr": 356,
+      "commit": "db5b25e",
+      "completed_at": "2026-07-27T22:21:51Z"
+    }
+  }
+}
