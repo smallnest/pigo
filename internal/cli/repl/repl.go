@@ -43,6 +43,7 @@ import (
 	"github.com/smallnest/pigo/internal/recap"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
+	"github.com/smallnest/pigo/internal/subagentstatus"
 	"github.com/smallnest/pigo/internal/trust"
 )
 
@@ -65,6 +66,9 @@ type replDeps struct {
 	schedule *agenttool.Schedule
 	slash    *runtime.SlashRegistry
 	creds    *provider.CredentialStore
+	// subagentTracker publishes the session's sub-agent status snapshot for
+	// external consumers (see internal/subagentstatus).
+	subagentTracker *subagentstatus.Tracker
 
 	// notifier delivers agent lifecycle events to subscribed plugins (US-017,
 	// #133). It is nil when no plugin subscribes; DrainStream's OnEvent stays
@@ -634,6 +638,7 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 		deps.reminders = pc.Reminders
 	}
 	ctx = programstatus.WithReporter(ctx, deps.status)
+	deps.subagentTracker.SetSession(deps.header.ID)
 	deps.agentCtx.Messages = append(deps.agentCtx.Messages, agentcore.UserMessage{
 		RoleField: agentcore.RoleUser,
 		Content:   content,
@@ -656,6 +661,7 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 		},
 		Reminders:  deps.reminders,
 		SessionID:  deps.header.ID,
+		Subagents:  deps.subagentTracker,
 		MemoryRoot: deps.memoryRoot,
 	}
 	if deps.live.MaxOutputTokens > 0 || deps.live.ServiceTier != "" {

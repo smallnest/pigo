@@ -29,10 +29,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/jsonrpc"
 	"github.com/smallnest/pigo/internal/provider"
+	"github.com/smallnest/pigo/internal/subagentstatus"
 )
 
 // SubAgentIsolation selects how a sub-agent runs relative to its parent.
@@ -220,7 +222,7 @@ func (t *SubAgentTool) ExecutionMode() agentcore.ToolExecutionMode {
 // the child, so cancelling the parent run cancels in-flight sub-agents (in
 // goroutine mode via ctx; in process mode via ctx cancelling the JSON-RPC call
 // and Close killing the child).
-func (t *SubAgentTool) Execute(ctx context.Context, id string, args json.RawMessage, onUpdate agentcore.ToolUpdateFunc) (agentcore.AgentToolResult, error) {
+func (t *SubAgentTool) Execute(ctx context.Context, id string, args json.RawMessage, onUpdate agentcore.ToolUpdateFunc) (res agentcore.AgentToolResult, err error) {
 	// Goroutine mode requires NewRunConfig (it supplies the in-process provider
 	// stream). Process mode does not - the subprocess resolves its own provider
 	// from Process.Model - so the check is guarded to goroutine mode. This
@@ -239,6 +241,12 @@ func (t *SubAgentTool) Execute(ctx context.Context, id string, args json.RawMess
 		return agentcore.AgentToolResult{}, fmt.Errorf("sub-agent %q: empty prompt", t.spec.Name)
 	}
 
+	tracker := subagentstatus.TrackerFromContext(ctx)
+	if tracker != nil {
+		tracker.Start(id, t.spec.Name, subAgentTaskSummary(a.Description, a.Prompt))
+		defer func() { tracker.Finish(id, err != nil) }()
+	}
+
 	if t.spec.Isolation == SubAgentIsolationProcess {
 		// Process mode returns only the child's final text (the JSON-RPC protocol
 		// does not stream partial updates), so onUpdate is intentionally not
@@ -246,6 +254,15 @@ func (t *SubAgentTool) Execute(ctx context.Context, id string, args json.RawMess
 		return t.executeProcess(ctx, a.Prompt)
 	}
 	return t.executeGoroutine(ctx, id, a.Prompt, a.Description, onUpdate)
+}
+
+// subAgentTaskSummary chooses the one-line task label stored in the status
+// snapshot: the optional description when present, else the prompt.
+func subAgentTaskSummary(description, prompt string) string {
+	if s := strings.TrimSpace(description); s != "" {
+		return s
+	}
+	return prompt
 }
 
 // executeGoroutine runs the child agent loop in-process and returns its final
@@ -307,7 +324,9 @@ func (t *SubAgentTool) executeGoroutine(ctx context.Context, id, prompt, descrip
 	// activity granularity (per child tool start / turn boundary), NOT per text
 	// delta, so event volume stays proportional to the child's tool calls. When
 	// no emitter is present the OnEvent hook is left nil and progress is skipped.
-	if parentEmit := agentcore.ProgressEmitterFromContext(ctx); parentEmit != nil {
+	parentEmit := agentcore.ProgressEmitterFromContext(ctx)
+	tracker := subagentstatus.TrackerFromContext(ctx)
+	if parentEmit != nil || tracker != nil {
 		// chars accumulates the child's streamed text length so a coarse output
 		// token estimate can ride along on each progress event (0 = unknown).
 		chars := 0
@@ -324,12 +343,18 @@ func (t *SubAgentTool) executeGoroutine(ctx context.Context, id, prompt, descrip
 			if act == "" {
 				return
 			}
-			_ = parentEmit(ctx, agentcore.SubAgentProgressEvent{
-				ToolCallID:  id,
-				Description: description,
-				Activity:    act,
-				Tokens:      estimateTokens(chars),
-			})
+			tokens := estimateTokens(chars)
+			if tracker != nil {
+				tracker.Update(id, act, tokens)
+			}
+			if parentEmit != nil {
+				_ = parentEmit(ctx, agentcore.SubAgentProgressEvent{
+					ToolCallID:  id,
+					Description: description,
+					Activity:    act,
+					Tokens:      tokens,
+				})
+			}
 		}
 	}
 	final, err := DrainStream(ctx, stream, h)

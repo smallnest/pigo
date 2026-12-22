@@ -36,6 +36,7 @@ import (
 	"github.com/smallnest/pigo/internal/recap"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
+	"github.com/smallnest/pigo/internal/subagentstatus"
 	"github.com/smallnest/pigo/internal/trust"
 )
 
@@ -54,6 +55,9 @@ type runSession struct {
 	reminders *runtime.ReminderRegistry
 	schedule  *agenttool.Schedule
 	creds     *provider.CredentialStore
+	// subagentTracker publishes the session's sub-agent status snapshot for
+	// external consumers (see internal/subagentstatus).
+	subagentTracker *subagentstatus.Tracker
 
 	// cwd is the directory pigo was launched in, captured once at session
 	// assembly. It is the trust key and the /status environment display.
@@ -239,22 +243,23 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 	}
 
 	s := &runSession{
-		store:      store,
-		header:     header,
-		agentCtx:   agentCtx,
-		live:       live,
-		reg:        run.ToolRegistry(opts.Tools),
-		reminders:  run.TodoReminders(opts.Tools),
-		schedule:   agenttool.ScheduleFromTools(opts.Tools),
-		creds:      creds,
-		cwd:        cwd,
-		trust:      mgr,
-		slash:      newSlashRegistry(opts, live),
-		telemetry:  cli.NewTelemetryHolder(),
-		curLeaf:    curLeaf,
-		persisted:  len(history),
-		memoryRoot: run.MemoryRootFromTools(opts.Tools),
-		memstore:   run.MemoryStoreFromTools(opts.Tools),
+		store:           store,
+		header:          header,
+		agentCtx:        agentCtx,
+		live:            live,
+		reg:             run.ToolRegistry(opts.Tools),
+		reminders:       run.TodoReminders(opts.Tools),
+		schedule:        agenttool.ScheduleFromTools(opts.Tools),
+		creds:           creds,
+		subagentTracker: subagentstatus.New(header.ID, cwd),
+		cwd:             cwd,
+		trust:           mgr,
+		slash:           newSlashRegistry(opts, live),
+		telemetry:       cli.NewTelemetryHolder(),
+		curLeaf:         curLeaf,
+		persisted:       len(history),
+		memoryRoot:      run.MemoryRootFromTools(opts.Tools),
+		memstore:        run.MemoryStoreFromTools(opts.Tools),
 	}
 	// /trust is a per-session command (its closure captures mgr + cwd), so it is
 	// registered here rather than in newSlashRegistry. A nil mgr is a no-op.
@@ -296,6 +301,7 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 // bindHookSession rebinds the hook deps and event observer chain to a session
 // after a switch, so later runs carry the new session id and transcript path.
 func (s *runSession) bindHookSession(id string) {
+	s.subagentTracker.SetSession(id)
 	s.hookDeps.SessionID = id
 	if p, err := s.store.Path(id); err == nil {
 		s.hookDeps.TranscriptPath = p
@@ -384,6 +390,7 @@ func (s *runSession) buildConfig() runtime.RunConfig {
 		},
 		Reminders:  s.reminders,
 		SessionID:  s.header.ID,
+		Subagents:  s.subagentTracker,
 		MemoryRoot: s.memoryRoot,
 	}
 	if s.live.MaxOutputTokens > 0 || s.live.ServiceTier != "" {
@@ -510,6 +517,7 @@ func (s *runSession) startRun(prompt string) (chan tea.Msg, tea.Cmd) {
 	// Use a cancellable context so the two-stage interrupt (FR-14) can stop this
 	// run: cancelling propagates through StartRun/DrainStream, which then emits a
 	// runEndMsg and the model returns to idle.
+	s.subagentTracker.SetSession(s.header.ID)
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancelRun = cancel
 	ctx = programstatus.WithReporter(ctx, programstatus.New(func(seq string) {

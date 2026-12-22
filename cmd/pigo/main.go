@@ -39,6 +39,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/repl"
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/cli/sessioncmd"
+	"github.com/smallnest/pigo/internal/cli/subagentscmd"
 	"github.com/smallnest/pigo/internal/cli/tui"
 	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/dream"
@@ -280,6 +281,7 @@ func printSubcommandHelp(w io.Writer) {
   doctor      check and repair config.toml
   provider    inspect provider connections (list|status|models|check)
   session     list or export stored sessions (list|export <session-id>)
+  subagents   show sub-agent status snapshots (--json, --pane, --session)
   install     install a package, e.g. pigo install npm:<pkg>
   list        list installed packages
   uninstall   remove an installed package
@@ -291,6 +293,9 @@ func main() {
 	// Session subcommands (pigo session export|list, issue #570) dispatch early
 	// like the package-management ones: they are standalone actions that never
 	// touch the interactive/headless flag surface.
+	if len(os.Args) > 1 && os.Args[1] == "subagents" {
+		os.Exit(subagentscmd.Run(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "session" {
 		if len(os.Args) < 3 {
 			fmt.Fprintln(os.Stderr, "usage: pigo session export <session-id> [flags] | pigo session list")

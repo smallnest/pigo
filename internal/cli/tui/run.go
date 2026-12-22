@@ -18,6 +18,7 @@ func Run(opts Options) error {
 	if err != nil {
 		return err
 	}
+	defer s.subagentTracker.Close()
 	p := tea.NewProgram(NewModel(opts).withSession(s, history))
 	_, err = p.Run()
 	return err

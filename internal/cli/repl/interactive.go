@@ -26,6 +26,7 @@ import (
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
+	"github.com/smallnest/pigo/internal/subagentstatus"
 	"github.com/smallnest/pigo/internal/trust"
 )
 
@@ -254,30 +255,33 @@ func Run(opts Options) error {
 	// tool is wired into this session. Not-due / disabled is a cheap no-op.
 	maybeStartBackgroundDream(os.Stdout, dream.ResolveMemoryRoot(), cwd, opts.Dream)
 
+	tracker := subagentstatus.New(header.ID, cwd)
+	defer tracker.Close()
 	return runREPL(os.Stdin, os.Stdout, replDeps{
-		store:      store,
-		header:     header,
-		agentCtx:   agentCtx,
-		live:       live,
-		reg:        reg,
-		reminders:  run.TodoReminders(opts.Tools),
-		schedule:   agenttool.ScheduleFromTools(opts.Tools),
-		slash:      slash,
-		creds:      creds,
-		trust:      mgr,
-		cwd:        cwd,
-		in:         reader,
-		confirmMu:  &sync.Mutex{},
-		curLeaf:    curLeaf,
-		persisted:  len(history),
-		memoryRoot: run.MemoryRootFromTools(opts.Tools),
-		memstore:   run.MemoryStoreFromTools(opts.Tools),
-		snap:       run.SnapshotRecorderFromTools(opts.Tools),
-		jobs:       run.BashJobStoreFromTools(opts.Tools),
-		notifier:   plugin.NewEventNotifier(opts.Plugins, os.Stderr),
-		goal:       agenttool.NewGoalState(),
-		telemetry:  cli.NewTelemetryHolder(),
-		status:     status,
+		store:           store,
+		subagentTracker: tracker,
+		header:          header,
+		agentCtx:        agentCtx,
+		live:            live,
+		reg:             reg,
+		reminders:       run.TodoReminders(opts.Tools),
+		schedule:        agenttool.ScheduleFromTools(opts.Tools),
+		slash:           slash,
+		creds:           creds,
+		trust:           mgr,
+		cwd:             cwd,
+		in:              reader,
+		confirmMu:       &sync.Mutex{},
+		curLeaf:         curLeaf,
+		persisted:       len(history),
+		memoryRoot:      run.MemoryRootFromTools(opts.Tools),
+		memstore:        run.MemoryStoreFromTools(opts.Tools),
+		snap:            run.SnapshotRecorderFromTools(opts.Tools),
+		jobs:            run.BashJobStoreFromTools(opts.Tools),
+		notifier:        plugin.NewEventNotifier(opts.Plugins, os.Stderr),
+		goal:            agenttool.NewGoalState(),
+		telemetry:       cli.NewTelemetryHolder(),
+		status:          status,
 	})
 }
 
