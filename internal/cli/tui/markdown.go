@@ -99,6 +99,12 @@ func renderMarkdown(src string, width int) string {
 	if strings.TrimSpace(src) == "" {
 		return src
 	}
+	// A bare "2." is a Markdown ordered-list marker to glamour, which pushes
+	// the text to a new indented line. The model writes "2." as a plain answer,
+	// not a list, so leave it as raw text when it is the whole block.
+	if isBareOrderedListMarker(src) {
+		return src
+	}
 	r := rendererFor(width)
 	if r == nil {
 		return src
@@ -119,4 +125,19 @@ func renderMarkdown(src string, width int) string {
 		trimmed = ansi.Hardwrap(trimmed, width, false)
 	}
 	return trimmed
+}
+
+// isBareOrderedListMarker reports whether the whole (trimmed) source is a
+// single ordered-list marker such as "2." or "12." with no content after it.
+func isBareOrderedListMarker(src string) bool {
+	s := strings.TrimSpace(src)
+	if len(s) < 2 || s[len(s)-1] != '.' {
+		return false
+	}
+	for i := 0; i < len(s)-1; i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
