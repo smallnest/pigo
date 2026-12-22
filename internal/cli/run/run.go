@@ -72,21 +72,26 @@ type Env struct {
 // dispatched task children authenticate the same way the parent does. policy is
 // the --allowed-tools/--disallowed-tools boundary; it is validated against the
 // fully assembled tool set and then applied, so an unknown tool name is a usage
-// error rather than a silently ineffective boundary. It returns an error rather
-// than exiting so the caller owns exit-code mapping.
-func SetupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, noSkills bool, systemPrompt string, appendSystemPrompt []string, memEnabled bool, policy ToolPolicy) (Env, error) {
-	return setupEnv(model, baseURL, protocol, providerName, apiKey, noTools, noSkills, systemPrompt, appendSystemPrompt, memEnabled, policy, true)
+// error rather than exiting so the caller owns exit-code mapping. workingDir,
+// when non-empty, overrides the process working directory as the root of the
+// tool set and the anchor of the system prompt (the SDK's per-session working
+// directory); an empty value keeps the process working directory.
+func SetupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, noSkills bool, systemPrompt string, appendSystemPrompt []string, memEnabled bool, policy ToolPolicy, workingDir string) (Env, error) {
+	return setupEnv(model, baseURL, protocol, providerName, apiKey, noTools, noSkills, systemPrompt, appendSystemPrompt, memEnabled, policy, workingDir, true)
 }
 
 // SetupEnvHermetic is like SetupEnv but skips automatic external plugin
 // discovery from ~/.pigo/plugins so embedded SDK sessions stay hermetic and do
 // not execute arbitrary host binaries by default.
-func SetupEnvHermetic(model, baseURL, protocol, providerName, apiKey string, noTools, noSkills bool, systemPrompt string, appendSystemPrompt []string, memEnabled bool, policy ToolPolicy) (Env, error) {
-	return setupEnv(model, baseURL, protocol, providerName, apiKey, noTools, noSkills, systemPrompt, appendSystemPrompt, memEnabled, policy, false)
+func SetupEnvHermetic(model, baseURL, protocol, providerName, apiKey string, noTools, noSkills bool, systemPrompt string, appendSystemPrompt []string, memEnabled bool, policy ToolPolicy, workingDir string) (Env, error) {
+	return setupEnv(model, baseURL, protocol, providerName, apiKey, noTools, noSkills, systemPrompt, appendSystemPrompt, memEnabled, policy, workingDir, false)
 }
 
-func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, noSkills bool, systemPrompt string, appendSystemPrompt []string, memEnabled bool, policy ToolPolicy, discoverPlugins bool) (Env, error) {
-	cwd, _ := os.Getwd()
+func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, noSkills bool, systemPrompt string, appendSystemPrompt []string, memEnabled bool, policy ToolPolicy, workingDir string, discoverPlugins bool) (Env, error) {
+	cwd := workingDir
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
 	prov, resolvedName, err := provider.ResolveProvider(model, baseURL, protocol, providerName, os.Getenv)
 	if err != nil {
 		return Env{}, err

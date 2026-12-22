@@ -11,6 +11,18 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+### Added
+- **SDK per-session working directory**: `agent.WithWorkingDir(dir)` roots a
+  session at an existing directory instead of the process cwd — the built-in
+  file tools bound their workspace there, bash runs there, and the system
+  prompt's Environment block and AGENTS.md discovery anchor there
+  (`Session.WorkingDir()` reports the effective root). Task sub-agents inherit
+  the root for tool access, so concurrent sessions can each work in their own
+  checkout directory. The directory is validated and canonicalized
+  (symlink-resolved) at `agent.New`; omitting the option keeps the previous
+  behavior. Note the boundary: only the file tools are confined to the session
+  root — bash is not sandboxed, same as the CLI. (#586)
+
 ## [0.5.17] - 2026-12-22
 
 ### Added
