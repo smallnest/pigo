@@ -11,6 +11,8 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.18] - 2026-12-22
+
 ### Added
 - **SDK per-session working directory**: `agent.WithWorkingDir(dir)` roots a
   session at an existing directory instead of the process cwd — the built-in
@@ -392,7 +394,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.17...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.18...HEAD
+[0.5.18]: https://github.com/smallnest/pigo/compare/v0.5.17...v0.5.18
 [0.5.17]: https://github.com/smallnest/pigo/compare/v0.5.16...v0.5.17
 [0.5.16]: https://github.com/smallnest/pigo/compare/v0.5.15...v0.5.16
 [0.5.15]: https://github.com/smallnest/pigo/compare/v0.5.14...v0.5.15
