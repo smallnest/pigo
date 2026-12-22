@@ -11,6 +11,50 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.17] - 2026-12-22
+
+### Added
+- **TUI themes**: built-in `auto`, `dark`, `light`, `dark-colorblind`,
+  `light-colorblind`, `dark-ansi`, and `light-ansi` palettes, the `/theme`
+  command, and an interactive picker with live preview, syntax-highlight toggle
+  (`Ctrl+T`), Esc restore, and persistence to `config.toml`.
+- **Claude Code-style `/config` command**: tabbed settings panel with search,
+  scrolling indicators, right-aligned on/off values, direct
+  `/config <key> [on|off]` updates, and `/config list`. Boolean changes are
+  persisted back to `config.toml`; `show_thinking`, `show_tool_calls`, and
+  `predict_prompt` were added.
+- **External TUI status line**: `[status_line]` in `config.toml` runs an
+  external command with Claude Code-compatible JSON on stdin (model, workspace,
+  context, thinking/effort, cost/duration, session, transcript path). Output
+  supports up to 6 ANSI-styled lines, and pigo mirrors the active session as a
+  Claude JSONL transcript for commands such as `claude-powerline`.
+- **Next-prompt prediction**: when `predict_prompt` is enabled, a completed
+  response triggers an isolated background request that prefills the next
+  prompt into the input box without overwriting a draft. Disabled by default.
+- **Subagent status for Hyla**: the `task` tool publishes lifecycle snapshots
+  under `$PIGO_HOME/subagents`, and `pigo subagents [--json] [--pane] [--session]`
+  exposes them for Hyla's Subagents view.
+- **Full-border Markdown tables** in TUI/REPL output, shared through the
+  Markdown document renderer.
+- `/theme` saves the selected palette to `config.toml`; `/config` adds live
+  toggles for recap, thinking, tool-call display, and prompt prediction.
+
+### Changed
+- TUI status bar now follows the pigo-statusline powerline layout by default,
+  with tool activity, subagent rows, and working spinner spacing refined.
+- Tool-call cards can be hidden via `show_tool_calls = false`; Bash tool headers
+  are capped at three lines instead of printing long scripts.
+- Inline code no longer gets a dark background in rendered Markdown.
+- Resumed TUI sessions replay persisted tool calls as real cards with inputs,
+  results, and diffs instead of empty `· bash` placeholders.
+
+### Fixed
+- Corrected Anthropic cache token accounting in compaction/status usage.
+- Enforced TUI project-trust gating for side-effect tools while keeping
+  `--approve` and remote confirmation behavior working.
+- Forwarded TUI `max_output_tokens` and `service_tier` through `RunConfig`.
+- Rejected HTML and unknown formats on the `pigo session export` stdout path.
+
 ## [0.5.16] - 2026-12-22
 
 ### Added
@@ -336,7 +380,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.16...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.17...HEAD
+[0.5.17]: https://github.com/smallnest/pigo/compare/v0.5.16...v0.5.17
 [0.5.16]: https://github.com/smallnest/pigo/compare/v0.5.15...v0.5.16
 [0.5.15]: https://github.com/smallnest/pigo/compare/v0.5.14...v0.5.15
 [0.5.14]: https://github.com/smallnest/pigo/compare/v0.5.13...v0.5.14
