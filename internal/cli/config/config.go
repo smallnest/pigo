@@ -184,7 +184,7 @@ type StatusLineConfig struct {
 
 const (
 	defaultStatusLineRefreshMs = 2000
-	defaultStatusLineTimeoutMs = 2000
+	defaultStatusLineTimeoutMs = 5000
 )
 
 // Enabled reports whether the status line command should run.

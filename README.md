@@ -302,7 +302,9 @@ type = "command"
 command = "~/.local/bin/pigo-statusline"
 ```
 
-pigo 会把模型、工作目录、上下文用量、session id、transcript path 等 JSON 从 stdin 传给命令，并把 stdout 的第一行作为底栏显示。默认每 2 秒刷新一次，一次调用最多等待 2 秒；可用 `refresh_ms` / `timeout_ms` 覆盖。未配置或命令执行失败时回退到内置状态栏。
+pigo 会把模型、工作目录、上下文用量、thinking/effort、session id、transcript path、session 时长和改动行数等 JSON 从 stdin 传给命令，并把 stdout 的输出（最多 6 行）作为底栏显示。默认每 2 秒刷新一次，一次调用最多等待 5 秒；可用 `refresh_ms` / `timeout_ms` 覆盖。未配置或命令执行失败时回退到内置状态栏。
+
+为兼容 `claude-powerline` 等按 Claude Code 格式读取 transcript 的 statusline 命令，pigo 还会把当前会话镜像为 Claude JSONL 格式到 `$PIGO_HOME/statusline-claude/projects/pigo/<session-id>.jsonl`；未设置 `CLAUDE_CONFIG_DIR` 时会把该镜像目录传给外部命令。
 
 **按模型名推断的前缀对照**（仅推断能唯一确定 Provider 的前缀；`llama-*`、`qwq-*`、`gemma-*`、`mixtral-*` 等被多家网关服务的家族，以及形如 `provider/model` 的 routed id，不推断，回落到 OpenRouter 默认）：
 

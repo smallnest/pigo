@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/cli/ui"
 )
 
@@ -23,15 +24,26 @@ import (
 // The payload fields mirror what pigo-statusline and other Claude Code
 // statusline commands consume.
 
-const maxStatusLineOutput = 64 << 10
+const (
+	maxStatusLineOutput = 64 << 10
+	maxStatusLineLines  = 6
+)
 
 type statusLineState struct {
 	command string
 	refresh time.Duration
 	timeout time.Duration
 	seq     int
-	text    string
+	lines   []string
 	hasText bool
+
+	started      time.Time
+	turnStarted  time.Time
+	apiDuration  time.Duration
+	lastResponse time.Duration
+	messages     int
+	linesAdded   int
+	linesRemoved int
 }
 
 func newStatusLineState(opts Options) statusLineState {
@@ -48,10 +60,54 @@ func newStatusLineState(opts Options) statusLineState {
 		refresh: refresh,
 		timeout: timeout,
 		seq:     1,
+		started: time.Now(),
 	}
 }
 
 func (s statusLineState) enabled() bool { return s.command != "" }
+
+// resetSessionMetrics rebases the per-session metrics the external statusline
+// payload reports (duration, prompt count, edit line counts) onto history.
+func (s *statusLineState) resetSessionMetrics(started time.Time, history []agentcore.Message) {
+	if started.IsZero() {
+		started = time.Now()
+	}
+	s.started = started
+	s.turnStarted = time.Time{}
+	s.apiDuration = 0
+	s.lastResponse = 0
+	s.messages = 0
+	s.linesAdded = 0
+	s.linesRemoved = 0
+	for _, msg := range history {
+		switch v := msg.(type) {
+		case agentcore.UserMessage:
+			if strings.TrimSpace(agentcore.ContentToText(v.Content)) != "" {
+				s.messages++
+			}
+		case agentcore.ToolResultMessage:
+			if diff, ok := ui.DiffFromDetails(v.Details); ok {
+				added, removed := countDiffLines(diff)
+				s.linesAdded += added
+				s.linesRemoved += removed
+			}
+		}
+	}
+}
+
+func countDiffLines(diff string) (added, removed int) {
+	for _, line := range strings.Split(diff, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++"), strings.HasPrefix(line, "---"):
+			continue
+		case strings.HasPrefix(line, "+"):
+			added++
+		case strings.HasPrefix(line, "-"):
+			removed++
+		}
+	}
+	return added, removed
+}
 
 type statusLineModelInfo struct {
 	ID          string `json:"id"`
@@ -77,10 +133,29 @@ type statusLineContextWindow struct {
 	CurrentUsage        *statusLineCurrentUsage `json:"current_usage,omitempty"`
 }
 
+type statusLineCost struct {
+	TotalCostUSD       float64 `json:"total_cost_usd"`
+	TotalDurationMs    int64   `json:"total_duration_ms"`
+	TotalAPIDurationMs int64   `json:"total_api_duration_ms"`
+	TotalLinesAdded    int     `json:"total_lines_added"`
+	TotalLinesRemoved  int     `json:"total_lines_removed"`
+}
+
+type statusLineThinking struct {
+	Enabled bool `json:"enabled"`
+}
+
+type statusLineEffort struct {
+	Level string `json:"level"`
+}
+
 type statusLinePayload struct {
 	Model          *statusLineModelInfo     `json:"model,omitempty"`
 	Workspace      *statusLineWorkspace     `json:"workspace,omitempty"`
 	ContextWindow  *statusLineContextWindow `json:"context_window,omitempty"`
+	Cost           *statusLineCost          `json:"cost,omitempty"`
+	Thinking       *statusLineThinking      `json:"thinking,omitempty"`
+	Effort         *statusLineEffort        `json:"effort,omitempty"`
 	Exceeds200k    bool                     `json:"exceeds_200k_tokens"`
 	TerminalWidth  int                      `json:"terminal_width"`
 	AgentName      string                   `json:"agent_name"`
@@ -89,9 +164,9 @@ type statusLinePayload struct {
 }
 
 type statusLineMsg struct {
-	seq  int
-	text string
-	err  error
+	seq   int
+	lines []string
+	err   error
 }
 
 type statusLineTickMsg struct{}
@@ -128,9 +203,31 @@ func (m Model) statusLinePayload() statusLinePayload {
 		}
 		p.ContextWindow = cw
 	}
+	level := strings.TrimSpace(m.statusBar.thinking)
+	if level == "" && m.live != nil {
+		level = strings.TrimSpace(string(m.live.ThinkingLevel))
+	}
+	if level != "" {
+		p.Thinking = &statusLineThinking{Enabled: !strings.EqualFold(level, "off")}
+		p.Effort = &statusLineEffort{Level: level}
+	}
+	var totalDuration int64
+	if !m.statusLine.started.IsZero() {
+		if d := time.Since(m.statusLine.started).Milliseconds(); d > 0 {
+			totalDuration = d
+		}
+	}
+	p.Cost = &statusLineCost{
+		TotalDurationMs:    totalDuration,
+		TotalAPIDurationMs: m.statusLine.apiDuration.Milliseconds(),
+		TotalLinesAdded:    m.statusLine.linesAdded,
+		TotalLinesRemoved:  m.statusLine.linesRemoved,
+	}
+	mirror := m.statusLineMirror()
 	if m.session != nil {
 		p.SessionID = m.session.header.ID
-		if m.session.store != nil {
+		p.TranscriptPath = mirror.path
+		if p.TranscriptPath == "" && m.session.store != nil {
 			if path, err := m.session.store.Path(m.session.header.ID); err == nil {
 				p.TranscriptPath = path
 			}
@@ -148,7 +245,9 @@ func (m Model) statusLineCmd(seq int) tea.Cmd {
 		return nil
 	}
 	payload := m.statusLinePayload()
-	return runStatusLineCmd(m.statusLine.command, payload, seq, m.statusLine.timeout, m.cwd)
+	mirror := m.statusLineMirror()
+	mirror.lastResponse = m.statusLine.lastResponse
+	return runStatusLineCmd(m.statusLine.command, payload, seq, m.statusLine.timeout, m.cwd, mirror)
 }
 
 // requestStatusLine advances the sequence and returns a fresh invocation.
@@ -168,12 +267,13 @@ func (m Model) statusLineTick() tea.Cmd {
 	return tea.Tick(refresh, func(time.Time) tea.Msg { return statusLineTickMsg{} })
 }
 
-func runStatusLineCmd(command string, payload statusLinePayload, seq int, timeout time.Duration, dir string) tea.Cmd {
+func runStatusLineCmd(command string, payload statusLinePayload, seq int, timeout time.Duration, dir string, mirror statusLineMirror) tea.Cmd {
 	return func() tea.Msg {
 		data, err := json.Marshal(payload)
 		if err != nil {
 			return statusLineMsg{seq: seq, err: err}
 		}
+		mirror.write()
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		name, args := statusLineShell(command)
@@ -181,7 +281,11 @@ func runStatusLineCmd(command string, payload statusLinePayload, seq int, timeou
 		if dir != "" {
 			cmd.Dir = dir
 		}
-		cmd.Env = append(os.Environ(),
+		env := os.Environ()
+		if _, ok := os.LookupEnv("CLAUDE_CONFIG_DIR"); !ok && mirror.root != "" {
+			env = append(env, "CLAUDE_CONFIG_DIR="+mirror.root)
+		}
+		cmd.Env = append(env,
 			"PIGO_SESSION_ID="+payload.SessionID,
 			"PIGO_PROJECT_DIR="+dir,
 		)
@@ -199,7 +303,7 @@ func runStatusLineCmd(command string, payload statusLinePayload, seq int, timeou
 		if runErr != nil {
 			return statusLineMsg{seq: seq, err: runErr}
 		}
-		return statusLineMsg{seq: seq, text: cleanStatusLineOutput(out.String())}
+		return statusLineMsg{seq: seq, lines: cleanStatusLineOutput(out.String())}
 	}
 }
 
@@ -232,19 +336,24 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 
 func (b *limitedBuffer) String() string { return b.buf.String() }
 
-func cleanStatusLineOutput(out string) string {
+func cleanStatusLineOutput(out string) []string {
 	out = strings.ReplaceAll(out, "\r\n", "\n")
 	out = strings.ReplaceAll(out, "\r", "\n")
+	var lines []string
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimRight(line, " \t")
-		if strings.TrimSpace(ansi.Strip(line)) != "" {
-			return line
+		if strings.TrimSpace(ansi.Strip(line)) == "" {
+			continue
+		}
+		lines = append(lines, line)
+		if len(lines) >= maxStatusLineLines {
+			break
 		}
 	}
-	return ""
+	return lines
 }
 
-// renderExternalStatusLine fits the command output to one terminal row,
+// renderExternalStatusLine fits one command output line to the terminal width,
 // preserving ANSI styling and truncating on visible width rather than bytes.
 func renderExternalStatusLine(text string, width int) string {
 	if width <= 0 || text == "" {
@@ -259,8 +368,19 @@ func renderExternalStatusLine(text string, width int) string {
 }
 
 func (m Model) renderStatusLine(width int) string {
-	if m.statusLine.enabled() && m.statusLine.hasText {
-		return renderExternalStatusLine(m.statusLine.text, width)
+	if m.statusLine.enabled() && len(m.statusLine.lines) > 0 {
+		rendered := make([]string, len(m.statusLine.lines))
+		for i, line := range m.statusLine.lines {
+			rendered[i] = renderExternalStatusLine(line, width)
+		}
+		return strings.Join(rendered, "\n")
 	}
 	return m.statusBar.Render(width)
+}
+
+func (m Model) statusLineHeight() int {
+	if m.statusLine.enabled() && len(m.statusLine.lines) > 0 {
+		return len(m.statusLine.lines)
+	}
+	return 1
 }

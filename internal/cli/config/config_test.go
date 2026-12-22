@@ -321,7 +321,7 @@ func TestStatusLineConfigDefaultsAndDisable(t *testing.T) {
 	if !sl.Enabled() || sl.EffectiveCommand() != "echo hi" {
 		t.Fatalf("default type should be command: %+v", sl)
 	}
-	if sl.RefreshInterval() != 2*time.Second || sl.Timeout() != 2*time.Second {
+	if sl.RefreshInterval() != 2*time.Second || sl.Timeout() != 5*time.Second {
 		t.Fatalf("defaults = %v / %v", sl.RefreshInterval(), sl.Timeout())
 	}
 	if (StatusLineConfig{}).Enabled() {

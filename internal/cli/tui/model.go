@@ -268,6 +268,7 @@ func (m Model) withSession(s *runSession, history []agentcore.Message) Model {
 	// newRunSessionWithStore), and /status can list skill/plugin/user commands.
 	m.live = s.live
 	m.slash = s.slash
+	m.statusLine.resetSessionMetrics(s.header.CreatedAt, history)
 	m.transcript.addBanner(renderBanner(m.theme, m.opts, m.cwd))
 	seedTranscript(&m.transcript, history)
 	return m
@@ -313,9 +314,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.seq != m.statusLine.seq {
 			return m, nil
 		}
-		if msg.err == nil && msg.text != "" {
-			m.statusLine.text = msg.text
+		if msg.err == nil && len(msg.lines) > 0 {
+			m.statusLine.lines = msg.lines
 			m.statusLine.hasText = true
+			m.relayout()
 		}
 		return m, nil
 
@@ -457,6 +459,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.pumpNext()
 
 	case turnStartMsg:
+		m.statusLine.turnStarted = time.Now()
 		m.transcript.startActivity()
 		return m, m.pumpNext()
 
@@ -467,6 +470,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.pumpNext(), tea.Raw(msg.sequence))
 
 	case turnEndMsg:
+		if !m.statusLine.turnStarted.IsZero() {
+			d := time.Since(m.statusLine.turnStarted)
+			m.statusLine.apiDuration += d
+			m.statusLine.lastResponse = d
+			m.statusLine.turnStarted = time.Time{}
+		}
 		m.transcript.finalizeActivity(msg.thoughtDuration, thinkingFromContent(msg.msg.Content))
 		m.transcript.finalizeTurn(msg.msg)
 		// Surface a failed or empty turn so a provider/API error is never silent.
@@ -557,6 +566,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if diff, ok := ui.DiffFromDetails(msg.details); ok {
 				card.diff = diff
 				result = stripDiffTail(result)
+				added, removed := countDiffLines(diff)
+				m.statusLine.linesAdded += added
+				m.statusLine.linesRemoved += removed
 			}
 			card.response = parseToolResult(result)
 			m.transcript.reflow()
@@ -1196,6 +1208,7 @@ func (m Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
 	}
 	m.invalidateRecap()
 	m.input.Blur()
+	m.statusLine.messages++
 	ch, cmd := m.startRunFn(prompt)
 	m.runCh = ch
 	m.running = true
@@ -1458,7 +1471,10 @@ func (m Model) renderContent() string {
 
 	// Fallback transcript rows before the first size message; once sized the
 	// viewport is pre-sized by relayout and pads its own content.
-	rows := transcriptHeight(height)
+	rows := height - 1 - m.statusLineHeight()
+	if rows < 0 {
+		rows = 0
+	}
 	sized := m.width > 0 && m.height > 0
 
 	var b strings.Builder
@@ -1561,7 +1577,8 @@ func (m Model) selectedText() string {
 }
 
 // relayout re-sizes the transcript to the rows left after reserving the status
-// bar (1 row), the current input editor height, and any open autocomplete popup.
+// bar (one or more rows for an external multiline statusline), the current input
+// editor height, and any open autocomplete popup.
 // It hands the transcript the full width; the transcript itself spends one column
 // on the scrollbar only while its content overflows (see transcript.reflow), so a
 // short conversation uses the whole width and shows no bar, while a scrolling one
@@ -1572,7 +1589,7 @@ func (m *Model) relayout() {
 	if m.width <= 0 || m.height <= 0 {
 		return
 	}
-	rows := m.height - 1 - m.input.Height() - m.menu.rows()
+	rows := m.height - m.statusLineHeight() - m.input.Height() - m.menu.rows()
 	if m.running {
 		rows -= 3 // blank rows around + the working spinner row above the input
 		// The sub-agent panel reserves one status row per live sub-agent, plus the

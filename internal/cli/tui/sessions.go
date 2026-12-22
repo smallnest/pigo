@@ -49,6 +49,11 @@ func (m Model) resetSessionView(history []agentcore.Message) Model {
 		m.statusBar.SetModel(m.live.Model)
 		m.statusBar.SetThinking(string(m.live.ThinkingLevel))
 	}
+	var started time.Time
+	if m.session != nil {
+		started = m.session.header.CreatedAt
+	}
+	m.statusLine.resetSessionMetrics(started, history)
 	m.relayout()
 	return m
 }
