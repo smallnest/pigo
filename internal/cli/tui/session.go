@@ -616,6 +616,7 @@ func (s *runSession) syncIdleMessages() {
 // btwDoneMsg carries the completed outcome of a TUI /btw side question back to
 // Model.Update without touching the main conversation or persisted session.
 type btwDoneMsg struct {
+	seq      uint64
 	question string
 	answer   string
 	warning  string
@@ -628,7 +629,7 @@ type btwDoneMsg struct {
 // snapshots background messages (from idleMsgs when a main run is active so it
 // never races agentCtx.Messages), resolves btw.json overrides via the shared
 // btw package, and leaves the main context and disk store untouched.
-func (s *runSession) btwCmd(question string, mainRunning bool) tea.Cmd {
+func (s *runSession) btwCmd(question string, mainRunning bool, seq uint64) tea.Cmd {
 	var warnBuf bytes.Buffer
 	settings := btw.ResolveBtwSettings(&warnBuf, s)
 	warning := strings.TrimSpace(warnBuf.String())
@@ -662,7 +663,7 @@ func (s *runSession) btwCmd(question string, mainRunning bool) tea.Cmd {
 	return func() tea.Msg {
 		content, err := ui.BuildUserContent(question)
 		if err != nil {
-			return btwDoneMsg{question: question, warning: warning, err: err}
+			return btwDoneMsg{seq: seq, question: question, warning: warning, err: err}
 		}
 		side.Messages = append(side.Messages, agentcore.UserMessage{
 			RoleField: agentcore.RoleUser,
@@ -723,6 +724,7 @@ func (s *runSession) btwCmd(question string, mainRunning bool) tea.Cmd {
 			runErr = fmt.Errorf("%s", turnErr)
 		}
 		return btwDoneMsg{
+			seq:      seq,
 			question: question,
 			answer:   strings.TrimSpace(text.String()),
 			warning:  warning,

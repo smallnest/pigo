@@ -16,12 +16,12 @@ import (
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/agenttool"
 	"github.com/smallnest/pigo/internal/cli"
-	"github.com/smallnest/pigo/internal/cli/btw"
 	"github.com/smallnest/pigo/internal/cli/goal"
 	"github.com/smallnest/pigo/internal/cli/memstatus"
 	"github.com/smallnest/pigo/internal/cli/reviewcmd"
 	"github.com/smallnest/pigo/internal/cli/status"
 	"github.com/smallnest/pigo/internal/cli/ui"
+	"github.com/smallnest/pigo/internal/clipboard"
 	"github.com/smallnest/pigo/internal/memory"
 	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/runtime"
@@ -51,6 +51,12 @@ type Model struct {
 	configPicker configPicker
 	// swarmBoard is the interactive /swarm board modal.
 	swarmBoard swarmBoard
+	// btw is the bottom /btw overlay panel (isolated from the transcript and
+	// dismissed only on Esc, matching Claude Code).
+	btw    btwPanel
+	btwSeq uint64
+	// btwCopyFn overrides clipboard copy for /btw tests when non-nil.
+	btwCopyFn func(string) tea.Cmd
 
 	// width and height track the terminal size reported by tea.WindowSizeMsg.
 	// They are zero until the first size message arrives; View degrades to a
@@ -407,23 +413,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.session.lastBtw = msg.side
 			m.session.lastBtwBase = msg.base
 		}
-		var b strings.Builder
-		b.WriteString(btw.BtwHeader)
-		if msg.warning != "" {
-			b.WriteString("\n" + msg.warning)
-		}
-		if msg.err != nil {
-			fmt.Fprintf(&b, "\nerror: %v", msg.err)
-		} else if msg.answer != "" {
-			b.WriteString("\n" + msg.answer)
-		} else {
-			b.WriteString("\n(no reply)")
-		}
-		m.transcript.addSystem(b.String())
+		m.btw.applyDone(msg)
 		m.relayout()
 		return m, nil
 
 	case tea.MouseWheelMsg:
+		// When the /btw bottom overlay is open and the wheel scrolls over it,
+		// scroll the overlay body instead of the main transcript.
+		if m.btw.active && msg.Y >= m.transcript.viewportHeight() {
+			switch msg.Button {
+			case tea.MouseWheelUp:
+				m.btw.scrollBy(-3, m.theme, m.width, m.btwMaxHeight())
+			case tea.MouseWheelDown:
+				m.btw.scrollBy(3, m.theme, m.width, m.btwMaxHeight())
+			}
+			return m, nil
+		}
 		// Mouse-wheel scrolling reaches the transcript viewport whether idle or
 		// running, so history stays scrollable with the wheel — not just PgUp/PgDn.
 		// The viewport (MouseWheelEnabled by default) turns the wheel event into a
@@ -799,8 +804,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.runInterrupted = false
 		m.runTurnError = ""
 		// The editor was blurred at submit; re-enable it so the next prompt can be
-		// typed, and re-probe git since a run may have changed the working tree.
-		focus := m.input.Focus()
+		// typed (unless the /btw overlay is open, in which case Esc refocuses it),
+		// and re-probe git since a run may have changed the working tree.
+		var focus tea.Cmd
+		if !m.btw.active {
+			focus = m.input.Focus()
+		}
 		var autoRecap, predictionCmd tea.Cmd
 		if succeeded {
 			m.recap.conversationRev++
@@ -858,6 +867,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.swarmBoard.active {
 		return m.handleSwarmBoardKey(msg)
+	}
+	if m.btw.active {
+		return m.handleBtwPanelKey(msg)
 	}
 	if !m.running {
 		m.invalidatePrediction()
@@ -1360,47 +1372,134 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	return next, tea.Batch(cmd, lineCmd)
 }
 
-// runBtwCommand handles /btw in both idle and running states without mutating
-// or persisting the main conversation.
+// runBtwCommand handles /btw in both idle and running states as a bottom
+// overlay panel without mutating the main transcript, conversation, or session.
 func (m Model) runBtwCommand(line string) (tea.Model, tea.Cmd) {
 	question := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "/btw"))
-	m.transcript.addUser(line)
 	m.input.Clear()
 	m.menu.close()
+	m.input.Blur()
 	if m.session == nil {
-		m.transcript.addSystem("(btw unavailable: no active session)")
+		m.btw.openStatic(question, "", "", "(btw unavailable: no active session)")
 		m.relayout()
 		return m, nil
 	}
 	if question == "" {
 		if m.session.lastBtw == nil {
-			m.transcript.addSystem("usage: /btw <question> — ask a quick side question without touching the main conversation")
+			m.btw.openStatic("", "Usage: /btw <question> — ask a quick side question without touching the main conversation.", "", "")
 			m.relayout()
 			return m, nil
 		}
-		var b strings.Builder
-		b.WriteString(btw.BtwHeader)
 		base := m.session.lastBtwBase
 		if base > len(m.session.lastBtw.Messages) {
 			base = len(m.session.lastBtw.Messages)
 		}
+		var prevQ string
+		var answerParts []string
 		for _, msg := range m.session.lastBtw.Messages[base:] {
 			switch item := msg.(type) {
 			case agentcore.UserMessage:
-				fmt.Fprintf(&b, "\nyou: %s", agentcore.ContentToText(item.Content))
+				if q := strings.TrimSpace(agentcore.ContentToText(item.Content)); q != "" {
+					prevQ = q
+				}
 			case agentcore.AssistantMessage:
-				if body := agentcore.ContentToText(item.Content); body != "" {
-					fmt.Fprintf(&b, "\n%s", body)
+				if body := strings.TrimSpace(agentcore.ContentToText(item.Content)); body != "" {
+					answerParts = append(answerParts, body)
 				}
 			}
 		}
-		m.transcript.addSystem(b.String())
+		m.btw.openStatic(prevQ, strings.Join(answerParts, "\n\n"), "", "")
 		m.relayout()
 		return m, nil
 	}
-	m.transcript.addSystem(btw.BtwHeader + " — answering…")
+	m.btwSeq++
+	m.btw.openLoading(question, m.btwSeq)
 	m.relayout()
-	return m, m.session.btwCmd(question, m.running)
+	return m, m.session.btwCmd(question, m.running, m.btwSeq)
+}
+
+func (m Model) handleBtwPanelKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.btw.close()
+		focus := m.input.Focus()
+		m.relayout()
+		return m, focus
+	case "c":
+		if text := m.btw.copyableText(); text != "" {
+			m.btw.copied = true
+			return m, m.copyBtwText(text)
+		}
+		return m, nil
+	case "up", "k":
+		m.btw.scrollBy(-1, m.theme, m.width, m.btwMaxHeight())
+		return m, nil
+	case "down", "j":
+		m.btw.scrollBy(1, m.theme, m.width, m.btwMaxHeight())
+		return m, nil
+	case "pgup":
+		m.btw.scrollBy(-5, m.theme, m.width, m.btwMaxHeight())
+		return m, nil
+	case "pgdown":
+		m.btw.scrollBy(5, m.theme, m.width, m.btwMaxHeight())
+		return m, nil
+	case "ctrl+c":
+		if !m.sel.empty() {
+			text := m.selectedText()
+			m.sel = selection{}
+			if text != "" {
+				return m, tea.SetClipboard(text)
+			}
+		}
+		return m, nil
+	default:
+		return m, nil
+	}
+}
+
+func (m Model) copyBtwText(text string) tea.Cmd {
+	if m.btwCopyFn != nil {
+		return m.btwCopyFn(text)
+	}
+	return tea.Batch(tea.SetClipboard(text), func() tea.Msg {
+		_ = clipboard.Copy(text)
+		return nil
+	})
+}
+
+func (m Model) btwMaxHeight() int {
+	return m.btwMaxHeightFor(m.width, m.height)
+}
+
+func (m Model) btwMaxHeightFor(width, height int) int {
+	if height <= 0 {
+		height = 24
+	}
+	avail := height - m.statusLineHeight()
+	if m.running {
+		avail -= 3 + m.subagents.lineCount(width)
+	}
+	if avail < 1 {
+		return 1
+	}
+	maxH := height * 45 / 100
+	if maxH < 8 {
+		maxH = 8
+	}
+	if avail >= 9 && avail-3 < maxH {
+		maxH = avail - 3
+	}
+	if maxH > avail {
+		maxH = avail
+	}
+	minH := 6
+	if minH > avail {
+		minH = avail
+	}
+	if maxH < minH {
+		maxH = minH
+	}
+	return maxH
 }
 
 // runSteerCommand handles /steer in both running and idle states. While a run
@@ -1831,7 +1930,16 @@ func (m Model) renderContent() string {
 
 	// Fallback transcript rows before the first size message; once sized the
 	// viewport is pre-sized by relayout and pads its own content.
-	rows := height - 1 - m.statusLineHeight()
+	var btwView string
+	btwH := 0
+	if m.btw.active {
+		btwView, btwH, _, _ = m.btw.layout(m.theme, width, m.btwMaxHeightFor(width, height))
+	}
+	bottomH := 1
+	if m.btw.active {
+		bottomH = btwH
+	}
+	rows := height - bottomH - m.statusLineHeight()
 	if rows < 0 {
 		rows = 0
 	}
@@ -1866,15 +1974,20 @@ func (m Model) renderContent() string {
 		// Keep the working area separated from the composer below as well.
 		b.WriteByte('\n')
 	}
-	// The autocomplete popup, when open, renders just above the input line as an
-	// overlay (it contributes no rows while idle, so the empty-shell layout is
-	// unchanged).
-	if menu := m.menu.view(width); menu != "" {
-		b.WriteString(menu)
+	if m.btw.active {
+		b.WriteString(btwView)
+		b.WriteByte('\n')
+	} else {
+		// The autocomplete popup, when open, renders just above the input line as an
+		// overlay (it contributes no rows while idle, so the empty-shell layout is
+		// unchanged).
+		if menu := m.menu.view(width); menu != "" {
+			b.WriteString(menu)
+			b.WriteByte('\n')
+		}
+		b.WriteString(input)
 		b.WriteByte('\n')
 	}
-	b.WriteString(input)
-	b.WriteByte('\n')
 	// The status bar is the final line, pinned to the very bottom of the shell
 	// below the input editor.
 	b.WriteString(status)
@@ -1949,7 +2062,12 @@ func (m *Model) relayout() {
 	if m.width <= 0 || m.height <= 0 {
 		return
 	}
-	rows := m.height - m.statusLineHeight() - m.input.Height() - m.menu.rows()
+	rows := m.height - m.statusLineHeight()
+	if m.btw.active {
+		rows -= m.btw.panelHeight(m.theme, m.width, m.btwMaxHeight())
+	} else {
+		rows -= m.input.Height() + m.menu.rows()
+	}
 	if m.running {
 		rows -= 3 // blank rows around + the working spinner row above the input
 		// The sub-agent panel reserves one status row per live sub-agent, plus the
