@@ -298,6 +298,8 @@ func Run(opts Options) error {
 		jobs:            run.BashJobStoreFromTools(opts.Tools),
 		notifier:        plugin.NewEventNotifier(opts.Plugins, os.Stderr),
 		goal:            agenttool.NewGoalState(),
+		plan:            runtime.NewPlanState(),
+		dreamCfg:        opts.Dream,
 		telemetry:       cli.NewTelemetryHolder(),
 		status:          status,
 	})

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/dream"
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
@@ -102,4 +103,8 @@ type Options struct {
 	// command is re-run and how long one invocation may take.
 	StatusLineRefresh time.Duration
 	StatusLineTimeout time.Duration
+
+	// Dream is the resolved [dream] configuration for startup background
+	// consolidation, /dream status, and /memory.
+	Dream dream.Config
 }

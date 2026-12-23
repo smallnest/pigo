@@ -206,7 +206,11 @@ func buildConsolidatePrompt(in ConsolidateInput, eligible []MemoryFile, budget i
 			typ = "(root)"
 		}
 		b.WriteString(fmt.Sprintf("### [%d] %s\n", i+1, f.Path))
-		b.WriteString(fmt.Sprintf("scope=%s type=%s bytes=%d\n\n", f.Scope, typ, f.Size))
+		meta := fmt.Sprintf("scope=%s type=%s bytes=%d recalls=%d", f.Scope, typ, f.Size, f.RecallCount)
+		if !f.LastRecalledAt.IsZero() {
+			meta += " last_recalled=" + f.LastRecalledAt.UTC().Format("2006-01-02")
+		}
+		b.WriteString(meta + "\n\n")
 		b.WriteString("```\n")
 		b.WriteString(truncateBody(f.Body, budget))
 		b.WriteString("\n```\n\n")

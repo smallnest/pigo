@@ -104,6 +104,18 @@ func (r *ReminderRegistry) Register(p ReminderProvider) {
 // injection wiring entirely).
 func (r *ReminderRegistry) Empty() bool { return r == nil || len(r.providers) == 0 }
 
+// Clone returns a new ReminderRegistry holding a copy of r's providers, so a
+// caller can attach run-scoped reminders (plan/goal) without mutating the
+// session's shared registry. Safe to call on a nil receiver.
+func (r *ReminderRegistry) Clone() *ReminderRegistry {
+	out := &ReminderRegistry{}
+	if r != nil && len(r.providers) > 0 {
+		out.providers = make([]ReminderProvider, len(r.providers))
+		copy(out.providers, r.providers)
+	}
+	return out
+}
+
 // Messages consults every provider in registration order and returns the
 // ephemeral reminder messages to inject this turn (one UserMessage per provider
 // that fires). Reminders are modeled as user-role messages carrying

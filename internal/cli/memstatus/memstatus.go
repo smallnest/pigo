@@ -12,10 +12,13 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"time"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/cli/dreamcmd"
 	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/compaction"
+	"github.com/smallnest/pigo/internal/dream"
 	"github.com/smallnest/pigo/internal/memory"
 	"github.com/smallnest/pigo/internal/runtime"
 )
@@ -29,12 +32,17 @@ var scopeOrder = []memory.Scope{
 	memory.ScopeCC,
 }
 
-// RunMemory prints a colored multi-section report about persistent memory and
-// infinite context to out. store may be nil (persistent memory disabled), in
-// which case the memory-store section reports that state and the checkpoint /
-// context sections still render from msgs and the checkpoint file.
-func RunMemory(out io.Writer, store *memory.Store, memoryRoot, sessionID string, msgs agentcore.MessageList, contextWindow int) {
+// RunMemory prints a colored multi-section report about persistent memory,
+// infinite context, and /dream consolidation status to out. store may be nil
+// (persistent memory disabled), in which case the memory-store section reports
+// that state and the remaining sections still render. dreamCfg is optional;
+// omitting it renders default [dream] settings.
+func RunMemory(out io.Writer, store *memory.Store, memoryRoot, sessionID string, msgs agentcore.MessageList, contextWindow int, dreamCfg ...dream.Config) {
 	color := ui.Enabled()
+	cfg := dream.NewConfig(nil, 0, 0)
+	if len(dreamCfg) > 0 {
+		cfg = dreamcmd.NormalizeConfig(dreamCfg[0])
+	}
 
 	fmt.Fprintln(out)
 	printStoreSection(out, color, store, memoryRoot)
@@ -42,6 +50,8 @@ func RunMemory(out io.Writer, store *memory.Store, memoryRoot, sessionID string,
 	printContextSection(out, color, msgs, contextWindow)
 	fmt.Fprintln(out)
 	printCheckpointSection(out, color, memoryRoot, sessionID)
+	fmt.Fprintln(out)
+	dreamcmd.RenderStatus(out, memoryRoot, cfg, time.Now())
 }
 
 // printStoreSection prints the persistent memory store section: whether memory

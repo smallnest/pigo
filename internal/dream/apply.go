@@ -32,6 +32,22 @@ func NewLLMConsolidator(model, baseURL, protocol, providerName, apiKey string, t
 	return &llmConsolidator{complete: complete}, nil
 }
 
+// NewStreamConsolidator builds a Consolidator backed by an already-resolved
+// provider.StreamFn and credential callback (used when [dream].model resolves
+// through a separate model/connection/alias).
+func NewStreamConsolidator(model string, stream provider.StreamFn, getAPIKey func(context.Context, string) string, providerName string, thinking agentcore.ThinkingLevel) (Consolidator, error) {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return nil, fmt.Errorf("dream: empty model")
+	}
+	if stream == nil {
+		return nil, fmt.Errorf("dream: nil stream function")
+	}
+	return &llmConsolidator{
+		complete: newStreamCompleter(model, stream, getAPIKey, providerName, thinking),
+	}, nil
+}
+
 // newModelCompleter resolves the provider and returns a completeFn that performs
 // one non-streaming-consuming completion: it sends the system+user prompt as a
 // single user turn (no tools — the dream agent only reasons and replies) and
@@ -49,8 +65,15 @@ func newModelCompleter(model, baseURL, protocol, providerName, apiKey string, th
 	creds := provider.NewCredentialStore(nil)
 	creds.SetOverride(resolvedName, apiKey)
 
+	return newStreamCompleter(model, provider.StreamFnFromProvider(prov), creds.GetAPIKey, resolvedName, thinking), nil
+}
+
+func newStreamCompleter(model string, stream provider.StreamFn, getAPIKey func(context.Context, string) string, providerName string, thinking agentcore.ThinkingLevel) completeFn {
 	return func(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
-		key := creds.GetAPIKey(ctx, resolvedName)
+		var key string
+		if getAPIKey != nil {
+			key = getAPIKey(ctx, providerName)
+		}
 		llm := provider.LlmContext{
 			SystemPrompt: systemPrompt,
 			Messages: agentcore.MessageList{
@@ -60,15 +83,11 @@ func newModelCompleter(model, baseURL, protocol, providerName, apiKey string, th
 				},
 			},
 		}
-		stream, err := prov.StreamCompletion(ctx, provider.CompletionRequest{
-			Model:   model,
-			Context: llm,
-			Config:  provider.StreamConfig{APIKey: key, ThinkingLevel: thinking},
-		})
+		evStream, err := stream(ctx, model, llm, provider.StreamConfig{APIKey: key, ThinkingLevel: thinking})
 		if err != nil {
 			return "", err
 		}
-		final, err := drainToMessage(ctx, stream)
+		final, err := drainToMessage(ctx, evStream)
 		if err != nil {
 			return "", err
 		}
@@ -79,7 +98,7 @@ func newModelCompleter(model, baseURL, protocol, providerName, apiKey string, th
 			return "", fmt.Errorf("model returned an error response")
 		}
 		return agentcore.ContentToText(final.Content), nil
-	}, nil
+	}
 }
 
 // drainToMessage consumes the provider event stream to completion and returns

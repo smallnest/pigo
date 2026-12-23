@@ -340,6 +340,22 @@ func RegisterLiveCommands(reg *runtime.SlashRegistry, live *cli.LiveConfig, cred
 		Action:       thinkAction,
 	})
 	reg.AddBuiltin(runtime.SlashCommand{
+		Name:         "steer",
+		ArgumentHint: "<instructions> | clear",
+		Description:  "guide or amend the current task without interrupting or restarting it",
+		Run: func(args string) (message, prompt string) {
+			guidance := strings.TrimSpace(args)
+			switch guidance {
+			case "":
+				return "usage: /steer <instructions> (or /steer clear while running)", ""
+			case "clear":
+				return "steer: no queued steering instructions", ""
+			default:
+				return "", runtime.FormatSteeringPrompt(guidance)
+			}
+		},
+	})
+	reg.AddBuiltin(runtime.SlashCommand{
 		Name:        "help",
 		Description: "list available slash commands",
 		Action: func(string) string {
@@ -386,9 +402,7 @@ func RegisterLiveCommands(reg *runtime.SlashRegistry, live *cli.LiveConfig, cred
 		{"session", "show session stats: messages, tokens, model, compactions"},
 		{"recap", "generate a one-line recap of the current session on demand"},
 		{"status", "show session status: runtime config, context, telemetry, credentials, environment"},
-		{"goal", "run autonomously toward a goal: /goal [--tokens N] <objective> | pause | resume | clear"},
 		{"btw", "ask a quick side question without touching the main conversation: /btw <question> (bare /btw reopens the last one)"},
-		{"dream", "consolidate memory now (dedupe, merge, prune, distill); /dream --dry-run previews without writing"},
 		{"remote-control", "mirror this session to a phone/browser on your LAN: /remote-control [stop|status]"},
 	} {
 		reg.AddBuiltin(runtime.SlashCommand{
@@ -397,6 +411,24 @@ func RegisterLiveCommands(reg *runtime.SlashRegistry, live *cli.LiveConfig, cred
 			Action:      func(string) string { return "" },
 		})
 	}
+	reg.AddBuiltin(runtime.SlashCommand{
+		Name:         "dream",
+		ArgumentHint: "[--dry-run | status]",
+		Description:  "consolidate memory now (dedupe, merge, prune, distill); --dry-run previews, status inspects state",
+		Action:       func(string) string { return "" },
+	})
+	reg.AddBuiltin(runtime.SlashCommand{
+		Name:         "plan",
+		ArgumentHint: "[<task> | on | off | status | proceed | goal]",
+		Description:  "explore read-only and draft a reviewable implementation plan before editing code",
+		Action:       func(string) string { return "" },
+	})
+	reg.AddBuiltin(runtime.SlashCommand{
+		Name:         "goal",
+		ArgumentHint: "[--tokens N] <objective> | pause | resume | cancel | clear",
+		Description:  "run autonomously toward a goal until verified complete",
+		Action:       func(string) string { return "" },
+	})
 }
 
 // validThinkingLevel reports whether s is one of the known reasoning-effort

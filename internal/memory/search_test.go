@@ -1,6 +1,10 @@
 package memory
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 // seedSearchCorpus writes a small memory corpus and indexes it. "checkpoint" is
 // deliberately a common word (appears in many docs) while "permission" and
@@ -148,5 +152,83 @@ func TestSearchLimit(t *testing.T) {
 	}
 	if len(res) > 2 {
 		t.Fatalf("limit=2 should cap results, got %d", len(res))
+	}
+}
+
+func TestSearchRecordsRecallStatsAndPreservesAcrossReconcile(t *testing.T) {
+	st, root, _ := openTempWithRoots(t)
+	p := seedSearchCorpus(t, st, root)
+
+	// First search hits rare doc only (due to default score floor).
+	res, err := st.Search("permission deadlock", SearchOptions{})
+	if err != nil {
+		t.Fatalf("Search 1: %v", err)
+	}
+	if len(res) != 1 || res[0].Path != p["rare"] {
+		t.Fatalf("unexpected Search 1 results: %+v", res)
+	}
+
+	// Second search repeats the hit.
+	if _, err := st.Search("permission deadlock", SearchOptions{}); err != nil {
+		t.Fatalf("Search 2: %v", err)
+	}
+
+	// NoRecordRecall search must not increment recall count.
+	if _, err := st.Search("permission deadlock", SearchOptions{NoRecordRecall: true}); err != nil {
+		t.Fatalf("Search NoRecordRecall: %v", err)
+	}
+
+	stats, err := st.RecallStats()
+	if err != nil {
+		t.Fatalf("RecallStats: %v", err)
+	}
+	rareKey := filepath.Clean(p["rare"])
+	got := stats[rareKey]
+	if got.Count != 2 {
+		t.Fatalf("rare recall count = %d, want 2", got.Count)
+	}
+	if got.LastRecalledAt.IsZero() {
+		t.Fatal("rare LastRecalledAt should be non-zero")
+	}
+	if _, hit := stats[filepath.Clean(p["user"])]; hit {
+		t.Fatalf("unreturned doc should not appear in RecallStats: %+v", stats)
+	}
+
+	// Editing the file and reconciling must preserve recall stats.
+	updated := "permission deadlock encountered during checkpoint save then retry succeeded v2"
+	if err := os.WriteFile(p["rare"], []byte(updated), 0o644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if _, err := st.Reconcile(); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	statsAfter, err := st.RecallStats()
+	if err != nil {
+		t.Fatalf("RecallStats after reconcile: %v", err)
+	}
+	if statsAfter[rareKey].Count != 2 || statsAfter[rareKey].LastRecalledAt.IsZero() {
+		t.Fatalf("reconcile wiped recall stats: %+v", statsAfter[rareKey])
+	}
+
+	// Removing the file and reconciling should prune its recall stats.
+	if err := os.Remove(p["rare"]); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, err := st.Reconcile(); err != nil {
+		t.Fatalf("Reconcile delete: %v", err)
+	}
+	statsDeleted, err := st.RecallStats()
+	if err != nil {
+		t.Fatalf("RecallStats after delete: %v", err)
+	}
+	if _, exists := statsDeleted[rareKey]; exists {
+		t.Fatalf("deleted doc recall stats should be pruned: %+v", statsDeleted)
+	}
+
+	// Nil store returns empty map with no error.
+	var nilStore *Store
+	nilStats, err := nilStore.RecallStats()
+	if err != nil || len(nilStats) != 0 {
+		t.Fatalf("nil RecallStats = (%v, %v), want (empty, nil)", nilStats, err)
 	}
 }

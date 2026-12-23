@@ -35,6 +35,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/clipboard"
 	"github.com/smallnest/pigo/internal/compaction"
+	"github.com/smallnest/pigo/internal/dream"
 	"github.com/smallnest/pigo/internal/hooks"
 	"github.com/smallnest/pigo/internal/memory"
 	"github.com/smallnest/pigo/internal/plugin"
@@ -112,6 +113,12 @@ type replDeps struct {
 	// the objective is injected each turn and goal_complete/goal_blocked can end
 	// the run.
 	goal *agenttool.GoalState
+
+	// plan holds the session's read-only Plan Mode state, driven by /plan.
+	plan *runtime.PlanState
+
+	// dreamCfg holds the resolved [dream] configuration for /dream status and /memory.
+	dreamCfg dream.Config
 
 	// lastBtw holds the most recent /btw side thread from this process (US-004,
 	// #281), so a bare "/btw" reopens it and shows its history. It is nil until
@@ -214,6 +221,12 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 	// deps.in, and is ignored once deps.in is populated.
 	if deps.in == nil {
 		deps.in = bufio.NewReaderSize(in, replScanBufInit)
+	}
+	if deps.goal == nil {
+		deps.goal = agenttool.NewGoalState()
+	}
+	if deps.plan == nil {
+		deps.plan = runtime.NewPlanState()
 	}
 
 	// Keep the status reporter on the local terminal writer, before out is
@@ -335,6 +348,9 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 
 	for {
 		replPrompt := fmt.Sprintf("pigo(%s)> ", deps.live.Model)
+		if deps.plan.Active() {
+			replPrompt = fmt.Sprintf("pigo(%s)[plan]> ", deps.live.Model)
+		}
 		if !readerBusy {
 			fmt.Fprintln(out)
 			promptReq <- replPrompt
@@ -517,7 +533,7 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 			// session id, and messages) that a string→string Action closure
 			// cannot reach, so it is intercepted here.
 			memstatus.RunMemory(out, deps.memstore, deps.memoryRoot, deps.header.ID,
-				deps.agentCtx.Messages, deps.live.ContextWindow)
+				deps.agentCtx.Messages, deps.live.ContextWindow, deps.dreamCfg)
 			continue
 		}
 		if line == "/dream" || strings.HasPrefix(line, "/dream ") {
@@ -531,12 +547,21 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 			runDream(out, deps, line)
 			continue
 		}
+		if line == "/plan" || strings.HasPrefix(line, "/plan ") {
+			runPlan(setCancel, out, &deps, line)
+			continue
+		}
 		if line == "/goal" || strings.HasPrefix(line, "/goal ") {
-			// /goal is intercepted here (like /compact) because it must run one or
-			// more agent streams and mutate the shared context/goal state — none of
-			// which a slash Action closure (string→string) can do. It drives the
-			// autonomous goal loop, reusing the same SIGINT cancel plumbing as a
-			// normal turn via setCancel.
+			// Starting or resuming a goal exits plan mode so autonomous edits run.
+			goalArg := strings.TrimSpace(strings.TrimPrefix(line, "/goal"))
+			switch goalArg {
+			case "", "status", "pause", "cancel", "stop", "clear":
+			default:
+				if deps.plan.Active() {
+					deps.plan.Exit()
+					fmt.Fprintln(out, "(exited plan mode to run goal)")
+				}
+			}
 			goal.RunGoal(setCancel, out, &deps, line)
 			continue
 		}
@@ -685,6 +710,19 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 	if deps.schedule != nil {
 		cfg.GetFollowUpMessages = deps.schedule.FollowUpMessages
 	}
+	// Plan Mode enforces read-only exploration structurally at both tool
+	// advertisement (TransformTools) and execution (BeforeToolCall), and injects
+	// the ephemeral PlanReminderProvider without mutating deps.reminders.
+	if deps.plan != nil && deps.plan.Active() {
+		cfg.TransformTools = runtime.FilterPlanTools
+		planReminders := cfg.Reminders.Clone()
+		planReminders.Register(&runtime.PlanReminderProvider{State: deps.plan})
+		cfg.Reminders = planReminders
+		cfg.Batch.ToolExecutorConfig.BeforeToolCall = run.ChainBeforeToolCall(
+			runtime.PlanBeforeToolCall(deps.plan),
+			cfg.Batch.ToolExecutorConfig.BeforeToolCall,
+		)
+	}
 	stream := runtime.StartRun(ctx, deps.agentCtx, cfg)
 
 	// The assistant reply is Markdown, which can only be laid out once the whole
@@ -775,6 +813,11 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 				}
 				fmt.Fprintf(out, "%s aborted\n", ui.Colorize(ui.Enabled(), ui.Red, "error:"))
 			default:
+				if deps.plan != nil && deps.plan.Active() {
+					if text := strings.TrimSpace(agentcore.ContentToText(msg.Content)); text != "" {
+						deps.plan.RecordPlan(text)
+					}
+				}
 				// A turn that ends cleanly (end_turn) but produced no text, no
 				// thinking, and no tool calls means the endpoint accepted the
 				// request but sent back nothing usable (e.g. a 200 whose body was
@@ -807,6 +850,9 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 		deps.status.Error(turnError)
 	default:
 		deps.status.Done("Response ready")
+		if deps.plan != nil && deps.plan.Active() {
+			fmt.Fprintln(out, ui.Colorize(ui.Enabled(), ui.Dim, "plan mode (read-only) — refine, /plan proceed to execute, /plan goal for autonomous execution, or /plan off to exit"))
+		}
 	}
 }
 

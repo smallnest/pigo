@@ -6,6 +6,8 @@
 // §3.2/§3.3/§5.1/§5.4.
 package dream
 
+import "strings"
+
 // Built-in defaults for the [dream] table, exposed so config normalization and
 // tests share one source of truth.
 const (
@@ -21,6 +23,7 @@ type Config struct {
 	Enabled        bool
 	IntervalDays   int
 	RecentSessions int
+	Model          string
 }
 
 // NewConfig normalizes a raw [dream] table into a Config, applying defaults: a
@@ -44,5 +47,12 @@ func NewConfig(enabled *bool, intervalDays, recentSessions int) Config {
 	if c.RecentSessions <= 0 {
 		c.RecentSessions = DefaultRecentSessions
 	}
+	return c
+}
+
+// WithModel returns a copy of c with Model trimmed and set. An empty model
+// means dream inherits the main-session model.
+func (c Config) WithModel(model string) Config {
+	c.Model = strings.TrimSpace(model)
 	return c
 }

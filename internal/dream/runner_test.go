@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/smallnest/pigo/internal/memory"
 )
 
 // stubConsolidator returns a fixed result and records that it was called.
@@ -300,4 +302,72 @@ func TestRunDryRunLockReleased(t *testing.T) {
 		t.Fatalf("lock not released: %v", err)
 	}
 	lk.Release()
+}
+
+type capturingConsolidator struct {
+	input ConsolidateInput
+}
+
+func (c *capturingConsolidator) Consolidate(_ context.Context, in ConsolidateInput) (ConsolidateResult, error) {
+	c.input = in
+	return ConsolidateResult{}, nil
+}
+
+func TestRunDryRunDoesNotCreateIndexDB(t *testing.T) {
+	root := t.TempDir()
+	writeMemFile(t, root, "global/user/a.md", "alpha memory")
+	r := &Runner{MemoryRoot: root}
+	if _, err := r.Run(context.Background(), RunOptions{DryRun: true}); err != nil {
+		t.Fatalf("Run dry-run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "index.db")); !os.IsNotExist(err) {
+		t.Fatalf("dry-run must not create index.db (stat err=%v)", err)
+	}
+}
+
+func TestRunEnrichesRecallStatsFromExistingIndex(t *testing.T) {
+	root := t.TempDir()
+	p := writeMemFile(t, root, "global/reference/needle.md", "unique recallneedle entry")
+
+	st, err := memory.Open(filepath.Join(root, "index.db"), root, "")
+	if err != nil {
+		t.Fatalf("memory.Open: %v", err)
+	}
+	if _, err := st.Reconcile(); err != nil {
+		st.Close()
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if _, err := st.Search("recallneedle", memory.SearchOptions{}); err != nil {
+		st.Close()
+		t.Fatalf("Search: %v", err)
+	}
+	if _, err := st.Search("recallneedle", memory.SearchOptions{}); err != nil {
+		st.Close()
+		t.Fatalf("Search 2: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	cap := &capturingConsolidator{}
+	r := &Runner{MemoryRoot: root, Consolidator: cap}
+	if _, err := r.Run(context.Background(), RunOptions{DryRun: true}); err != nil {
+		t.Fatalf("Run dry-run: %v", err)
+	}
+
+	found := false
+	for _, f := range cap.input.Plan.Files {
+		if filepath.Clean(f.Path) == filepath.Clean(p) {
+			found = true
+			if f.RecallCount != 2 {
+				t.Fatalf("RecallCount = %d, want 2", f.RecallCount)
+			}
+			if f.LastRecalledAt.IsZero() {
+				t.Fatal("LastRecalledAt should be populated")
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected %s in plan files: %+v", p, cap.input.Plan.Files)
+	}
 }

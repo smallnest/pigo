@@ -30,6 +30,10 @@ type LoopConfig struct {
 	// (context trimming/injection). Contract: must not error; on failure return
 	// a safe fallback. Runs first.
 	TransformContext func(ctx context.Context, msgs agentcore.MessageList) agentcore.MessageList
+	// TransformTools optionally shapes the tool list advertised to the LLM for
+	// this run without mutating agentCtx.Tools (e.g. hiding mutating tools in
+	// plan mode or advertising goal_complete/goal_blocked in goal mode).
+	TransformTools func(tools []agentcore.AgentTool) []agentcore.AgentTool
 	// ConvertToLlm optionally filters UI-only messages. Defaults to identity.
 	// Contract: must not error.
 	ConvertToLlm func(msgs agentcore.MessageList) agentcore.MessageList
@@ -79,10 +83,14 @@ func streamAssistantResponse(ctx context.Context, agentCtx *agentcore.AgentConte
 		msgs = cfg.ConvertToLlm(msgs)
 	}
 	// 3. shape the LLM context.
+	tools := agentCtx.Tools
+	if cfg.TransformTools != nil {
+		tools = cfg.TransformTools(tools)
+	}
 	llm := provider.LlmContext{
 		SystemPrompt: agentCtx.SystemPrompt,
 		Messages:     msgs,
-		Tools:        agentCtx.Tools,
+		Tools:        tools,
 	}
 	// 4. resolve API key dynamically, fall back to static.
 	key := cfg.APIKey

@@ -43,6 +43,7 @@ type spinner struct {
 	chars    int    // runes streamed this run (the token estimate divides this)
 	thinking string // thinking-effort label, e.g. "medium"; "" hides that stat
 	pinned   string // when set, overrides the random verb and stops re-rolling
+	steers   int    // number of queued mid-run /steer instructions
 }
 
 // newSpinner builds an idle spinner bound to the theme.
@@ -61,7 +62,11 @@ func (s *spinner) begin(now time.Time, thinking string) {
 	s.thinking = thinking
 	s.verb = randomVerb()
 	s.pinned = ""
+	s.steers = 0
 }
+
+// setSteers updates the queued mid-run steering count shown in the spinner.
+func (s *spinner) setSteers(n int) { s.steers = n }
 
 // pin fixes the spinner label to a specific phrase (e.g. "Compacting
 // conversation") and stops verb re-rolling until unpin, so a long-running phase
@@ -111,6 +116,9 @@ func (s spinner) view(width int) string {
 	}
 	if s.thinking != "" {
 		fmt.Fprintf(&stats, " · %s effort", s.thinking)
+	}
+	if s.steers > 0 {
+		fmt.Fprintf(&stats, " · %d steer queued", s.steers)
 	}
 	line := head + " " + s.theme.System.Render("("+stats.String()+")")
 	return TruncateToWidth(line, width)

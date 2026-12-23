@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/dream"
 )
 
 // This file defines the tea.Msg types the event bridge (bridge.go) produces from
@@ -97,3 +98,15 @@ type statusSequenceMsg struct{ sequence string }
 // bridge's RemoteInput channel and emits one per submission, re-issued after each
 // so successive remote prompts keep arriving.
 type remoteInputMsg struct{ text string }
+
+// steerAppliedMsg signals that queued mid-run steering directives were drained
+// into the active agent loop.
+type steerAppliedMsg struct{ count int }
+
+// dreamDoneMsg reports completion of either a background startup or a manual
+// /dream consolidation subprocess.
+type dreamDoneMsg struct {
+	background bool
+	report     dream.Report
+	err        error
+}

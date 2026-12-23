@@ -5,7 +5,9 @@
 package goal
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/agenttool"
@@ -137,5 +139,47 @@ func TestGoalTurnActivity(t *testing.T) {
 	_, hadTool = goalTurnActivity(withTool)
 	if !hadTool {
 		t.Error("hadTool = false, want true (tool result present)")
+	}
+}
+
+func TestGoalCancelledAndSharedHelpers(t *testing.T) {
+	cont, term := GoalFollowUpDecision(agenttool.GoalSnapshot{Status: agenttool.GoalCancelled})
+	if cont || term != agenttool.GoalIdle {
+		t.Fatalf("cancelled decision = (%v, %q), want (false, idle)", cont, term)
+	}
+
+	snap := agenttool.GoalSnapshot{
+		Objective:  "fix all unit tests",
+		Status:     agenttool.GoalActive,
+		Iterations: 3,
+		StartedAt:  time.Now().Add(-5 * time.Second),
+	}
+	rem := FormatContinuation(snap)
+	for _, want := range []string{"Goal continuation #3", "fix all unit tests", "evidence", "goal_complete", "goal_blocked"} {
+		if !strings.Contains(rem, want) {
+			t.Errorf("FormatContinuation missing %q:\n%s", want, rem)
+		}
+	}
+
+	// GoalToolTransformer appends both goal tools without mutating input or duplicating.
+	st := agenttool.NewGoalState()
+	tr := GoalToolTransformer(st)
+	in := []agentcore.AgentTool{&agenttool.GoalCompleteTool{State: st}}
+	out := tr(in)
+	if len(in) != 1 {
+		t.Fatalf("GoalToolTransformer mutated input slice")
+	}
+	if len(out) != 2 || out[0].Name() != "goal_complete" || out[1].Name() != "goal_blocked" {
+		t.Fatalf("GoalToolTransformer returned %d tools, want [goal_complete goal_blocked]", len(out))
+	}
+
+	if got := FormatStatus(agenttool.GoalSnapshot{Status: agenttool.GoalIdle}); !strings.Contains(got, "no goal set") {
+		t.Errorf("idle status = %q", got)
+	}
+	if got := FormatOutcome(agenttool.GoalSnapshot{Status: agenttool.GoalCancelled}); got != "goal cancelled" {
+		t.Errorf("cancelled outcome = %q, want %q", got, "goal cancelled")
+	}
+	if got := FormatOutcome(agenttool.GoalSnapshot{Status: agenttool.GoalComplete, Summary: "all green"}); !strings.Contains(got, "all green") {
+		t.Errorf("complete outcome = %q", got)
 	}
 }

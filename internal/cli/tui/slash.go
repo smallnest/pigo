@@ -110,6 +110,12 @@ func slashToken(buffer string) (token string, ok bool) {
 // otherwise it deactivates and clears its candidates. The selection is clamped
 // so it stays in range as the filtered set shrinks.
 func (mn *slashMenu) refresh(buffer string, reg *runtime.SlashRegistry) {
+	mn.refreshFiltered(buffer, reg, nil)
+}
+
+// refreshFiltered behaves like refresh but restricts candidates to commands
+// for which allow returns true (when non-nil).
+func (mn *slashMenu) refreshFiltered(buffer string, reg *runtime.SlashRegistry, allow func(runtime.SlashCommand) bool) {
 	token, ok := slashToken(buffer)
 	if !ok || reg == nil {
 		mn.close()
@@ -117,6 +123,9 @@ func (mn *slashMenu) refresh(buffer string, reg *runtime.SlashRegistry) {
 	}
 	var out []runtime.SlashCommand
 	for _, c := range reg.List() {
+		if allow != nil && !allow(c) {
+			continue
+		}
 		if strings.HasPrefix(c.Name, token) {
 			out = append(out, c)
 		}

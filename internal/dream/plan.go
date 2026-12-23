@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -23,12 +24,14 @@ const NearDupThreshold = 0.7
 // is retained so the near-duplicate pairing can tokenize it without a second
 // read.
 type MemoryFile struct {
-	Path        string // absolute path on disk
-	Scope       string // "global" | "projects"
-	Type        string // layout <type> segment ("" for a file directly under the scope root)
-	Size        int64  // byte size of the file content
-	ContentHash string // sha256 hex of the raw file content
-	Body        string // full file content (used for path extraction + tokenization)
+	Path           string    // absolute path on disk
+	Scope          string    // "global" | "projects"
+	Type           string    // layout <type> segment ("" for a file directly under the scope root)
+	Size           int64     // byte size of the file content
+	ContentHash    string    // sha256 hex of the raw file content
+	Body           string    // full file content (used for path extraction + tokenization)
+	RecallCount    int       `json:"recall_count,omitempty"`
+	LastRecalledAt time.Time `json:"last_recalled_at,omitempty"`
 }
 
 // DedupeGroup is a set of two or more files whose content is byte-identical

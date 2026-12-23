@@ -40,7 +40,9 @@ CREATE TABLE IF NOT EXISTS memory_index (
   type TEXT NOT NULL,
   body TEXT NOT NULL,
   fingerprint TEXT NOT NULL,
-  last_indexed_at INTEGER NOT NULL
+  last_indexed_at INTEGER NOT NULL,
+  recall_count INTEGER NOT NULL DEFAULT 0,
+  last_recalled_at INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS memory_index_scope_idx ON memory_index (scope, scope_id);

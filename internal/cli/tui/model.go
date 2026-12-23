@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"regexp"
@@ -13,7 +14,9 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/agenttool"
 	"github.com/smallnest/pigo/internal/cli"
+	"github.com/smallnest/pigo/internal/cli/goal"
 	"github.com/smallnest/pigo/internal/cli/memstatus"
 	"github.com/smallnest/pigo/internal/cli/status"
 	"github.com/smallnest/pigo/internal/cli/ui"
@@ -85,6 +88,10 @@ type Model struct {
 	// nil for a session-less model (the pure constructor / tests), in which case a
 	// submit records the prompt but starts no run.
 	startRunFn func(prompt string) (chan tea.Msg, tea.Cmd)
+	// startGoalRunFn launches an autonomous /goal run bound to runSession.startGoalRun.
+	startGoalRunFn func(prompt string) (chan tea.Msg, tea.Cmd)
+	// goalRunning is true when the active run was started by /goal.
+	goalRunning bool
 	// startRecapFn launches an isolated background recap request. It is bound to
 	// runSession.recapCmd by withSession; nil for a session-less model.
 	startRecapFn func(turns int, auto bool, reqSeq int) tea.Cmd
@@ -111,6 +118,10 @@ type Model struct {
 	// func. Until then it may be nil, in which case an interrupt while running is
 	// a safe no-op (the pump keeps draining until it ends on its own).
 	interruptFn func()
+	// dreamCancel cancels an in-flight manual /dream subprocess.
+	dreamCancel context.CancelFunc
+	// dreamMemoryRoot overrides dream root resolution in tests.
+	dreamMemoryRoot string
 
 	// quitting is set when a quit key (Ctrl+C / Ctrl+D) is seen, so View can be a
 	// no-op on the final frame while the program tears down and restores the
@@ -270,6 +281,7 @@ func NewModel(opts Options) Model {
 func (m Model) withSession(s *runSession, history []agentcore.Message) Model {
 	m.session = s
 	m.startRunFn = s.startRun
+	m.startGoalRunFn = s.startGoalRun
 	m.startRecapFn = s.recapCmd
 	m.startPredictFn = s.predictPromptCmd
 	m.interruptFn = s.interrupt
@@ -297,6 +309,9 @@ func (m Model) Init() tea.Cmd {
 	}
 	if tick := m.statusLineTick(); tick != nil {
 		cmds = append(cmds, tick)
+	}
+	if cmd := m.maybeStartBackgroundDreamCmd(); cmd != nil {
+		cmds = append(cmds, cmd)
 	}
 	return tea.Batch(cmds...)
 }
@@ -448,10 +463,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// the whole clipboard payload as one message. A multi-line paste is
 		// collapsed to a compact placeholder (expanded at submit); a single-line
 		// paste is inserted verbatim. See handlePaste.
-		if !m.running {
-			return m.handlePaste(msg.Content)
-		}
-		return m, nil
+		return m.handlePaste(msg.Content)
 
 	case tea.ClipboardMsg:
 		if m.swarmBoard.active {
@@ -460,22 +472,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// OSC52 clipboard read reply (from tea.ReadClipboard on Ctrl+V / Cmd+V).
 		// Route through the same collapse-or-insert path as bracketed paste.
-		if !m.running {
-			return m.handlePaste(msg.Content)
-		}
-		return m, nil
+		return m.handlePaste(msg.Content)
 
 	case clipboardImageMsg:
 		// Reply to a Ctrl+V / Cmd+V image-read attempt. With an image, drop an
 		// "[Image #N]" placeholder (expanded to an @image reference at submit); with
 		// none, fall back to a normal OSC52 text read so plain-text paste still works.
-		if !m.running {
-			if msg.ok {
-				return m.handleImagePaste(msg.path)
-			}
-			return m, tea.ReadClipboard
+		if msg.ok {
+			return m.handleImagePaste(msg.path)
 		}
-		return m, nil
+		return m, tea.ReadClipboard
 
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
@@ -536,6 +542,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.transcript.addSystem("error: aborted")
 		default:
+			if m.session != nil && m.session.plan != nil && m.session.plan.Active() {
+				if text := strings.TrimSpace(agentcore.ContentToText(msg.msg.Content)); text != "" {
+					m.session.plan.RecordPlan(text)
+				}
+			}
 			// A turn that ends cleanly (end_turn) but produced no text, no thinking,
 			// and no tool calls means the endpoint accepted the request but sent back
 			// nothing usable (e.g. a 200 whose body was not in the wire format this
@@ -661,6 +672,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.transcript.addSystem("(context compacted)")
 		return m, tea.Batch(m.pumpNext(), m.workingStatus("Thinking"))
 
+	case steerAppliedMsg:
+		if m.session != nil && m.session.steer != nil {
+			m.spinner.setSteers(m.session.steer.Len())
+		} else {
+			m.spinner.setSteers(0)
+		}
+		if msg.count > 1 {
+			m.transcript.addSystem(fmt.Sprintf("(applied %d steering instructions)", msg.count))
+		} else {
+			m.transcript.addSystem("(steering guidance applied)")
+		}
+		m.relayout()
+		return m, m.pumpNext()
+
+	case dreamDoneMsg:
+		return m.handleDreamDone(msg)
+
 	case rebuildDoneMsg:
 		// A manual /rebuild finished: clear the pinned "Preparing conversation
 		// context…" spinner (no run is pumping, so stop it and drop out of the
@@ -668,6 +696,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// rebuilt messages and set session.compacted on success.
 		m.spinner.unpin()
 		m.spinner.stop()
+		m.spinner.setSteers(0)
+		if m.session != nil && m.session.steer != nil {
+			m.session.steer.Clear()
+		}
 		m.running = false
 		var status, autoRecap tea.Cmd
 		if msg.err != nil {
@@ -685,6 +717,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case runEndMsg:
 		m.running = false
 		m.runCh = nil
+		if m.session != nil && m.session.steer != nil {
+			if dropped := m.session.steer.Clear(); dropped > 0 {
+				m.transcript.addSystem(fmt.Sprintf("(cleared %d unapplied steering instruction(s))", dropped))
+			}
+		}
+		m.spinner.setSteers(0)
 		runElapsed := time.Since(m.spinner.start)
 		wasRunning := m.spinner.running && !m.spinner.start.IsZero()
 		m.spinner.stop()
@@ -718,6 +756,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			summary += " · done " + time.Now().Format("3:04 PM")
 			m.transcript.addSystem(summary)
 		}
+		if m.goalRunning {
+			m.goalRunning = false
+			if m.session != nil && m.session.goal != nil {
+				if m.runInterrupted && m.session.goal.Snapshot().Status == agenttool.GoalActive {
+					m.session.goal.SetStatus(agenttool.GoalPaused)
+				}
+				if out := goal.FormatOutcome(m.session.goal.Snapshot()); out != "" {
+					m.transcript.addSystem(out)
+				}
+			}
+		} else if succeeded && m.session != nil && m.session.plan != nil && m.session.plan.Active() {
+			m.transcript.addSystem("Plan mode (read-only) — review/refine, /plan proceed to execute, /plan goal for autonomous execution, or /plan off to exit")
+		}
+		m.statusBar.SetMode(m.activeMode())
 		m.runTools = 0
 		rep := m.runEndReport(msg.err)
 		m.runInterrupted = false
@@ -737,15 +789,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case remoteInputMsg:
 		// A prompt arrived from the paired browser (remote-control). Always re-issue
 		// the listener so successive remote prompts keep arriving. While a run is in
-		// flight the prompt is refused with a note (mirroring the local single-run
-		// gate); when idle it is echoed as a user block and run — as a slash command
-		// if it starts with "/", else a normal prompt.
+		// flight, /steer enqueues guidance without clearing the local composer draft;
+		// any other prompt is refused with a note (mirroring the local gate).
 		text := strings.TrimSpace(msg.text)
-		if m.running || text == "" {
-			if m.running && text != "" {
-				m.transcript.addSystem("(remote input ignored: a run is in progress)")
-				m.relayout()
+		if text == "" {
+			return m, m.waitRemoteInput()
+		}
+		if m.running {
+			if text == "/steer" || strings.HasPrefix(text, "/steer ") {
+				next, cmd := m.runSteerCommand(text, false)
+				return next, tea.Batch(cmd, m.waitRemoteInput())
 			}
+			m.transcript.addSystem("(remote input ignored: a run is in progress)")
+			m.relayout()
 			return m, m.waitRemoteInput()
 		}
 		var cmd tea.Cmd
@@ -782,12 +838,11 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if !m.running {
 		m.invalidatePrediction()
 	}
-	// While idle with the autocomplete popup open, the arrow / Tab / Esc keys
-	// drive the menu instead of the transcript or textarea (FR-15). Enter is left
-	// to the main switch below, which routes through submit → runSlash so the
-	// selected/typed command runs. These are matched via KeyPressMsg.String() so
-	// the mapping is terminal-independent.
-	if !m.running && m.menu.active {
+	// With the autocomplete popup open, arrow / Tab / Esc / Enter keys drive the
+	// menu instead of the transcript or textarea (FR-15). While running, the menu
+	// is filtered to /steer so guidance can be completed mid-run. Esc closes the
+	// menu without interrupting the run; a second Esc interrupts as usual.
+	if m.menu.active {
 		switch msg.String() {
 		case "up":
 			m.menu.moveUp()
@@ -870,10 +925,8 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if !m.running {
-			if v := m.input.Value(); v != "" {
-				return m, tea.SetClipboard(v)
-			}
+		if v := m.input.Value(); v != "" {
+			return m, tea.SetClipboard(v)
 		}
 		return m, nil
 	case "esc":
@@ -892,14 +945,12 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "enter":
-		// Enter submits the composed buffer (FR-13). Shift+Enter inserts a newline
-		// (rebound in newInput) so the editor is a true multi-line composer; when
-		// the slash menu is open, Enter runs the highlighted command (handled
-		// above), so this branch is only reached with the menu closed.
+		// Enter submits the composed buffer (FR-13). While running, only /steer
+		// is accepted so guidance can be queued without interrupting the run.
 		if !m.running {
 			return m.submit()
 		}
-		return m, nil
+		return m.submitWhileRunning()
 	case "pgup", "pgdown":
 		// Page scrolling reaches the transcript viewport whether idle or running,
 		// so history stays readable while a run streams. Scrolling shifts the
@@ -917,51 +968,45 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// via an external process and returns an unexported message the model can't
 		// route — is bypassed. The common Cmd+V path does not reach here; it arrives
 		// as a bracketed tea.PasteMsg handled in Update.
-		if !m.running {
-			return m, readClipboardImage
-		}
-		return m, nil
+		return m, readClipboardImage
 	case "super+v":
 		// Cmd+V on macOS is the platform-standard paste. Most terminals turn it
 		// into a bracketed paste (tea.PasteMsg, handled in Update); this branch
 		// covers terminals that instead forward the Super modifier as a key. Try an
 		// image read first, falling back to an OSC52 text read when none is present.
-		if !m.running {
-			return m, readClipboardImage
-		}
-		return m, nil
+		return m, readClipboardImage
 	case "ctrl+y":
 		// Copy: the editor has no text selection, so this copies the whole buffer
 		// to the system clipboard over OSC52. A no-op on an empty buffer.
+		if v := m.input.Value(); v != "" {
+			return m, tea.SetClipboard(v)
+		}
+		return m, nil
+	case "shift+tab":
 		if !m.running {
-			if v := m.input.Value(); v != "" {
-				return m, tea.SetClipboard(v)
-			}
+			return m.togglePlanMode()
 		}
 		return m, nil
 	}
 
-	// Everything else is editing input; gated on idle so keystrokes never corrupt
-	// an in-flight prompt. textarea handles CJK / emoji by rune and Shift+Enter as
-	// a newline. After the buffer changes, refresh the autocomplete popup so it
-	// opens/filters/closes as the user types a "/name" prefix.
-	if !m.running {
-		// ↑/↓ walk the submitted-prompt history when the caret is at the top / bottom
-		// edge of the composer; otherwise they move the caret within a multi-line
-		// draft (handled by the textarea below).
-		switch msg.String() {
-		case "up":
-			return m.historyPrev(msg)
-		case "down":
-			return m.historyNext(msg)
-		}
-		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(msg)
-		m.menu.refresh(m.input.Value(), m.slash)
-		m.relayout()
-		return m, cmd
+	// Everything else is editing input. The composer stays active while a run
+	// streams so users can draft or type /steer guidance mid-run. textarea
+	// handles CJK / emoji by rune and Shift+Enter as a newline. After the buffer
+	// changes, refresh the autocomplete popup (filtered to /steer while running).
+	// ↑/↓ walk the submitted-prompt history when the caret is at the top / bottom
+	// edge of the composer; otherwise they move the caret within a multi-line
+	// draft (handled by the textarea below).
+	switch msg.String() {
+	case "up":
+		return m.historyPrev(msg)
+	case "down":
+		return m.historyNext(msg)
 	}
-	return m, nil
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	m.refreshSlashMenu()
+	m.relayout()
+	return m, cmd
 }
 
 // submit starts a run for the current buffer: it appends the user block, clears
@@ -995,13 +1040,52 @@ func (m Model) submit() (tea.Model, tea.Cmd) {
 	return m.startPrompt(prompt)
 }
 
+// submitWhileRunning accepts /steer and safe /goal control subcommands while
+// an agent run is in flight without interrupting it. Other drafts are kept in
+// the composer with a hint.
+func (m Model) submitWhileRunning() (tea.Model, tea.Cmd) {
+	raw := strings.TrimSpace(m.input.Value())
+	prompt := strings.TrimSpace(m.expandImages(m.expandPastes(m.input.Value())))
+	if prompt == "" {
+		return m, nil
+	}
+	if prompt == "/steer" || strings.HasPrefix(prompt, "/steer ") {
+		m.recordHistory(raw)
+		m.pastes = make(map[int]string)
+		m.images = make(map[int]string)
+		return m.runSteerCommand(prompt, true)
+	}
+	if prompt == "/goal" || strings.HasPrefix(prompt, "/goal ") {
+		m.recordHistory(raw)
+		m.pastes = make(map[int]string)
+		m.images = make(map[int]string)
+		return m.runGoalCommand(prompt, true)
+	}
+	m.menu.close()
+	m.transcript.addSystem("run in progress: use /steer <instructions> to guide it, or Esc to interrupt")
+	m.relayout()
+	return m, nil
+}
+
+// refreshSlashMenu updates the autocomplete popup, restricting candidates to
+// /steer (and /goal when a goal is active) while a run is active.
+func (m *Model) refreshSlashMenu() {
+	if m.running {
+		m.menu.refreshFiltered(m.input.Value(), m.slash, func(c runtime.SlashCommand) bool {
+			return c.Name == "steer" || (m.goalRunning && c.Name == "goal")
+		})
+		return
+	}
+	m.menu.refresh(m.input.Value(), m.slash)
+}
+
 // completeSlash fills the buffer with the highlighted candidate's "/name " so the
 // user can go on to type arguments; the trailing space ends name-completion, so
 // the refresh closes the popup. It is the Tab action while the menu is open.
 func (m Model) completeSlash() Model {
 	if c, ok := m.menu.current(); ok {
 		m.input.SetValue("/" + c.Name + " ")
-		m.menu.refresh(m.input.Value(), m.slash)
+		m.refreshSlashMenu()
 	}
 	return m
 }
@@ -1072,10 +1156,13 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 			sessionID = m.session.header.ID
 			msgs = m.session.agentCtx.Messages
 		}
-		memstatus.RunMemory(&buf, store, memoryRoot, sessionID, msgs, window)
+		memstatus.RunMemory(&buf, store, memoryRoot, sessionID, msgs, window, m.opts.Dream)
 		m.transcript.addSystem(strings.TrimRight(buf.String(), "\n"))
 		m.relayout()
 		return m, nil
+	}
+	if line == "/dream" || strings.HasPrefix(line, "/dream ") {
+		return m.runDreamCommand(line)
 	}
 	// /status is intercepted before registry resolution (like /memory): it prints
 	// the shared runtime/context/project/credentials/telemetry report, which reads
@@ -1166,6 +1253,20 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	if line == "/remote-control" || strings.HasPrefix(line, "/remote-control ") {
 		return m.runRemoteControl(line)
 	}
+	// /steer is intercepted before registry resolution because while a run is in
+	// flight it enqueues non-interrupting guidance onto m.session.steer and
+	// updates the spinner badge rather than starting a new run.
+	if line == "/steer" || strings.HasPrefix(line, "/steer ") {
+		return m.runSteerCommand(line, true)
+	}
+	// /plan and /goal are intercepted before registry resolution because they
+	// mutate per-session mode state and launch read-only or autonomous runs.
+	if line == "/plan" || strings.HasPrefix(line, "/plan ") {
+		return m.runPlanCommand(line)
+	}
+	if line == "/goal" || strings.HasPrefix(line, "/goal ") {
+		return m.runGoalCommand(line, true)
+	}
 	m.transcript.addUser(line)
 	m.input.Clear()
 	m.menu.close()
@@ -1202,6 +1303,83 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	return next, tea.Batch(cmd, lineCmd)
 }
 
+// runSteerCommand handles /steer in both running and idle states. While a run
+// is active it enqueues non-interrupting guidance on m.session.steer so the
+// loop applies it at the next turn boundary. When clearInput is false (e.g.
+// steering sent from remote-control), the local composer draft is untouched.
+func (m Model) runSteerCommand(line string, clearInput bool) (tea.Model, tea.Cmd) {
+	arg := strings.TrimSpace(strings.TrimPrefix(line, "/steer"))
+	m.transcript.addUser(line)
+	if clearInput {
+		m.input.Clear()
+		m.menu.close()
+	}
+	if m.running {
+		m.remoteEcho("\n> " + line + "\n")
+		switch arg {
+		case "":
+			if m.session == nil || m.session.steer == nil || m.session.steer.Len() == 0 {
+				m.transcript.addSystem("usage: /steer <instructions> | clear (no steering queued)")
+			} else {
+				pending := m.session.steer.Pending()
+				var b strings.Builder
+				fmt.Fprintf(&b, "queued steering (%d):", len(pending))
+				for i, item := range pending {
+					fmt.Fprintf(&b, "\n  %d. %s", i+1, item)
+				}
+				m.transcript.addSystem(b.String())
+			}
+		case "clear":
+			if m.session == nil || m.session.steer == nil {
+				m.transcript.addSystem("steer: no queued steering instructions")
+			} else {
+				n := m.session.steer.Clear()
+				m.spinner.setSteers(0)
+				if n == 0 {
+					m.transcript.addSystem("steer: no queued steering instructions")
+				} else {
+					m.transcript.addSystem(fmt.Sprintf("cleared %d queued steering instruction(s)", n))
+				}
+			}
+		default:
+			if m.session == nil || m.session.steer == nil {
+				m.transcript.addSystem("(steer unavailable: no active session)")
+			} else {
+				n, _ := m.session.steer.Enqueue(arg)
+				m.spinner.setSteers(n)
+				m.transcript.addSystem(fmt.Sprintf("queued steering guidance (%d pending; will apply at next turn without interrupting)", n))
+			}
+		}
+		m.relayout()
+		return m, nil
+	}
+	switch arg {
+	case "":
+		m.transcript.addSystem("usage: /steer <instructions> (or /steer clear while running)")
+		m.relayout()
+		return m, nil
+	case "clear":
+		if m.session != nil && m.session.steer != nil {
+			n := m.session.steer.Clear()
+			m.spinner.setSteers(0)
+			if n == 0 {
+				m.transcript.addSystem("steer: no queued steering instructions")
+			} else {
+				m.transcript.addSystem(fmt.Sprintf("cleared %d queued steering instruction(s)", n))
+			}
+		} else {
+			m.spinner.setSteers(0)
+			m.transcript.addSystem("steer: no queued steering instructions")
+		}
+		m.relayout()
+		return m, nil
+	default:
+		m.remoteEcho("\n> " + line + "\n")
+		m.relayout()
+		return m.startPrompt(runtime.FormatSteeringPrompt(arg))
+	}
+}
+
 // recordHistory appends an submitted input to the browse history (skipping a
 // consecutive duplicate, like a shell) and resets the browse cursor to the live
 // draft, so the next ↑ starts from the most recent entry and any stashed draft is
@@ -1223,7 +1401,7 @@ func (m Model) historyPrev(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if len(m.history) == 0 || m.input.Line() != 0 {
 		var cmd tea.Cmd
 		m.input, cmd = m.input.Update(msg)
-		m.menu.refresh(m.input.Value(), m.slash)
+		m.refreshSlashMenu()
 		m.relayout()
 		return m, cmd
 	}
@@ -1234,7 +1412,7 @@ func (m Model) historyPrev(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.histIdx--
 	}
 	m.input.SetValue(m.history[m.histIdx])
-	m.menu.refresh(m.input.Value(), m.slash)
+	m.refreshSlashMenu()
 	m.relayout()
 	return m, nil
 }
@@ -1247,7 +1425,7 @@ func (m Model) historyNext(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.histIdx >= len(m.history) || m.input.Line() != m.input.LineCount()-1 {
 		var cmd tea.Cmd
 		m.input, cmd = m.input.Update(msg)
-		m.menu.refresh(m.input.Value(), m.slash)
+		m.refreshSlashMenu()
 		m.relayout()
 		return m, cmd
 	}
@@ -1257,7 +1435,7 @@ func (m Model) historyNext(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	} else {
 		m.input.SetValue(m.history[m.histIdx])
 	}
-	m.menu.refresh(m.input.Value(), m.slash)
+	m.refreshSlashMenu()
 	m.relayout()
 	return m, nil
 }
@@ -1274,7 +1452,6 @@ func (m Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.invalidateRecap()
-	m.input.Blur()
 	m.statusLine.messages++
 	ch, cmd := m.startRunFn(prompt)
 	m.runCh = ch
@@ -1355,7 +1532,20 @@ func (m Model) tickSpinner() tea.Cmd {
 // program, or quits when idle.
 func (m Model) interruptOrQuit() (tea.Model, tea.Cmd) {
 	if m.running {
+		if m.dreamCancel != nil {
+			m.dreamCancel()
+			m.transcript.addSystem("(interrupting dream consolidation…)")
+			return m, m.statusCmd(programstatus.Root(programstatus.StateIdle, "Interrupted"))
+		}
 		m.runInterrupted = true
+		if m.goalRunning && m.session != nil && m.session.goal != nil && m.session.goal.Snapshot().Status == agenttool.GoalActive {
+			m.session.goal.SetStatus(agenttool.GoalPaused)
+			if m.interruptFn != nil {
+				m.interruptFn()
+			}
+			m.transcript.addSystem("(interrupting goal — run /goal resume to continue)")
+			return m, m.statusCmd(programstatus.Root(programstatus.StateIdle, "Goal paused"))
+		}
 		if m.interruptFn != nil {
 			m.interruptFn()
 		}
@@ -1382,7 +1572,7 @@ func (m Model) shutdownRemote() {
 func (m Model) feedInput(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
-	m.menu.refresh(m.input.Value(), m.slash)
+	m.refreshSlashMenu()
 	m.relayout()
 	return m, cmd
 }

@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
 )
@@ -172,4 +173,63 @@ func TestInMemoryOpen(t *testing.T) {
 	if !tableExists(t, st, "memory_fts") {
 		t.Fatalf("memory_fts not created in in-memory db")
 	}
+}
+
+// TestMigrateAddsRecallColumnsToLegacyDB verifies that pre-existing databases
+// created before recall_count / last_recalled_at are upgraded idempotently.
+func TestMigrateAddsRecallColumnsToLegacyDB(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "legacy.db")
+
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	_, err = db.Exec(`CREATE TABLE memory_index (
+		id INTEGER PRIMARY KEY,
+		path TEXT NOT NULL UNIQUE,
+		scope TEXT NOT NULL,
+		scope_id TEXT NOT NULL DEFAULT '',
+		type TEXT NOT NULL,
+		body TEXT NOT NULL,
+		fingerprint TEXT NOT NULL,
+		last_indexed_at INTEGER NOT NULL
+	)`)
+	if err != nil {
+		db.Close()
+		t.Fatalf("create legacy table: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO memory_index (path, scope, scope_id, type, body, fingerprint, last_indexed_at)
+		VALUES ('/mem/old.md', 'global', '', 'free', 'legacy body', 'fp', 1)`); err != nil {
+		db.Close()
+		t.Fatalf("seed legacy row: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close legacy db: %v", err)
+	}
+
+	st, err := Open(dbPath, dir, "")
+	if err != nil {
+		t.Fatalf("Open upgraded db: %v", err)
+	}
+	var count int
+	var last int64
+	if err := st.DB().QueryRow(`SELECT recall_count, last_recalled_at FROM memory_index WHERE path='/mem/old.md'`).Scan(&count, &last); err != nil {
+		st.Close()
+		t.Fatalf("query upgraded columns: %v", err)
+	}
+	if count != 0 || last != 0 {
+		st.Close()
+		t.Fatalf("upgraded defaults = (%d, %d), want (0, 0)", count, last)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close upgraded db: %v", err)
+	}
+
+	// Re-open to verify migration remains idempotent.
+	st2, err := Open(dbPath, dir, "")
+	if err != nil {
+		t.Fatalf("re-Open upgraded db: %v", err)
+	}
+	st2.Close()
 }

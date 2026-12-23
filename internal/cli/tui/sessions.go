@@ -45,6 +45,18 @@ func (m Model) resetSessionView(history []agentcore.Message) Model {
 	m.recap.lastAutoRev = -1
 	m.runInterrupted = false
 	m.runTurnError = ""
+	m.goalRunning = false
+	if m.session != nil && m.session.steer != nil {
+		m.session.steer.Clear()
+	}
+	if m.session != nil && m.session.plan != nil {
+		m.session.plan.Clear()
+	}
+	if m.session != nil && m.session.goal != nil {
+		m.session.goal.Clear()
+	}
+	m.spinner.setSteers(0)
+	m.statusBar.SetMode("")
 	m.prediction.seq++
 	m.prediction.prefill = ""
 	if m.live != nil {

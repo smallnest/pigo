@@ -52,6 +52,9 @@ type statusBar struct {
 	// task is the current activity text. The statusline layout has no slot for
 	// it, so it is retained only so callers can keep setting it.
 	task string
+
+	// mode is the active workflow badge ("plan" or "goal"); empty hides it.
+	mode string
 }
 
 // newStatusBar builds a status bar from the theme, resolved Options, and the
@@ -109,6 +112,9 @@ func (s *statusBar) SetTelemetry(ev telemetryEventView) {
 // SetTask records the current activity text (not rendered in the ribbon).
 func (s *statusBar) SetTask(task string) { s.task = task }
 
+// SetMode sets the active mode badge ("plan", "goal", or "" to hide).
+func (s *statusBar) SetMode(mode string) { s.mode = mode }
+
 // telemetryEventView is the minimal projection of agentcore.TelemetryEvent the
 // status bar needs, so the caller (model.go) adapts the event rather than this
 // file depending on agentcore directly for a two-field read.
@@ -160,7 +166,8 @@ const (
 	prioCwd   = 0
 	prioGit   = 1
 	prioModel = 2
-	prioCtx   = 3
+	prioMode  = 3
+	prioCtx   = 4
 )
 
 type segment struct {
@@ -224,6 +231,13 @@ func (s statusBar) segments(compact bool) []segment {
 	}
 	if s.model != "" {
 		segs = append(segs, segment{text: sbGlyphModel + " " + s.model, fg: p.modelFg, bg: p.modelBg, priority: prioModel})
+	}
+	if s.mode != "" {
+		fg, bg := p.ctxWarnFg, p.ctxWarnBg
+		if s.mode == "goal" {
+			fg, bg = p.gitFg, p.gitBg
+		}
+		segs = append(segs, segment{text: s.mode, fg: fg, bg: bg, priority: prioMode})
 	}
 	if s.contextPct >= 0 {
 		fg, bg := s.contextColors(p)

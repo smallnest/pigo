@@ -181,8 +181,8 @@ pigo --protocol openai/resp_api -u https://my-gateway/v1 -m my-model'>Copy</butt
             data-zh="<code>[checkpoint]</code> —— <code>thresholds</code>（百分比字符串，如 <code>\"80%\"</code>）、<code>reserved</code>（整数 token 或百分比字符串），以及嵌套的 <code>[checkpoint.push_caps]</code> 分区 token 上限。"></li>
         <li data-en="<code>[compaction]</code> — <code>max_context</code> lowers the auto-compaction trigger (absolute tokens or a fraction of the window)."
             data-zh="<code>[compaction]</code> —— <code>max_context</code> 降低自动压缩触发点（绝对 token 数，或窗口的一个比例）。"></li>
-        <li data-en="<code>[dream]</code> — <code>enabled</code> (default true), <code>interval_days</code> (default 7), <code>recent_sessions</code> (default 20). Controls periodic memory consolidation: when due, dream merges, dedups, validates paths, and prunes stale entries in the background."
-            data-zh="<code>[dream]</code> —— <code>enabled</code>（默认 true）、<code>interval_days</code>（默认 7）、<code>recent_sessions</code>（默认 20）。控制周期性记忆固结：到期时 dream 在后台合并、去重、校验路径并剔除过期条目。"></li>
+        <li data-en="<code>[dream]</code> — <code>enabled</code> (default true), <code>interval_days</code> (default 7), <code>recent_sessions</code> (default 20), <code>model</code> (optional override; empty inherits main session model). Controls periodic memory consolidation: when due, dream merges, dedups, validates paths, and prunes stale entries in the background."
+            data-zh="<code>[dream]</code> —— <code>enabled</code>（默认 true）、<code>interval_days</code>（默认 7）、<code>recent_sessions</code>（默认 20）、<code>model</code>（可选独立模型；留空则继承主会话模型）。控制周期性记忆固结：到期时 dream 在后台合并、去重、校验路径并剔除过期条目。"></li>
         <li data-en="<code>[recap]</code> — <code>enabled</code> (default true). Enables the TUI's background session recap; set false to disable automatic recaps while keeping manual <code>/recap</code>."
             data-zh="<code>[recap]</code> —— <code>enabled</code>（默认 true）。控制 TUI 后台会话 recap；设为 false 只关闭自动 recap，手动 <code>/recap</code> 仍可用。"></li>
       </ul>

@@ -3,8 +3,17 @@ package memory
 import (
 	"database/sql"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"time"
 )
+
+// RecallStats summarizes how often and how recently a memory entry was returned
+// by Store.Search.
+type RecallStats struct {
+	Count          int
+	LastRecalledAt time.Time
+}
 
 // SearchResult is a single ranked hit from Store.Search. Score is normalized so
 // that higher = better (the raw FTS5 bm25 value, where lower is better, is
@@ -37,6 +46,9 @@ type SearchOptions struct {
 	// default of 0.15 is used when the field is left at its zero value; pass a
 	// negative value to explicitly disable the floor.
 	ScoreFloor float64
+	// NoRecordRecall skips updating recall_count / last_recalled_at for the
+	// returned hits (for example, diagnostic or dry-run queries).
+	NoRecordRecall bool
 }
 
 // defaultSearchLimit is the result count used when SearchOptions.Limit <= 0.
@@ -135,7 +147,12 @@ WHERE memory_fts MATCH ?`)
 		})
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		return nil, fmt.Errorf("memory: iterate search rows: %w", err)
+	}
+	// Release the single SQLite connection before any recall UPDATE executes.
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("memory: close search rows: %w", err)
 	}
 	if len(results) == 0 {
 		return nil, nil
@@ -169,5 +186,71 @@ WHERE memory_fts MATCH ?`)
 	if len(results) > limit {
 		results = results[:limit]
 	}
+	if !opts.NoRecordRecall && len(results) > 0 {
+		_ = s.recordRecalls(results)
+	}
 	return results, nil
+}
+
+func (s *Store) recordRecalls(results []SearchResult) error {
+	if s == nil || s.db == nil || len(results) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("memory: begin recall update: %w", err)
+	}
+	now := time.Now().UTC().UnixNano()
+	stmt, err := tx.Prepare(`UPDATE memory_index SET recall_count = recall_count + 1, last_recalled_at = ? WHERE path = ?`)
+	if err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("memory: prepare recall update: %w", err)
+	}
+	defer stmt.Close()
+	for _, r := range results {
+		if _, err := stmt.Exec(now, r.Path); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("memory: update recall %q: %w", r.Path, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("memory: commit recall update: %w", err)
+	}
+	return nil
+}
+
+// RecallStats returns persisted recall counts and timestamps keyed by cleaned
+// file path for entries that have been recalled at least once.
+func (s *Store) RecallStats() (map[string]RecallStats, error) {
+	out := make(map[string]RecallStats)
+	if s == nil || s.db == nil {
+		return out, nil
+	}
+	rows, err := s.db.Query(`SELECT path, recall_count, last_recalled_at FROM memory_index WHERE recall_count > 0 OR last_recalled_at > 0`)
+	if err != nil {
+		return nil, fmt.Errorf("memory: query recall stats: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			path   string
+			count  int
+			lastNs int64
+		)
+		if err := rows.Scan(&path, &count, &lastNs); err != nil {
+			return nil, fmt.Errorf("memory: scan recall stats: %w", err)
+		}
+		var ts time.Time
+		if lastNs > 0 {
+			ts = time.Unix(0, lastNs).UTC()
+		}
+		out[filepath.Clean(path)] = RecallStats{
+			Count:          count,
+			LastRecalledAt: ts,
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("memory: iterate recall stats: %w", err)
+	}
+	return out, nil
 }

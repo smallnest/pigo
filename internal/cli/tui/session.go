@@ -24,6 +24,7 @@ import (
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/agenttool"
 	"github.com/smallnest/pigo/internal/cli"
+	"github.com/smallnest/pigo/internal/cli/goal"
 	"github.com/smallnest/pigo/internal/cli/headless"
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/cli/ui"
@@ -127,6 +128,16 @@ type runSession struct {
 	// nil when /remote-control is off. buildConfig reads it to install the remote
 	// confirm seam so risky tool calls route to the paired browser while connected.
 	remote *remoteSession
+
+	// steer holds mid-run /steer directives drained by the loop's steering and
+	// follow-up seams without interrupting the active run.
+	steer *runtime.SteeringQueue
+
+	// plan tracks read-only Plan Mode state for /plan and Shift+Tab toggling.
+	plan *runtime.PlanState
+
+	// goal holds the session's autonomous-goal state for /goal.
+	goal *agenttool.GoalState
 }
 
 // newRunSession assembles the run session from the resolved Options, opening the
@@ -273,6 +284,9 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		persisted:       len(history),
 		memoryRoot:      run.MemoryRootFromTools(opts.Tools),
 		memstore:        run.MemoryStoreFromTools(opts.Tools),
+		steer:           runtime.NewSteeringQueue(),
+		plan:            runtime.NewPlanState(),
+		goal:            agenttool.NewGoalState(),
 	}
 	// /trust is a per-session command (its closure captures mgr + cwd), so it is
 	// registered here rather than in newSlashRegistry. A nil mgr is a no-op.
@@ -348,6 +362,15 @@ func (s *runSession) switchResumed(res session.Resumed) error {
 	s.bindHookSession(res.Header.ID)
 	s.lastBtw = nil
 	s.lastBtwBase = 0
+	if s.steer != nil {
+		s.steer.Clear()
+	}
+	if s.plan != nil {
+		s.plan.Clear()
+	}
+	if s.goal != nil {
+		s.goal.Clear()
+	}
 	if s.telemetry != nil {
 		s.telemetry.Reset()
 	}
@@ -386,6 +409,10 @@ func chainTUIEvent(prev, next func(agentcore.AgentEvent)) func(agentcore.AgentEv
 // blocked with a /trust hint. The stream fn is derived from the live provider
 // and the API key resolved through the credential store, exactly as the REPL does.
 func (s *runSession) buildConfig() runtime.RunConfig {
+	return s.buildConfigWithChan(nil)
+}
+
+func (s *runSession) buildConfigWithChan(ch chan tea.Msg) runtime.RunConfig {
 	cfg := runtime.RunConfig{
 		LoopConfig: runtime.LoopConfig{
 			Model:         s.live.Model,
@@ -425,6 +452,10 @@ func (s *runSession) buildConfig() runtime.RunConfig {
 	if s.schedule != nil {
 		cfg.GetFollowUpMessages = s.schedule.FollowUpMessages
 	}
+	// Mid-run /steer directives drain at turn boundaries (after tool execution)
+	// and fall through to GetFollowUpMessages for tool-free turns so guidance is
+	// not dropped. Chained after s.schedule so due reminders are preserved.
+	s.wireSteering(&cfg, ch)
 	// The trust gate runs before hook seams so an untrusted cwd cannot bypass
 	// confirmation through a project hook.
 	if s.trust != nil {
@@ -433,7 +464,58 @@ func (s *runSession) buildConfig() runtime.RunConfig {
 			cfg.Batch.ToolExecutorConfig.BeforeToolCall,
 		)
 	}
+	// Plan Mode enforces read-only exploration structurally at both tool
+	// advertisement (TransformTools) and execution (BeforeToolCall), and injects
+	// the ephemeral PlanReminderProvider without mutating s.reminders.
+	if s.plan != nil && s.plan.Active() {
+		cfg.TransformTools = runtime.FilterPlanTools
+		planReminders := cfg.Reminders.Clone()
+		planReminders.Register(&runtime.PlanReminderProvider{State: s.plan})
+		cfg.Reminders = planReminders
+		cfg.Batch.ToolExecutorConfig.BeforeToolCall = run.ChainBeforeToolCall(
+			runtime.PlanBeforeToolCall(s.plan),
+			cfg.Batch.ToolExecutorConfig.BeforeToolCall,
+		)
+	}
 	return cfg
+}
+
+// wireSteering installs the session's SteeringQueue on cfg's steering and
+// follow-up seams. When ch is non-nil, draining emits steerAppliedMsg so the
+// TUI refreshes its transcript and spinner badge.
+func (s *runSession) wireSteering(cfg *runtime.RunConfig, ch chan tea.Msg) {
+	if s.steer == nil {
+		return
+	}
+	drain := func(ctx context.Context) []agentcore.AgentMessage {
+		items := s.steer.DrainItems(ctx)
+		if len(items) == 0 {
+			return nil
+		}
+		if ch != nil {
+			select {
+			case ch <- steerAppliedMsg{count: len(items)}:
+			case <-ctx.Done():
+			}
+		}
+		return []agentcore.AgentMessage{
+			agentcore.UserMessage{
+				RoleField: agentcore.RoleUser,
+				Content:   agentcore.ContentList{agentcore.NewTextContent(runtime.FormatSteeringPrompts(items))},
+			},
+		}
+	}
+	cfg.GetSteeringMessages = drain
+	prevFollowUp := cfg.GetFollowUpMessages
+	cfg.GetFollowUpMessages = func(ctx context.Context, agentCtx *agentcore.AgentContext) []agentcore.AgentMessage {
+		if msgs := drain(ctx); len(msgs) > 0 {
+			return msgs
+		}
+		if prevFollowUp != nil {
+			return prevFollowUp(ctx, agentCtx)
+		}
+		return nil
+	}
 }
 
 // rebuildDoneMsg reports the outcome of a manual /rebuild to the model: summary
@@ -549,7 +631,65 @@ func (s *runSession) startRun(prompt string) (chan tea.Msg, tea.Cmd) {
 	ctx = programstatus.WithReporter(ctx, programstatus.New(func(seq string) {
 		ch <- statusSequenceMsg{sequence: seq}
 	}))
-	return ch, startRunWithChan(ctx, ch, s.agentCtx, s.buildConfig(), s.onEvent)
+	return ch, startRunWithChan(ctx, ch, s.agentCtx, s.buildConfigWithChan(ch), s.onEvent)
+}
+
+// startGoalRun launches an autonomous /goal run with goal_complete/goal_blocked
+// wired onto both tool execution and LLM schema advertisement, plus the
+// Antigravity-style stop-hook continuation reminder. Mid-run /steer directives
+// still drain ahead of goal continuation.
+func (s *runSession) startGoalRun(prompt string) (chan tea.Msg, tea.Cmd) {
+	ch := newEventChan()
+	if s.plan != nil {
+		s.plan.Exit()
+	}
+	if strings.TrimSpace(prompt) != "" {
+		s.agentCtx.Messages = append(s.agentCtx.Messages, agentcore.UserMessage{
+			RoleField: agentcore.RoleUser,
+			Content:   agentcore.ContentList{agentcore.NewTextContent(prompt)},
+		})
+	}
+	s.subagentTracker.SetSession(s.header.ID)
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancelRun = cancel
+	ctx = programstatus.WithReporter(ctx, programstatus.New(func(seq string) {
+		ch <- statusSequenceMsg{sequence: seq}
+	}))
+
+	cfg := s.buildConfigWithChan(ch)
+	drainSteer := cfg.GetSteeringMessages
+	cfg.Batch.ToolExecutorConfig.Registry = goal.GoalToolRegistry(s.reg, s.goal)
+	cfg.TransformTools = goal.GoalToolTransformer(s.goal)
+	cfg.Reminders = goal.GoalReminders(cfg.Reminders, s.reg, s.goal)
+
+	lastSeen := len(s.agentCtx.Messages)
+	cfg.GetFollowUpMessages = func(ctx context.Context, agentCtx *agentcore.AgentContext) []agentcore.AgentMessage {
+		if drainSteer != nil {
+			if msgs := drainSteer(ctx); len(msgs) > 0 {
+				return msgs
+			}
+		}
+		if lastSeen > len(agentCtx.Messages) {
+			lastSeen = len(agentCtx.Messages)
+		}
+		outputTokens, hadTool := goal.GoalTurnActivity(agentCtx.Messages[lastSeen:])
+		lastSeen = len(agentCtx.Messages)
+		s.goal.RecordIteration(outputTokens, hadTool)
+
+		snap := s.goal.Snapshot()
+		cont, terminal := goal.GoalFollowUpDecision(snap)
+		if !cont {
+			if terminal != agenttool.GoalIdle {
+				s.goal.SetStatus(terminal)
+			}
+			return nil
+		}
+		return []agentcore.AgentMessage{agentcore.UserMessage{
+			RoleField: agentcore.RoleUser,
+			Content:   agentcore.ContentList{agentcore.NewTextContent(goal.FormatContinuation(snap))},
+		}}
+	}
+	return ch, startRunWithChan(ctx, ch, s.agentCtx, cfg, s.onEvent)
 }
 
 // interrupt cancels the in-flight run, if any. It is bound to Model.interruptFn

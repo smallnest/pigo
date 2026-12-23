@@ -186,3 +186,16 @@ func TestGoalStateResume(t *testing.T) {
 		t.Errorf("Resume should preserve objective/budget: objective=%q budget=%d", snap.Objective, snap.TokenBudget)
 	}
 }
+
+func TestGoalStateMarkCancelled(t *testing.T) {
+	st := NewGoalState()
+	st.Start("g1", "obj", 0)
+	st.MarkCancelled()
+	if snap := st.Snapshot(); snap.Status != GoalCancelled {
+		t.Fatalf("status = %q, want %q", snap.Status, GoalCancelled)
+	}
+	st.Clear()
+	if snap := st.Snapshot(); snap.Status != GoalIdle {
+		t.Fatalf("after Clear status = %q, want %q", snap.Status, GoalIdle)
+	}
+}

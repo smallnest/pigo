@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/dream"
 	"github.com/smallnest/pigo/internal/memory"
 )
 
@@ -45,7 +46,19 @@ func TestRunMemoryEnabledCounts(t *testing.T) {
 	msgs := agentcore.MessageList{agentcore.UserMessage{Content: agentcore.ContentList{agentcore.NewTextContent("hi")}}}
 	RunMemory(&buf, st, root, "sess-1", msgs, 200000)
 	out := buf.String()
-	for _, want := range []string{"enabled", "entries:", "global:", "context:", "checkpoint:", "none yet"} {
+	for _, want := range []string{"enabled", "entries:", "global:", "context:", "checkpoint:", "none yet", "dream:"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestRunMemoryIncludesDreamStatus(t *testing.T) {
+	var buf bytes.Buffer
+	cfg := dream.NewConfig(nil, 14, 30).WithModel("fast")
+	RunMemory(&buf, nil, t.TempDir(), "", nil, 0, cfg)
+	out := buf.String()
+	for _, want := range []string{"dream:", "every 14 days, recent_sessions=30", "fast"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output missing %q:\n%s", want, out)
 		}

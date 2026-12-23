@@ -235,6 +235,7 @@ func TestLoadFileConfig_DreamTable(t *testing.T) {
 enabled = false
 interval_days = 14
 recent_sessions = 50
+model = "fast"
 `
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -252,6 +253,9 @@ recent_sessions = 50
 	if cfg.Dream.RecentSessions != 50 {
 		t.Errorf("Dream.RecentSessions = %d, want 50", cfg.Dream.RecentSessions)
 	}
+	if cfg.Dream.Model != "fast" {
+		t.Errorf("Dream.Model = %q, want %q", cfg.Dream.Model, "fast")
+	}
 }
 
 func TestLoadFileConfig_DreamTableAbsent(t *testing.T) {
@@ -265,7 +269,7 @@ func TestLoadFileConfig_DreamTableAbsent(t *testing.T) {
 	}
 	// Absent [dream] table: Enabled pointer nil (→ default true downstream),
 	// ints zero (→ defaults downstream). Parsing must not error.
-	if cfg.Dream.Enabled != nil || cfg.Dream.IntervalDays != 0 || cfg.Dream.RecentSessions != 0 {
+	if cfg.Dream.Enabled != nil || cfg.Dream.IntervalDays != 0 || cfg.Dream.RecentSessions != 0 || cfg.Dream.Model != "" {
 		t.Errorf("absent dream table = %+v, want zero-value", cfg.Dream)
 	}
 }

@@ -179,3 +179,30 @@ func TestStatusBarShortDirCollapsesLongPaths(t *testing.T) {
 		t.Errorf("sbDirText short path = %q", got)
 	}
 }
+
+func TestStatusBarModeIndicatorAndPriority(t *testing.T) {
+	s := newTestStatusBar()
+	s.SetTelemetry(telemetryEventView{util: 0.42, window: 200000})
+
+	// Empty mode omits any badge.
+	plain := s.Render(120)
+	if strings.Contains(plain, "plan") || strings.Contains(plain, "goal") {
+		t.Errorf("empty mode should not render badge: %q", plain)
+	}
+
+	s.SetMode("plan")
+	if out := s.Render(120); !strings.Contains(out, "plan") {
+		t.Errorf("plan mode badge missing: %q", out)
+	}
+
+	s.SetMode("goal")
+	if out := s.Render(120); !strings.Contains(out, "goal") {
+		t.Errorf("goal mode badge missing: %q", out)
+	}
+
+	// Narrow width keeps context (prioCtx > prioMode).
+	narrow := s.Render(24)
+	if !strings.Contains(narrow, "42%") {
+		t.Errorf("context readout should outrank mode badge at narrow width: %q", narrow)
+	}
+}

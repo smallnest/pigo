@@ -654,3 +654,29 @@ func TestREPLCopyDegradesToPrint(t *testing.T) {
 		t.Errorf("/copy should print the reply when degrading, out=%q", s)
 	}
 }
+
+func TestREPLSteerCommand(t *testing.T) {
+	p := &replProvider{reply: "ok"}
+	deps, _ := newTestDeps(t, p)
+	prompts.RegisterLiveCommands(deps.slash, deps.live, deps.creds)
+
+	var out bytes.Buffer
+	if err := runREPL(strings.NewReader("/steer\n/steer check nil cases\n/exit\n"), &out, deps); err != nil {
+		t.Fatalf("runREPL returned error: %v", err)
+	}
+	if p.calls != 1 {
+		t.Fatalf("expected 1 provider call (bare /steer must not run), got %d", p.calls)
+	}
+	if !strings.Contains(out.String(), "usage: /steer") {
+		t.Errorf("bare /steer missing usage output:\n%s", out.String())
+	}
+	var userText string
+	for _, msg := range deps.agentCtx.Messages {
+		if um, ok := msg.(agentcore.UserMessage); ok {
+			userText = agentcore.ContentToText(um.Content)
+		}
+	}
+	if !strings.Contains(userText, "Mid-task steering guidance") || !strings.Contains(userText, "check nil cases") {
+		t.Errorf("expected steering amendment prompt in context, got %q", userText)
+	}
+}

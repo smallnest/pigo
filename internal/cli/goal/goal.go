@@ -1,20 +1,15 @@
-// This file implements the /goal command (mirrors pi-goal / Claude Code's goal
-// mode): given a high-level objective, pigo runs the agent autonomously —
-// re-prompting it turn after turn from the loop's follow-up seam — until the
+// This file implements the /goal command (mirrors Antigravity / pi-goal
+// autonomous goal mode): given a high-level objective, pigo runs the agent
+// autonomously — re-prompting it turn after turn from the loop's follow-up seam
+// with an Antigravity-style deliverable-to-evidence audit reminder — until the
 // model declares the goal done (goal_complete), reports a true impasse
-// (goal_blocked), or a safety guard (max turns / no-progress) or the token
-// budget stops it.
+// (goal_blocked), the user cancels it (/goal cancel|stop), or a safety guard
+// (max turns / no-progress) or token budget stops it.
 //
-// /goal is intercepted in the REPL loop rather than routed through a slash
-// Action closure because it must run agent streams and mutate the shared
-// context and goal state — none of which a pure string→string Action can do,
-// exactly like /compact and /fork. It reaches the session's collaborators and
-// mutable state through the cli.Host contract, so it need not import the
-// concrete replDeps aggregate that assembles them.
-//
-// Scope: core autonomous continuation plus an optional token budget. Goal state
-// lives only in the session's in-memory GoalState (host.Goal()); it is not
-// persisted across process restarts.
+// /goal is intercepted in the REPL and TUI loops rather than routed through a
+// slash Action closure because it must run agent streams and mutate shared
+// context/goal state. Shared parsing, tool/reminder wiring, and formatting
+// helpers are exported here so both front-ends share one implementation.
 package goal
 
 import (
@@ -47,21 +42,21 @@ const goalMaxAutomaticTurns = 25
 // pi-goal's noProgressTurns).
 const goalMaxNoProgress = 3
 
-// runGoal parses and dispatches a /goal invocation. setCancel publishes the
-// active run's cancel func so the REPL's SIGINT handler can interrupt an
-// autonomous run (same plumbing as a normal turn).
+// RunGoal parses and dispatches a /goal invocation in the REPL. setCancel
+// publishes the active run's cancel func so the REPL's SIGINT handler can
+// interrupt an autonomous run (same plumbing as a normal turn).
 func RunGoal(setCancel func(context.CancelFunc), out io.Writer, host cli.Host, line string) {
 	args := strings.TrimSpace(strings.TrimPrefix(line, "/goal"))
 
-	switch {
-	case args == "":
+	switch args {
+	case "", "status":
 		printGoalStatus(out, host.Goal())
 		return
-	case args == "clear":
+	case "clear":
 		host.Goal().Clear()
 		fmt.Fprintln(out, "goal cleared")
 		return
-	case args == "pause":
+	case "pause":
 		snap := host.Goal().Snapshot()
 		if snap.Status != agenttool.GoalActive && snap.Status != agenttool.GoalPaused {
 			fmt.Fprintln(out, "no active goal to pause")
@@ -70,7 +65,16 @@ func RunGoal(setCancel func(context.CancelFunc), out io.Writer, host cli.Host, l
 		host.Goal().SetStatus(agenttool.GoalPaused)
 		fmt.Fprintln(out, "goal paused — run /goal resume to continue")
 		return
-	case args == "resume":
+	case "cancel", "stop":
+		snap := host.Goal().Snapshot()
+		if snap.Status != agenttool.GoalActive && snap.Status != agenttool.GoalPaused && snap.Status != agenttool.GoalBudgetLimited {
+			fmt.Fprintln(out, "no active goal to cancel")
+			return
+		}
+		host.Goal().MarkCancelled()
+		fmt.Fprintln(out, "goal cancelled")
+		return
+	case "resume":
 		snap := host.Goal().Snapshot()
 		if snap.Status != agenttool.GoalPaused && snap.Status != agenttool.GoalBudgetLimited {
 			fmt.Fprintln(out, "no paused goal to resume")
@@ -78,37 +82,40 @@ func RunGoal(setCancel func(context.CancelFunc), out io.Writer, host cli.Host, l
 		}
 		host.Goal().Resume()
 		fmt.Fprintf(out, "resuming goal: %s\n", ui.OneLine(snap.Objective))
-		runGoalLoop(setCancel, out, host)
+		runGoalLoop(setCancel, out, host, FormatGoalResumePrompt(snap.Objective))
 		return
 	}
 
 	// Otherwise args is a new objective, optionally prefixed with --tokens N.
-	objective, budget, err := parseGoalObjective(args)
+	objective, budget, err := ParseObjective(args)
 	if err != nil {
 		fmt.Fprintf(out, "pigo: %v\n", err)
 		return
 	}
 	if strings.TrimSpace(objective) == "" {
-		fmt.Fprintln(out, "usage: /goal [--tokens N] <objective>")
+		fmt.Fprintln(out, "usage: /goal [--tokens N] <objective> | pause | resume | cancel | clear")
 		return
 	}
-	host.Goal().Start(newGoalID(), objective, budget)
+	host.Goal().Start(NewID(), objective, budget)
 	if budget > 0 {
 		fmt.Fprintf(out, "goal set (token budget %d): %s\n", budget, ui.OneLine(objective))
 	} else {
 		fmt.Fprintf(out, "goal set: %s\n", ui.OneLine(objective))
 	}
-	runGoalLoop(setCancel, out, host)
+	runGoalLoop(setCancel, out, host, FormatGoalStartPrompt(objective))
 }
 
-// newGoalID returns a short unique id for a goal (used to key goal_complete's
-// exact-id contract in a future extension; here it just labels the goal).
+// NewID returns a short unique id for a goal.
+func NewID() string { return newGoalID() }
+
 func newGoalID() string { return "goal-" + strconv.FormatInt(time.Now().UnixNano(), 36) }
 
-// parseGoalObjective splits an optional leading "--tokens N" flag from the
-// objective text. N accepts a bare integer or a k/m suffix (100k, 1m). The flag
-// must lead; anything after it (or the whole string when absent) is the
-// objective.
+// ParseObjective splits an optional leading "--tokens N" flag from the
+// objective text. N accepts a bare integer or a k/m suffix (100k, 1m).
+func ParseObjective(args string) (objective string, budget int, err error) {
+	return parseGoalObjective(args)
+}
+
 func parseGoalObjective(args string) (objective string, budget int, err error) {
 	rest := args
 	if strings.HasPrefix(rest, "--tokens") {
@@ -153,24 +160,53 @@ func parseTokenBudget(s string) (int, error) {
 	return n * mult, nil
 }
 
-// goalContinuationPrompt is the follow-up injected each autonomous turn to keep
-// the model working toward the goal. The objective itself is re-stated every
-// turn by the GoalReminderProvider, so this only nudges continuation.
-const goalContinuationPrompt = "Continue working toward the goal. When every requirement is " +
-	"verifiably met, call goal_complete with a summary. If you hit a true impasse you cannot work " +
-	"around, call goal_blocked with concrete evidence. Otherwise keep going — do not stop or ask " +
-	"the user whether to continue."
+// FormatGoalStartPrompt builds the user-role message recorded when a new goal
+// starts so the objective is durable in the conversation history even on a
+// fresh session.
+func FormatGoalStartPrompt(objective string) string {
+	return "Autonomous goal (keep working until every deliverable is verified complete):\n\n" +
+		strings.TrimSpace(objective) +
+		"\n\nWork autonomously without pausing for confirmation between steps. Before calling goal_complete, verify every deliverable against concrete evidence (file contents, test runs, build logs). Call goal_blocked only if you hit a true impasse with concrete evidence."
+}
 
-// goalFollowUpDecision decides, from a goal snapshot, whether the autonomous
-// loop should issue another continuation turn. It is pure so the branch logic
-// (complete/blocked terminal states, token budget, turn cap, no-progress guard)
-// can be unit-tested without running a real agent stream. The returned status is
-// the terminal status to record when cont is false (GoalIdle means "leave the
-// status as-is" — used for the already-terminal complete/blocked cases).
+// FormatGoalResumePrompt builds the user-role prompt sent when resuming a
+// paused or budget-limited goal.
+func FormatGoalResumePrompt(objective string) string {
+	return "Resume working autonomously toward this goal:\n\n" +
+		strings.TrimSpace(objective) +
+		"\n\nAudit what is already done against the working tree and tests, finish any remaining work, and call goal_complete only once every deliverable is verified with concrete evidence."
+}
+
+// FormatContinuation builds the Antigravity-style stop-hook reminder injected
+// by GetFollowUpMessages whenever the agent settles while the goal is active.
+func FormatContinuation(snap agenttool.GoalSnapshot) string {
+	elapsed := "0s"
+	if !snap.StartedAt.IsZero() {
+		elapsed = time.Since(snap.StartedAt).Round(time.Second).String()
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Goal continuation #%d (elapsed %s) — the active goal is not yet marked complete.\n", snap.Iterations, elapsed)
+	if obj := strings.TrimSpace(snap.Objective); obj != "" {
+		fmt.Fprintf(&b, "\nObjective: %s\n", obj)
+	}
+	b.WriteString("\nBefore finishing:\n")
+	b.WriteString("1. Re-read the objective and map every deliverable to concrete evidence (actual file contents, test output, build logs).\n")
+	b.WriteString("2. If any deliverable is incomplete, untested, or failing, continue fixing and verifying it now — do not ask the user whether to continue.\n")
+	b.WriteString("3. When every deliverable is verifiably met, call goal_complete with a concise evidence-backed summary.\n")
+	b.WriteString("4. If you hit a true impasse you cannot resolve, call goal_blocked with concrete evidence.")
+	return b.String()
+}
+
+// GoalFollowUpDecision decides, from a goal snapshot, whether the autonomous
+// loop should issue another continuation turn.
+func GoalFollowUpDecision(snap agenttool.GoalSnapshot) (cont bool, terminal agenttool.GoalStatus) {
+	return goalFollowUpDecision(snap)
+}
+
 func goalFollowUpDecision(snap agenttool.GoalSnapshot) (cont bool, terminal agenttool.GoalStatus) {
 	switch snap.Status {
-	case agenttool.GoalComplete, agenttool.GoalBlocked:
-		// A goal tool already ended the run; nothing to continue.
+	case agenttool.GoalComplete, agenttool.GoalBlocked, agenttool.GoalCancelled:
+		// A goal tool or user cancellation already ended the run; nothing to continue.
 		return false, agenttool.GoalIdle
 	}
 	if snap.TokenBudget > 0 && snap.TokensUsed >= snap.TokenBudget {
@@ -185,17 +221,18 @@ func goalFollowUpDecision(snap agenttool.GoalSnapshot) (cont bool, terminal agen
 	return true, agenttool.GoalIdle
 }
 
-// runGoalLoop drives the autonomous goal run. It assembles a run just like
-// streamRun but with the goal tools (goal_complete/goal_blocked) added, the goal
-// reminder wired alongside the todo reminder, and a GetFollowUpMessages hook that
-// re-prompts the model each time the inner loop settles — until a goal tool ends
-// the run or goalFollowUpDecision trips a guard. On return it prints the outcome
-// and persists the turn. The run reuses the REPL's SIGINT cancel plumbing via
-// setCancel.
-func runGoalLoop(setCancel func(context.CancelFunc), out io.Writer, host cli.Host) {
-	goalReg := goalToolRegistry(host.Registry(), host.Goal())
-	reminders := goalReminders(host.Registry(), host.Goal())
+// runGoalLoop drives the autonomous goal run in the REPL.
+func runGoalLoop(setCancel func(context.CancelFunc), out io.Writer, host cli.Host, startPrompt string) {
+	goalReg := GoalToolRegistry(host.Registry(), host.Goal())
+	reminders := GoalReminders(host.Reminders(), host.Registry(), host.Goal())
 	status := hostStatus(host)
+
+	if strings.TrimSpace(startPrompt) != "" {
+		host.AgentCtx().Messages = append(host.AgentCtx().Messages, agentcore.UserMessage{
+			RoleField: agentcore.RoleUser,
+			Content:   agentcore.ContentList{agentcore.NewTextContent(startPrompt)},
+		})
+	}
 
 	runCtx, cancel := context.WithCancel(context.Background())
 	if status != nil {
@@ -215,13 +252,14 @@ func runGoalLoop(setCancel func(context.CancelFunc), out io.Writer, host cli.Hos
 
 	cfg := runtime.RunConfig{
 		LoopConfig: runtime.LoopConfig{
-			Model:         host.Live().Model,
-			Provider:      host.Live().ProviderName,
-			ThinkingLevel: host.Live().ThinkingLevel,
-			Stream:        provider.StreamFnFromProvider(host.Live().Provider),
-			GetAPIKey:     host.Creds().GetAPIKey,
-			ContextWindow: host.Live().ContextWindow,
-			Compaction:    compaction.DefaultCompactionSettings,
+			Model:          host.Live().Model,
+			Provider:       host.Live().ProviderName,
+			ThinkingLevel:  host.Live().ThinkingLevel,
+			Stream:         provider.StreamFnFromProvider(host.Live().Provider),
+			GetAPIKey:      host.Creds().GetAPIKey,
+			ContextWindow:  host.Live().ContextWindow,
+			Compaction:     compaction.DefaultCompactionSettings,
+			TransformTools: GoalToolTransformer(host.Goal()),
 		},
 		Batch: agenttool.BatchConfig{
 			ToolExecutorConfig: agenttool.ToolExecutorConfig{
@@ -231,19 +269,15 @@ func runGoalLoop(setCancel func(context.CancelFunc), out io.Writer, host cli.Hos
 		},
 		Reminders: reminders,
 		GetFollowUpMessages: func(ctx context.Context, agentCtx *agentcore.AgentContext) []agentcore.AgentMessage {
-			// Account for the turns produced since the last settle. Auto-compaction
-			// can shrink agentCtx.Messages in place (summary + tail) between settles,
-			// dropping its length below lastSeen; clamp so the slice never goes out
-			// of bounds. The compacted turn's tokens are then under-counted, which is
-			// acceptable for a soft budget guard (a crash is not).
 			if lastSeen > len(agentCtx.Messages) {
 				lastSeen = len(agentCtx.Messages)
 			}
-			outputTokens, hadTool := goalTurnActivity(agentCtx.Messages[lastSeen:])
+			outputTokens, hadTool := GoalTurnActivity(agentCtx.Messages[lastSeen:])
 			lastSeen = len(agentCtx.Messages)
 			host.Goal().RecordIteration(outputTokens, hadTool)
 
-			cont, terminal := goalFollowUpDecision(host.Goal().Snapshot())
+			snap := host.Goal().Snapshot()
+			cont, terminal := GoalFollowUpDecision(snap)
 			if !cont {
 				if terminal != agenttool.GoalIdle {
 					host.Goal().SetStatus(terminal)
@@ -252,20 +286,15 @@ func runGoalLoop(setCancel func(context.CancelFunc), out io.Writer, host cli.Hos
 			}
 			return []agentcore.AgentMessage{agentcore.UserMessage{
 				RoleField: agentcore.RoleUser,
-				Content:   agentcore.ContentList{agentcore.NewTextContent(goalContinuationPrompt)},
+				Content:   agentcore.ContentList{agentcore.NewTextContent(FormatContinuation(snap))},
 			}}
 		},
 	}
 
-	// Wire the per-turn hook seams (PreToolUse/PostToolUse/Stop) onto this goal
-	// run's cfg from the session dispatcher; a nil dispatcher is a no-op (FR-18).
 	if d := host.Dispatcher(); d != nil {
 		run.InstallSeams(&cfg, d, host.HookDeps())
 	}
 
-	// The first turn is driven by the goal reminder alone (the objective is
-	// injected as background context); no explicit user prompt is appended so the
-	// objective is not duplicated in the durable history.
 	stream := runtime.StartRun(runCtx, host.AgentCtx(), cfg)
 	err := drainGoalStream(runCtx, out, host, stream)
 	snap := host.Goal().Snapshot()
@@ -287,6 +316,8 @@ func runGoalLoop(setCancel func(context.CancelFunc), out io.Writer, host cli.Hos
 				msg += ": " + snap.BlockReason
 			}
 			status.Blocked(programstatus.KindQuestion, msg)
+		case snap.Status == agenttool.GoalCancelled:
+			status.Idle("Goal cancelled")
 		case snap.Status == agenttool.GoalPaused || snap.Status == agenttool.GoalBudgetLimited:
 			status.Idle("Goal paused")
 		default:
@@ -305,11 +336,9 @@ func hostStatus(host cli.Host) *programstatus.Reporter {
 	return nil
 }
 
-// goalToolRegistry returns a registry holding every tool from base plus the two
-// goal-control tools, so the autonomous run can invoke goal_complete/goal_blocked
-// while keeping all the normal tools available. The base registry is left
-// unchanged (the goal tools are only present for the goal run).
-func goalToolRegistry(base *agenttool.ToolRegistry, state *agenttool.GoalState) *agenttool.ToolRegistry {
+// GoalToolRegistry returns a registry holding every tool from base plus the two
+// goal-control tools, leaving base unchanged.
+func GoalToolRegistry(base *agenttool.ToolRegistry, state *agenttool.GoalState) *agenttool.ToolRegistry {
 	reg := agenttool.NewToolRegistry()
 	if base != nil {
 		for _, t := range base.List() {
@@ -321,14 +350,43 @@ func goalToolRegistry(base *agenttool.ToolRegistry, state *agenttool.GoalState) 
 	return reg
 }
 
-// goalReminders builds the per-turn reminder registry for a goal run: the goal
-// reminder (re-stating the objective every turn) plus the todo reminder when a
-// todo tool is present, so an autonomous run keeps both its objective and its
-// task list in view.
-func goalReminders(base *agenttool.ToolRegistry, state *agenttool.GoalState) *runtime.ReminderRegistry {
-	reg := runtime.NewReminderRegistry(&runtime.GoalReminderProvider{State: state})
-	if base != nil {
-		if t, ok := base.Get("todo"); ok {
+// GoalToolTransformer returns a TransformTools function that exposes
+// goal_complete and goal_blocked alongside the input tools without mutating
+// the input slice or duplicating already-present entries.
+func GoalToolTransformer(state *agenttool.GoalState) func([]agentcore.AgentTool) []agentcore.AgentTool {
+	return func(tools []agentcore.AgentTool) []agentcore.AgentTool {
+		out := make([]agentcore.AgentTool, 0, len(tools)+2)
+		var hasComplete, hasBlocked bool
+		for _, t := range tools {
+			if t == nil {
+				continue
+			}
+			switch t.Name() {
+			case "goal_complete":
+				hasComplete = true
+			case "goal_blocked":
+				hasBlocked = true
+			}
+			out = append(out, t)
+		}
+		if !hasComplete {
+			out = append(out, &agenttool.GoalCompleteTool{State: state})
+		}
+		if !hasBlocked {
+			out = append(out, &agenttool.GoalBlockedTool{State: state})
+		}
+		return out
+	}
+}
+
+// GoalReminders clones base (preserving date, todo, and hook reminders) and
+// registers GoalReminderProvider. When base is nil and toolReg exposes a todo
+// tool, it also registers TodoReminderProvider.
+func GoalReminders(base *runtime.ReminderRegistry, toolReg *agenttool.ToolRegistry, state *agenttool.GoalState) *runtime.ReminderRegistry {
+	reg := base.Clone()
+	reg.Register(&runtime.GoalReminderProvider{State: state})
+	if base.Empty() && toolReg != nil {
+		if t, ok := toolReg.Get("todo"); ok {
 			if tt, ok := t.(*agenttool.TodoTool); ok && tt.Store != nil {
 				reg.Register(&runtime.TodoReminderProvider{Store: tt.Store})
 			}
@@ -337,9 +395,12 @@ func goalReminders(base *agenttool.ToolRegistry, state *agenttool.GoalState) *ru
 	return reg
 }
 
-// goalTurnActivity sums the output tokens across the assistant messages in tail
-// and reports whether any tool ran in that window (an assistant tool call or a
-// tool result). It feeds RecordIteration's token-budget and no-progress inputs.
+// GoalTurnActivity sums output tokens across assistant messages in tail and
+// reports whether any tool ran in that window.
+func GoalTurnActivity(tail []agentcore.AgentMessage) (outputTokens int, hadTool bool) {
+	return goalTurnActivity(tail)
+}
+
 func goalTurnActivity(tail []agentcore.AgentMessage) (outputTokens int, hadTool bool) {
 	for _, m := range tail {
 		switch msg := m.(type) {
@@ -357,11 +418,6 @@ func goalTurnActivity(tail []agentcore.AgentMessage) (outputTokens int, hadTool 
 	return outputTokens, hadTool
 }
 
-// drainGoalStream prints the streamed assistant text and tool activity of a goal
-// run to out, mirroring streamRun's rendering. It blocks until the run ends.
-// chainGoalEvent returns the OnEvent observer for a goal run: the plugin
-// notifier, with the SessionEnd/PreCompact hook notifier chained after it when
-// hooks are configured, mirroring the REPL's OnEvent composition.
 func chainGoalEvent(host cli.Host) func(agentcore.AgentEvent) {
 	notifier := host.NotifierHandle()
 	d := host.Dispatcher()
@@ -419,46 +475,67 @@ func drainGoalStream(ctx context.Context, out io.Writer, host cli.Host, stream *
 	return err
 }
 
-// printGoalOutcome prints a one-line result banner after a goal run settles,
-// keyed on the terminal status the run reached.
+// FormatOutcome returns a one-line summary banner for a settled goal state, or
+// "" when the goal is idle or still active.
+func FormatOutcome(snap agenttool.GoalSnapshot) string {
+	switch snap.Status {
+	case agenttool.GoalComplete:
+		return "goal complete: " + snap.Summary
+	case agenttool.GoalBlocked:
+		return "goal blocked: " + snap.BlockReason
+	case agenttool.GoalCancelled:
+		return "goal cancelled"
+	case agenttool.GoalBudgetLimited:
+		return fmt.Sprintf("goal paused — token budget reached (%d / %d). Run /goal resume to continue.",
+			snap.TokensUsed, snap.TokenBudget)
+	case agenttool.GoalPaused:
+		return fmt.Sprintf("goal paused after %d turns. Run /goal resume to continue, or /goal clear to drop it.",
+			snap.Iterations)
+	default:
+		return ""
+	}
+}
+
 func printGoalOutcome(out io.Writer, snap agenttool.GoalSnapshot) {
 	color := ui.Enabled()
 	switch snap.Status {
 	case agenttool.GoalComplete:
-		fmt.Fprintf(out, "%s goal complete: %s\n", ui.Colorize(color, ui.Green, "✓"), snap.Summary)
+		fmt.Fprintf(out, "%s %s\n", ui.Colorize(color, ui.Green, "✓"), FormatOutcome(snap))
 	case agenttool.GoalBlocked:
-		fmt.Fprintf(out, "%s goal blocked: %s\n", ui.Colorize(color, ui.Red, "⚠"), snap.BlockReason)
-	case agenttool.GoalBudgetLimited:
-		fmt.Fprintf(out, "%s goal paused — token budget reached (%d / %d). Run /goal resume to continue.\n",
-			ui.Colorize(color, ui.Yellow, "⏸"), snap.TokensUsed, snap.TokenBudget)
-	case agenttool.GoalPaused:
-		fmt.Fprintf(out, "%s goal paused after %d turns. Run /goal resume to continue, or /goal clear to drop it.\n",
-			ui.Colorize(color, ui.Yellow, "⏸"), snap.Iterations)
+		fmt.Fprintf(out, "%s %s\n", ui.Colorize(color, ui.Red, "⚠"), FormatOutcome(snap))
+	case agenttool.GoalCancelled:
+		fmt.Fprintf(out, "%s %s\n", ui.Colorize(color, ui.Dim, "⊘"), FormatOutcome(snap))
+	case agenttool.GoalBudgetLimited, agenttool.GoalPaused:
+		fmt.Fprintf(out, "%s %s\n", ui.Colorize(color, ui.Yellow, "⏸"), FormatOutcome(snap))
 	}
 }
 
-// printGoalStatus prints a summary of the current goal state for a bare /goal.
-func printGoalStatus(out io.Writer, goal *agenttool.GoalState) {
-	snap := goal.Snapshot()
+// FormatStatus renders a multi-line summary of the current goal state.
+func FormatStatus(snap agenttool.GoalSnapshot) string {
 	if snap.Status == agenttool.GoalIdle {
-		fmt.Fprintln(out, "no goal set — run /goal <objective> to start one")
-		return
+		return "no goal set — run /goal <objective> to start one"
 	}
-	fmt.Fprintf(out, "goal:       %s\n", snap.Objective)
-	fmt.Fprintf(out, "status:     %s\n", snap.Status)
-	fmt.Fprintf(out, "iterations: %d\n", snap.Iterations)
+	var b strings.Builder
+	fmt.Fprintf(&b, "goal:       %s\n", snap.Objective)
+	fmt.Fprintf(&b, "status:     %s\n", snap.Status)
+	fmt.Fprintf(&b, "iterations: %d", snap.Iterations)
 	if snap.TokenBudget > 0 {
-		fmt.Fprintf(out, "tokens:     %d / %d\n", snap.TokensUsed, snap.TokenBudget)
+		fmt.Fprintf(&b, "\ntokens:     %d / %d", snap.TokensUsed, snap.TokenBudget)
 	} else {
-		fmt.Fprintf(out, "tokens:     %d (no budget)\n", snap.TokensUsed)
+		fmt.Fprintf(&b, "\ntokens:     %d (no budget)", snap.TokensUsed)
 	}
 	if !snap.StartedAt.IsZero() {
-		fmt.Fprintf(out, "elapsed:    %s\n", time.Since(snap.StartedAt).Round(time.Second))
+		fmt.Fprintf(&b, "\nelapsed:    %s", time.Since(snap.StartedAt).Round(time.Second))
 	}
 	if snap.Summary != "" {
-		fmt.Fprintf(out, "summary:    %s\n", snap.Summary)
+		fmt.Fprintf(&b, "\nsummary:    %s", snap.Summary)
 	}
 	if snap.BlockReason != "" {
-		fmt.Fprintf(out, "blocked:    %s\n", snap.BlockReason)
+		fmt.Fprintf(&b, "\nblocked:    %s", snap.BlockReason)
 	}
+	return b.String()
+}
+
+func printGoalStatus(out io.Writer, goal *agenttool.GoalState) {
+	fmt.Fprintln(out, FormatStatus(goal.Snapshot()))
 }

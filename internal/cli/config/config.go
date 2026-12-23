@@ -187,11 +187,14 @@ func (c FileConfig) ConnectionModel(connection, model string) (ModelConfig, bool
 // Enabled is a pointer so an absent key (nil) is distinguishable from an
 // explicit false: nil is treated as true, only enabled = false disables
 // auto-trigger. IntervalDays and RecentSessions use zero as "apply default"
-// (7 and 20 respectively); normalization lives in dream.Config.
+// (7 and 20 respectively); normalization lives in dream.Config. Model
+// optionally overrides the LLM used by `pigo --dream` (empty inherits the main
+// session model).
 type DreamConfig struct {
-	Enabled        *bool `toml:"enabled"`
-	IntervalDays   int   `toml:"interval_days"`
-	RecentSessions int   `toml:"recent_sessions"`
+	Enabled        *bool  `toml:"enabled"`
+	IntervalDays   int    `toml:"interval_days"`
+	RecentSessions int    `toml:"recent_sessions"`
+	Model          string `toml:"model"`
 }
 
 // StatusLineConfig is the [status_line] TOML table. When type is empty or

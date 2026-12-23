@@ -37,6 +37,8 @@ const (
 	GoalBlocked GoalStatus = "blocked"
 	// GoalComplete means the agent declared the goal done (goal_complete).
 	GoalComplete GoalStatus = "complete"
+	// GoalCancelled means the user cancelled the goal before completion.
+	GoalCancelled GoalStatus = "cancelled"
 	// GoalBudgetLimited means the token budget was exhausted before completion.
 	GoalBudgetLimited GoalStatus = "budget_limited"
 )
@@ -194,6 +196,13 @@ func (s *GoalState) MarkBlocked(reason string) {
 	defer s.mu.Unlock()
 	s.blockReason = reason
 	s.status = GoalBlocked
+}
+
+// MarkCancelled transitions the goal to cancelled.
+func (s *GoalState) MarkCancelled() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.status = GoalCancelled
 }
 
 // terminate is the shared *bool=true value returned by both goal tools to end

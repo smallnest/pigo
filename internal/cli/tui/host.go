@@ -39,7 +39,7 @@ func (s *runSession) Creds() *provider.CredentialStore           { return s.cred
 func (s *runSession) Notifier() *plugin.EventNotifier            { return nil }
 func (s *runSession) NotifierHandle() func(agentcore.AgentEvent) { return s.onEvent }
 func (s *runSession) Trust() *trust.Manager                      { return s.trust }
-func (s *runSession) Goal() *agenttool.GoalState                 { return nil }
+func (s *runSession) Goal() *agenttool.GoalState                 { return s.goal }
 func (s *runSession) Telemetry() *cli.TelemetryHolder            { return s.telemetry }
 func (s *runSession) Dispatcher() *hooks.Dispatcher              { return s.dispatcher }
 func (s *runSession) HookDeps() run.HookDeps                     { return s.hookDeps }

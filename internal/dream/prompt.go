@@ -23,6 +23,7 @@ Your job, and ONLY your job:
 
 Hard rules:
 - BE CONSERVATIVE. If you are unsure whether two entries truly overlap, do NOT merge them. If you are unsure whether an entry is outdated or contradicted, KEEP it. Losing a real memory is far worse than leaving a small redundancy.
+- Use recall metadata (recalls=N, last_recalled=YYYY-MM-DD) as an advisory signal: entries with high or recent recalls should be treated extra conservatively when pruning; recalls=0 alone does NOT mean an entry is stale — still require clear outdatedness or contradiction.
 - NEVER invent facts. A merged body may only restate information already present in the entries you are combining. Do not add, infer, or embellish.
 - Only ever reference file paths that appear verbatim in the input. Never emit a path that was not given to you.
 - Never merge into, prune, or otherwise target a MEMORY.md index file. Those are indexes, not entries.

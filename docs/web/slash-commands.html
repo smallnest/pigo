@@ -56,10 +56,12 @@
           <tr><td><code>/models</code></td><td data-en="List preset providers and models you can switch to" data-zh="列出可切换的预置 provider 与模型"></td></tr>
           <tr><td><code>/think</code></td><td data-en="View or set reasoning-effort level: [off|minimal|low|medium|high|xhigh]; takes effect next turn" data-zh="查看或设置推理强度：[off|minimal|low|medium|high|xhigh]，下一轮生效"></td></tr>
           <tr><td><code>/effect</code></td><td data-en="Alias of /think — view or set the reasoning-effort level" data-zh="/think 的别名 —— 查看或设置推理强度"></td></tr>
+          <tr><td><code>/plan</code></td><td data-en="Explore read-only and draft a reviewable implementation plan before editing code: /plan [&lt;task&gt; | on | off | status | proceed | goal] (Shift+Tab toggles in TUI)" data-zh="只读调研并产出可评审的实现计划：/plan [&lt;任务&gt; | on | off | status | proceed | goal]（TUI 支持 Shift+Tab 切换）"></td></tr>
+          <tr><td><code>/steer</code></td><td data-en="Guide or amend the current task without interrupting or restarting it: /steer &lt;instructions&gt; | clear" data-zh="在不打断或重启当前任务的情况下补充引导或修正：/steer &lt;指令&gt; | clear"></td></tr>
           <tr><td><code>/compact</code></td><td data-en="Summarize and compact the conversation context now" data-zh="立即总结并压缩对话上下文"></td></tr>
           <tr><td><code>/rebuild</code></td><td data-en="Rebuild context from the latest checkpoint + memory recall" data-zh="从最新检查点 + 记忆检索重建上下文"></td></tr>
           <tr><td><code>/memory</code></td><td data-en="Inspect &amp; manage persistent memory" data-zh="查看与管理持久记忆"></td></tr>
-          <tr><td><code>/dream</code></td><td data-en="Consolidate memory: merge, dedup, validate paths, prune stale/contradicted entries. Use --dry-run to preview." data-zh="固结记忆：合并、去重、校验路径、剔除过期/矛盾条目。用 --dry-run 预演。"></td></tr>
+          <tr><td><code>/dream</code></td><td data-en="Consolidate memory: merge, dedup, validate paths, prune stale/contradicted entries. Use --dry-run to preview or status to inspect state." data-zh="固结记忆：合并、去重、校验路径、剔除过期/矛盾条目。用 --dry-run 预演，用 status 查看状态。"></td></tr>
           <tr><td><code>/fork</code></td><td data-en="Branch from a historical message into a new session: /fork [n]" data-zh="从某条历史消息分叉出新会话：/fork [n]"></td></tr>
           <tr><td><code>/clone</code></td><td data-en="Duplicate the current session into an independent branch" data-zh="将当前会话复制为一条独立分支"></td></tr>
           <tr><td><code>/tree</code></td><td data-en="Show the session branch tree; switch branch: /tree [n]" data-zh="显示会话分支树；切换分支：/tree [n]"></td></tr>
@@ -73,7 +75,7 @@
           <tr><td><code>/clear</code></td><td data-en="Save the current session and start an empty one: /clear [name]" data-zh="保存当前会话并开启一个空白会话：/clear [name]"></td></tr>
           <tr><td><code>/recap</code></td><td data-en="Generate a one-line session recap without changing history" data-zh="生成单行会话概况，不修改对话历史"></td></tr>
           <tr><td><code>/status</code></td><td data-en="Show session status: config, context, telemetry, credentials, environment" data-zh="显示会话状态：配置、上下文、遥测、凭据、环境"></td></tr>
-          <tr><td><code>/goal</code></td><td data-en="Run autonomously toward a goal: /goal [--tokens N] &lt;objective&gt; | pause | resume | clear" data-zh="自主奔向目标：/goal [--tokens N] &lt;目标&gt; | pause | resume | clear"></td></tr>
+          <tr><td><code>/goal</code></td><td data-en="Run autonomously toward a goal until verified complete: /goal [--tokens N] &lt;objective&gt; | pause | resume | cancel | clear" data-zh="自主推进目标直到经证据验证完成：/goal [--tokens N] &lt;目标&gt; | pause | resume | cancel | clear"></td></tr>
           <tr><td><code>/btw</code></td><td data-en="Ask a quick side question without touching the main conversation: /btw &lt;question&gt;" data-zh="不打扰主对话地问一个侧边问题：/btw &lt;问题&gt;（裸 /btw 重开上一个）"></td></tr>
           <tr><td><code>/remote-control</code></td><td data-en="Mirror this session to a phone/browser on your LAN: /remote-control [stop|status]" data-zh="把本会话镜像到局域网内的手机/浏览器：/remote-control [stop|status]"></td></tr>
           <tr><td><code>/exit</code></td><td data-en="Exit the TUI (alias /quit)" data-zh="退出 TUI（别名 /quit）"></td></tr>

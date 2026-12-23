@@ -59,3 +59,13 @@ func TestNewConfigNonPositiveFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigWithModel(t *testing.T) {
+	c := NewConfig(nil, 7, 20).WithModel("  deepseek/deepseek-chat  ")
+	if c.Model != "deepseek/deepseek-chat" {
+		t.Fatalf("Model = %q, want %q", c.Model, "deepseek/deepseek-chat")
+	}
+	if got := c.WithModel("   ").Model; got != "" {
+		t.Fatalf("trimmed empty Model = %q, want empty", got)
+	}
+}

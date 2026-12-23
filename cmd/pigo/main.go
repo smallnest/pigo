@@ -29,6 +29,7 @@ import (
 
 	flag "github.com/spf13/pflag"
 
+	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/cli"
 	"github.com/smallnest/pigo/internal/cli/config"
 	"github.com/smallnest/pigo/internal/cli/doctorcmd"
@@ -46,6 +47,7 @@ import (
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/selfupdate"
 	"github.com/smallnest/pigo/internal/session"
+	"github.com/smallnest/pigo/internal/swarm"
 	"github.com/smallnest/pigo/internal/webhook"
 )
 
@@ -175,10 +177,12 @@ type cliOptions struct {
 	// compaction wiring to consume. See config.MemorySettings.
 	memory config.MemorySettings
 	// dreamCfg is the resolved [dream] configuration (enabled / interval /
-	// recent-sessions), populated by applyFileConfig from the [dream] table with
-	// defaults applied. The interactive REPL consumes it to decide the startup
-	// background auto-consolidation (US-008). Like memory it has no CLI flags.
+	// recent-sessions / model), populated by applyFileConfig from the [dream]
+	// table with defaults applied. Interactive startup triggers consume it.
 	dreamCfg dream.Config
+	// fileCfg retains the loaded config.toml so dream model overrides can resolve
+	// named connections, providers, and [swarm.models] aliases.
+	fileCfg config.FileConfig
 	// autoRecap enables background session recaps in the TUI after the terminal
 	// loses focus. It is populated by applyFileConfig from [recap] enabled and
 	// defaults to true; manual /recap is unaffected.
@@ -528,10 +532,12 @@ func applyFileConfig(opts *cliOptions, cfg config.FileConfig, changed func(strin
 	// are resolved (with defaults) and overlaid unconditionally — an absent set
 	// of tables yields the default-safe MemorySettings.
 	opts.memory = cfg.ResolveMemorySettings()
+	// Save loaded config.toml so [dream].model can resolve aliases/connections.
+	opts.fileCfg = cfg
 	// The [dream] table also has no CLI flags; normalize it (defaults applied when
 	// the table is absent) so the interactive startup trigger has a resolved
 	// Config. NewConfig treats a nil enabled as true, so dream is on by default.
-	opts.dreamCfg = dream.NewConfig(cfg.Dream.Enabled, cfg.Dream.IntervalDays, cfg.Dream.RecentSessions)
+	opts.dreamCfg = dream.NewConfig(cfg.Dream.Enabled, cfg.Dream.IntervalDays, cfg.Dream.RecentSessions).WithModel(cfg.Dream.Model)
 	// [recap] also has no CLI flag. An absent table or key defaults to on;
 	// enabled = false disables only automatic TUI recaps.
 	opts.autoRecap = cfg.Recap.IsEnabled()
@@ -972,6 +978,7 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 				StatusLineCommand: opts.statusLine.EffectiveCommand(),
 				StatusLineRefresh: opts.statusLine.RefreshInterval(),
 				StatusLineTimeout: opts.statusLine.Timeout(),
+				Dream:             opts.dreamCfg,
 			}); err != nil {
 				fmt.Fprintf(errOut, "pigo: %v\n", err)
 				return 1
@@ -1142,15 +1149,16 @@ func runDream(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 		fmt.Fprintf(errOut, "pigo: dream: %v\n", err)
 		return 1
 	}
-	cons, err := dream.NewLLMConsolidator(opts.model, opts.baseURL, opts.protocol, opts.provider, opts.apiKey, thinking)
+	cons, err := resolveDreamConsolidator(opts, thinking)
 	if err != nil {
 		fmt.Fprintf(errOut, "pigo: dream: %v\n", err)
 		return 1
 	}
 	r := &dream.Runner{Consolidator: cons}
 	report, err := r.Run(ctx, dream.RunOptions{
-		DryRun:     opts.dreamDryRun,
-		ProjectDir: projectDir,
+		DryRun:         opts.dreamDryRun,
+		ProjectDir:     projectDir,
+		RecentSessions: opts.dreamCfg.RecentSessions,
 	})
 	if err != nil {
 		fmt.Fprintf(errOut, "pigo: dream: %v\n", err)
@@ -1163,6 +1171,42 @@ func runDream(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// resolveDreamConsolidator selects the LLM Consolidator for `pigo --dream`.
+// Precedence: explicit CLI flags (--model/--provider/--connection/--base-url)
+// > [dream].model in config.toml > inherited main-session model.
+func resolveDreamConsolidator(opts cliOptions, thinking agentcore.ThinkingLevel) (dream.Consolidator, error) {
+	explicitCLI := opts.explicit["model"] || opts.explicit["provider"] || opts.explicit["connection"] || opts.explicit["base-url"]
+	dreamModel := strings.TrimSpace(opts.dreamCfg.Model)
+	if explicitCLI || dreamModel == "" {
+		return dream.NewLLMConsolidator(opts.model, opts.baseURL, opts.protocol, opts.provider, opts.apiKey, thinking)
+	}
+	parentProv := strings.TrimSpace(opts.provider)
+	if parentProv == "" {
+		if inferred, ok := provider.InferProviderFromModel(opts.model); ok {
+			parentProv = inferred
+		}
+	}
+	creds := provider.NewCredentialStore(nil)
+	if parentProv != "" && opts.apiKey != "" {
+		creds.SetOverride(parentProv, opts.apiKey)
+	}
+	resolver := swarm.NewLLMResolver(func() swarm.ParentLLM {
+		return swarm.ParentLLM{
+			Model:         opts.model,
+			ProviderName:  parentProv,
+			BaseURL:       opts.baseURL,
+			Protocol:      opts.protocol,
+			ThinkingLevel: thinking,
+			GetAPIKey:     creds.GetAPIKey,
+		}
+	}, opts.fileCfg, os.Getenv)
+	resolved, err := resolver.Resolve(swarm.ModelRequest{Model: dreamModel})
+	if err != nil {
+		return nil, fmt.Errorf("resolve dream.model %q: %w", dreamModel, err)
+	}
+	return dream.NewStreamConsolidator(resolved.Model, resolved.Stream, resolved.GetAPIKey, resolved.ProviderName, resolved.ThinkingLevel)
 }
 
 // shouldUseTUI is the pure entry-gating predicate for the no-prompt path

@@ -106,24 +106,6 @@ func TestRenderReportZeroValue(t *testing.T) {
 	}
 }
 
-func TestFormatBytes(t *testing.T) {
-	cases := []struct {
-		in   int64
-		want string
-	}{
-		{0, "0B"},
-		{512, "512B"},
-		{1024, "1.0KB"},
-		{1536, "1.5KB"},
-		{1048576, "1.0MB"},
-	}
-	for _, c := range cases {
-		if got := formatBytes(c.in); got != c.want {
-			t.Errorf("formatBytes(%d) = %q, want %q", c.in, got, c.want)
-		}
-	}
-}
-
 func TestDreamHasDryRun(t *testing.T) {
 	cases := []struct {
 		line string
@@ -251,5 +233,29 @@ func TestRunDreamLockedNotice(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "已有 dream 在运行") {
 		t.Errorf("locked run should print the locked notice:\n%s", buf.String())
+	}
+}
+
+func TestRunDreamStatus(t *testing.T) {
+	root := t.TempDir()
+	orig := spawnDream
+	t.Cleanup(func() { spawnDream = orig })
+	spawned := false
+	spawnDream = func(_ context.Context, _ string, _ bool) (dreamSubprocessResult, error) {
+		spawned = true
+		return dreamSubprocessResult{}, nil
+	}
+
+	var buf bytes.Buffer
+	cfg := dream.NewConfig(nil, 10, 25).WithModel("fast")
+	runDream(&buf, replDeps{memoryRoot: root, dreamCfg: cfg}, "/dream status")
+	if spawned {
+		t.Fatal("/dream status must not spawn subprocess")
+	}
+	out := buf.String()
+	for _, want := range []string{"dream:", "every 10 days, recent_sessions=25", "fast", "never (run /dream manually to initialize)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("/dream status output missing %q:\n%s", want, out)
+		}
 	}
 }

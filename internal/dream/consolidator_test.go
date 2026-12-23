@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // canned builds an allowed-set + Plan pair for parser tests from a list of
@@ -25,7 +26,7 @@ func TestBuildConsolidatePromptListsEntriesAndHints(t *testing.T) {
 	idx := "/mem/global/MEMORY.md"
 	plan := Plan{
 		Files: []MemoryFile{
-			{Path: a, Scope: "global", Type: "user", Size: 5, Body: "alpha body"},
+			{Path: a, Scope: "global", Type: "user", Size: 5, Body: "alpha body", RecallCount: 4, LastRecalledAt: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)},
 			{Path: b, Scope: "global", Type: "user", Size: 5, Body: "beta body"},
 			{Path: idx, Scope: "global", Type: "", Size: 3, Body: "- [a](user/a.md)"},
 		},
@@ -38,7 +39,7 @@ func TestBuildConsolidatePromptListsEntriesAndHints(t *testing.T) {
 	}
 	prompt := buildConsolidatePrompt(ConsolidateInput{Plan: plan, MemoryRoot: root, ProjectDir: ""}, eligible, defaultBodyBudget)
 
-	for _, want := range []string{a, b, "alpha body", "beta body", "similarity 0.82", "./gone.go", "global only"} {
+	for _, want := range []string{a, b, "alpha body", "beta body", "similarity 0.82", "./gone.go", "global only", "recalls=4 last_recalled=2026-12-20", "recalls=0"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt missing %q\n---\n%s", want, prompt)
 		}

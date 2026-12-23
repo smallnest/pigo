@@ -70,10 +70,56 @@ func Open(dbPath, root, ccBase string) (*Store, error) {
 	return &Store{db: db, root: root, ccBase: ccBase}, nil
 }
 
-// migrate applies the idempotent schema DDL.
+// migrate applies the idempotent schema DDL and upgrades pre-existing
+// memory_index tables that predate recall tracking columns.
 func migrate(db *sql.DB) error {
 	if _, err := db.Exec(schemaDDL); err != nil {
 		return err
+	}
+	return ensureRecallColumns(db)
+}
+
+func ensureRecallColumns(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(memory_index)`)
+	if err != nil {
+		return fmt.Errorf("memory: inspect memory_index columns: %w", err)
+	}
+	cols := make(map[string]bool)
+	for rows.Next() {
+		var (
+			cid        int
+			name, ctyp string
+			notnull    int
+			dflt       sql.NullString
+			pk         int
+		)
+		if err := rows.Scan(&cid, &name, &ctyp, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return fmt.Errorf("memory: scan memory_index column: %w", err)
+		}
+		cols[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("memory: iterate memory_index columns: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("memory: close memory_index column inspection: %w", err)
+	}
+
+	for _, col := range []struct {
+		name string
+		ddl  string
+	}{
+		{"recall_count", `ALTER TABLE memory_index ADD COLUMN recall_count INTEGER NOT NULL DEFAULT 0`},
+		{"last_recalled_at", `ALTER TABLE memory_index ADD COLUMN last_recalled_at INTEGER NOT NULL DEFAULT 0`},
+	} {
+		if cols[col.name] {
+			continue
+		}
+		if _, err := db.Exec(col.ddl); err != nil {
+			return fmt.Errorf("memory: add column %s: %w", col.name, err)
+		}
 	}
 	return nil
 }
