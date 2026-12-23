@@ -9,12 +9,16 @@
 package cli
 
 import (
+	"context"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/session"
+	"github.com/smallnest/pigo/internal/swarm"
 )
 
 // LiveConfig is the mutable run configuration a control command may change
@@ -145,3 +149,41 @@ func RestoreSessionRuntime(live *LiveConfig, h session.SessionHeader, env func(s
 // on genuinely long sessions (threshold = window - ReserveTokens), never on
 // ordinary short exchanges.
 const DefaultContextWindow = 128000
+
+// BindLiveSubagents binds the interactive session's mutable LiveConfig and
+// CredentialStore onto the shared swarm/task LLMResolver found via tools.
+func BindLiveSubagents(tools []agentcore.AgentTool, live *LiveConfig, creds *provider.CredentialStore) {
+	mgr := run.SwarmFromTools(tools)
+	if mgr == nil {
+		return
+	}
+	BindLiveResolver(mgr.Resolver(), live, creds)
+}
+
+// BindLiveResolver binds a mutable LiveConfig and CredentialStore directly onto
+// resolver so /model and /think switches propagate to task sub-agents even when
+// tool policy removes the swarm tool.
+func BindLiveResolver(resolver *swarm.LLMResolver, live *LiveConfig, creds *provider.CredentialStore) {
+	if resolver == nil || live == nil {
+		return
+	}
+	resolver.BindParent(func() swarm.ParentLLM {
+		var getKey func(context.Context, string) string
+		if creds != nil {
+			getKey = creds.GetAPIKey
+		}
+		return swarm.ParentLLM{
+			Model:           live.Model,
+			ProviderName:    live.ProviderName,
+			Provider:        live.Provider,
+			BaseURL:         live.BaseURL,
+			Protocol:        live.Protocol,
+			ThinkingLevel:   live.ThinkingLevel,
+			ContextWindow:   live.ContextWindow,
+			MaxOutputTokens: live.MaxOutputTokens,
+			ServiceTier:     live.ServiceTier,
+			FetchedModels:   slices.Clone(live.FetchedModels),
+			GetAPIKey:       getKey,
+		}
+	})
+}

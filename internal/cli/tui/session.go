@@ -232,6 +232,11 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		cli.ApplySessionDefaults(live, header)
 		creds.SetOverride(live.ProviderName, opts.APIKey)
 	}
+	if opts.SubagentResolver != nil {
+		cli.BindLiveResolver(opts.SubagentResolver, live, creds)
+	} else {
+		cli.BindLiveSubagents(opts.Tools, live, creds)
+	}
 
 	// Project trust (US-018, #134): load the persisted trust store for the
 	// launch directory, mirroring the REPL. A load failure (or an unresolvable

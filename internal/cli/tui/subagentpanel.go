@@ -35,6 +35,7 @@ const maxExpandedLines = 12
 type subagentRow struct {
 	id       string
 	desc     string
+	model    string
 	activity string
 	tokens   int
 	start    time.Time
@@ -77,12 +78,18 @@ func (p *subagentPanel) add(id, desc string, now time.Time) {
 // before or without a start) adds the row so no update is lost; now seeds its
 // start clock in that case.
 func (p *subagentPanel) update(id, desc, activity string, tokens int, now time.Time) {
+	p.updateWithModel(id, desc, "", activity, tokens, now)
+}
+
+// updateWithModel folds a progress event (including optional model id) into the
+// row for id.
+func (p *subagentPanel) updateWithModel(id, desc, model, activity string, tokens int, now time.Time) {
 	if p.byID == nil {
 		p.byID = make(map[string]*subagentRow)
 	}
 	row, ok := p.byID[id]
 	if !ok {
-		row = &subagentRow{id: id, desc: desc, start: now}
+		row = &subagentRow{id: id, desc: desc, model: model, start: now}
 		p.byID[id] = row
 		p.order = append(p.order, id)
 	}
@@ -91,6 +98,9 @@ func (p *subagentPanel) update(id, desc, activity string, tokens int, now time.T
 	}
 	if desc != "" {
 		row.desc = desc
+	}
+	if model != "" {
+		row.model = model
 	}
 	row.tokens = tokens
 }
@@ -129,6 +139,24 @@ func (p *subagentPanel) remove(id string) {
 	if p.selected >= len(p.order) {
 		p.selected = len(p.order) - 1
 	}
+}
+
+// removePrefix drops every row whose id starts with prefix (used when a parent
+// swarm tool call ends to ensure no orphaned worker rows remain).
+func (p *subagentPanel) removePrefix(prefix string) bool {
+	if prefix == "" || len(p.order) == 0 {
+		return false
+	}
+	var toDrop []string
+	for _, id := range p.order {
+		if strings.HasPrefix(id, prefix) {
+			toDrop = append(toDrop, id)
+		}
+	}
+	for _, id := range toDrop {
+		p.remove(id)
+	}
+	return len(toDrop) > 0
 }
 
 // active reports the number of live sub-agents (status rows the panel would
@@ -298,7 +326,13 @@ func (r subagentRow) render(theme Theme, now time.Time, selected bool) string {
 	var head strings.Builder
 	head.WriteString("⏺")
 	if r.desc != "" {
-		fmt.Fprintf(&head, " %s ·", r.desc)
+		fmt.Fprintf(&head, " %s", r.desc)
+	}
+	if r.model != "" {
+		fmt.Fprintf(&head, " [%s]", r.model)
+	}
+	if r.desc != "" || r.model != "" {
+		head.WriteString(" ·")
 	}
 	fmt.Fprintf(&head, " %s", r.activity)
 

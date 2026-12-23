@@ -101,7 +101,7 @@ func newStreamHandler(ch chan tea.Msg, extra func(agentcore.AgentEvent)) runtime
 			case agentcore.ToolExecutionEndEvent:
 				ch <- toolEndMsg{id: e.ToolCallID, ok: !e.IsError, result: agentcore.ContentToText(e.Result.Content), details: e.Result.Details}
 			case agentcore.SubAgentProgressEvent:
-				ch <- subagentProgressMsg{id: e.ToolCallID, desc: e.Description, activity: e.Activity, tokens: e.Tokens}
+				ch <- subagentProgressMsg{id: e.ToolCallID, desc: e.Description, model: e.Model, activity: e.Activity, tokens: e.Tokens, done: e.Done}
 			case agentcore.TelemetryEvent:
 				ch <- telemetryMsg{ev: e}
 			case agentcore.CompactionStartEvent:

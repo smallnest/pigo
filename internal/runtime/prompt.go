@@ -71,7 +71,8 @@ type PromptConfig struct {
 const DefaultBaseInstruction = "You are pigo, a helpful coding agent. " +
 	"Use the available tools to inspect files and accomplish the user's request precisely and concisely.\n\n" +
 	todoGuide + "\n\n" +
-	taskGuide
+	taskGuide + "\n\n" +
+	swarmGuide
 
 // todoGuide instructs the model on how to drive the todo tool. It is appended to
 // the default base instruction so multi-step work is planned and its progress is
@@ -91,8 +92,17 @@ const todoGuide = "When a task has multiple steps or is non-trivial, use the tod
 const taskGuide = "When work splits into independent subtasks, delegate them with the task tool: each " +
 	"task call dispatches an independent sub-agent that completes its subtask on a fresh context and " +
 	"returns its final report. To fan out, emit MULTIPLE task calls in a single message — they run in " +
-	"parallel. Give each a complete, self-contained prompt, since a sub-agent shares none of this " +
-	"conversation's context. Do the work directly for a single, sequential, or trivial task."
+	"parallel. Optional model, provider, connection, and thinking_level fields run a sub-agent on a " +
+	"different LLM than the parent. Give each a complete, self-contained prompt, since a sub-agent " +
+	"shares none of this conversation's context. Do the work directly for a single, sequential, or trivial task."
+
+// swarmGuide instructs the model on when and how to drive the `swarm` tool for
+// multi-worker and multi-LLM coordination.
+const swarmGuide = "When the user invokes /swarm or asks for multi-worker or multi-model collaboration, " +
+	"use the swarm tool (actions: add, send, status, models, model, wait, kill, title, board). " +
+	"Call action=\"models\" to inspect configured aliases, connections, and ready providers. " +
+	"Pass model, models, connection, provider, or thinking_level to run workers on different LLMs, " +
+	"and set workspace=\"worktree\" when parallel workers edit files."
 
 // BuildSystemPrompt assembles the full system prompt from cfg: base instruction,
 // environment block, then AGENTS.md files ordered general-to-specific from Root

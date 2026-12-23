@@ -114,6 +114,16 @@ const SubAgentRPCMethod = "subagent/run"
 // subprocess with so it enters the sub-agent RPC server mode: "--subagent-rpc".
 const SubAgentRPCFlag = "--subagent-rpc"
 
+// SubAgentModelRequest carries optional per-invocation LLM selection overrides
+// for a goroutine-mode sub-agent or task call. Empty fields inherit from the
+// parent's live configuration.
+type SubAgentModelRequest struct {
+	Model         string
+	Provider      string
+	Connection    string
+	ThinkingLevel string
+}
+
 // SubAgentSpec declares a spawnable sub-agent: its identity (surfaced to the
 // model as a tool), the system prompt and tools its child context runs with,
 // and a factory for the child's run configuration (provider stream, batch
@@ -139,6 +149,10 @@ type SubAgentSpec struct {
 	// mode. It is called per spawn; the returned config's Batch registry should
 	// contain Tools. Ignored in process mode (the subprocess resolves its own).
 	NewRunConfig func() RunConfig
+	// ResolveRunConfig, when non-nil, builds the child RunConfig using optional
+	// per-call LLM selection overrides (model, provider, connection, thinking
+	// level). When set it takes precedence over NewRunConfig.
+	ResolveRunConfig func(req SubAgentModelRequest) (RunConfig, error)
 	// Isolation selects goroutine (default) vs process execution. Zero value is
 	// goroutine, preserving the original behavior.
 	Isolation SubAgentIsolation
@@ -163,8 +177,12 @@ type SubAgentSpec struct {
 // description used for status display (accepted by the generic task tool;
 // ignored by prompt-only specs).
 type subAgentArgs struct {
-	Prompt      string `json:"prompt"`
-	Description string `json:"description,omitempty"`
+	Prompt        string `json:"prompt"`
+	Description   string `json:"description,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Provider      string `json:"provider,omitempty"`
+	Connection    string `json:"connection,omitempty"`
+	ThinkingLevel string `json:"thinking_level,omitempty"`
 }
 
 // subAgentSchema is the JSON Schema validating a sub-agent invocation.
@@ -228,7 +246,7 @@ func (t *SubAgentTool) Execute(ctx context.Context, id string, args json.RawMess
 	// from Process.Model - so the check is guarded to goroutine mode. This
 	// preserves the original precedence (nil NewRunConfig reported before an
 	// empty prompt) for the unchanged goroutine path.
-	if t.spec.Isolation != SubAgentIsolationProcess && t.spec.NewRunConfig == nil {
+	if t.spec.Isolation != SubAgentIsolationProcess && t.spec.NewRunConfig == nil && t.spec.ResolveRunConfig == nil {
 		return agentcore.AgentToolResult{}, fmt.Errorf("sub-agent %q: no run configuration", t.spec.Name)
 	}
 	var a subAgentArgs
@@ -253,7 +271,7 @@ func (t *SubAgentTool) Execute(ctx context.Context, id string, args json.RawMess
 		// forwarded here; a caller supplying a sink gets no deltas in this mode.
 		return t.executeProcess(ctx, a.Prompt)
 	}
-	return t.executeGoroutine(ctx, id, a.Prompt, a.Description, onUpdate)
+	return t.executeGoroutine(ctx, id, a, onUpdate)
 }
 
 // subAgentTaskSummary chooses the one-line task label stored in the status
@@ -276,7 +294,8 @@ func subAgentTaskSummary(description, prompt string) string {
 // SubAgentProgressEvent and surfaced up the parent stream; when no emitter is
 // present (e.g. the tool is called directly in a unit test) progress reporting is
 // silently skipped.
-func (t *SubAgentTool) executeGoroutine(ctx context.Context, id, prompt, description string, onUpdate agentcore.ToolUpdateFunc) (agentcore.AgentToolResult, error) {
+func (t *SubAgentTool) executeGoroutine(ctx context.Context, id string, a subAgentArgs, onUpdate agentcore.ToolUpdateFunc) (agentcore.AgentToolResult, error) {
+	prompt, description := a.Prompt, a.Description
 	// Concurrency guard: when a shared semaphore is configured, acquire a slot
 	// before spawning the child and release it via defer so a panic or error
 	// still frees the slot. A full channel blocks (queues) the acquire; a
@@ -289,7 +308,21 @@ func (t *SubAgentTool) executeGoroutine(ctx context.Context, id, prompt, descrip
 			return agentcore.AgentToolResult{}, ctx.Err()
 		}
 	}
-	runCfg := t.spec.NewRunConfig()
+	var runCfg RunConfig
+	if t.spec.ResolveRunConfig != nil {
+		var err error
+		runCfg, err = t.spec.ResolveRunConfig(SubAgentModelRequest{
+			Model:         a.Model,
+			Provider:      a.Provider,
+			Connection:    a.Connection,
+			ThinkingLevel: a.ThinkingLevel,
+		})
+		if err != nil {
+			return agentcore.AgentToolResult{}, fmt.Errorf("sub-agent %q: %w", t.spec.Name, err)
+		}
+	} else {
+		runCfg = t.spec.NewRunConfig()
+	}
 	// Advertise the child's tools to the model. A spec may pin an explicit set
 	// (spec.Tools); otherwise fall back to the run config's registry — the tools
 	// the executor can actually run — so a factory that wires only the registry
@@ -308,6 +341,20 @@ func (t *SubAgentTool) executeGoroutine(ctx context.Context, id, prompt, descrip
 		Tools: tools,
 	}
 
+	parentEmit := agentcore.ProgressEmitterFromContext(ctx)
+	tracker := subagentstatus.TrackerFromContext(ctx)
+	if tracker != nil && runCfg.Model != "" {
+		tracker.SetModel(id, runCfg.Model)
+	}
+	if parentEmit != nil {
+		_ = parentEmit(ctx, agentcore.SubAgentProgressEvent{
+			ToolCallID:  id,
+			Description: description,
+			Model:       runCfg.Model,
+			Activity:    "Starting",
+		})
+	}
+
 	stream := StartRun(ctx, childCtx, runCfg)
 	// Drain events (DrainStream never returns early, so the producer goroutine is
 	// never blocked on back-pressure); forward streamed child text as
@@ -324,8 +371,6 @@ func (t *SubAgentTool) executeGoroutine(ctx context.Context, id, prompt, descrip
 	// activity granularity (per child tool start / turn boundary), NOT per text
 	// delta, so event volume stays proportional to the child's tool calls. When
 	// no emitter is present the OnEvent hook is left nil and progress is skipped.
-	parentEmit := agentcore.ProgressEmitterFromContext(ctx)
-	tracker := subagentstatus.TrackerFromContext(ctx)
 	if parentEmit != nil || tracker != nil {
 		// chars accumulates the child's streamed text length so a coarse output
 		// token estimate can ride along on each progress event (0 = unknown).
@@ -351,6 +396,7 @@ func (t *SubAgentTool) executeGoroutine(ctx context.Context, id, prompt, descrip
 				_ = parentEmit(ctx, agentcore.SubAgentProgressEvent{
 					ToolCallID:  id,
 					Description: description,
+					Model:       runCfg.Model,
 					Activity:    act,
 					Tokens:      tokens,
 				})

@@ -22,6 +22,7 @@ import (
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/subagentstatus"
+	"github.com/smallnest/pigo/internal/swarm"
 )
 
 // RunParams carries the resolved inputs for one headless run. Mode and Env are
@@ -53,6 +54,61 @@ type RunParams struct {
 // messages ahead of the new prompt.
 func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 	env := p.Env
+
+	// Resolve the effective reasoning-effort level through the layered config
+	// chain (default < global < project < env < --thinking-level flag) before
+	// binding the resolver or handling /swarm so inheriting children and
+	// /swarm commands see the real runtime configuration.
+	thinking, err := run.ResolveThinkingLevel(p.ThinkingLevel)
+	if err != nil {
+		fmt.Fprintf(errOut, "pigo: %v\n", err)
+		return 2
+	}
+
+	// Resolve the API key by provider name from the environment (never logged).
+	// An explicit --api-key overrides env/config for the resolved provider.
+	creds := provider.NewCredentialStore(nil)
+	creds.SetOverride(env.ProviderName, p.APIKey)
+
+	if env.Resolver != nil {
+		env.Resolver.BindParent(func() swarm.ParentLLM {
+			return swarm.ParentLLM{
+				Model:           p.Model,
+				ProviderName:    env.ProviderName,
+				Provider:        env.Provider,
+				BaseURL:         p.BaseURL,
+				Protocol:        p.Protocol,
+				ThinkingLevel:   thinking,
+				ContextWindow:   p.ContextWindow,
+				MaxOutputTokens: p.MaxOutputTokens,
+				ServiceTier:     p.ServiceTier,
+				GetAPIKey:       creds.GetAPIKey,
+			}
+		})
+	}
+
+	// Handle /swarm commands directly in headless mode so `pigo -p "/swarm models"`
+	// prints the catalog and exits cleanly, while `pigo -p "/swarm <goal>"` runs
+	// the coordinator prompt. Look up the manager via run.SwarmFromTools so
+	// --disallowed-tools swarm / --allowed-tools are enforced structurally.
+	if trimmed := strings.TrimSpace(p.Prompt); trimmed == "/swarm" || strings.HasPrefix(trimmed, "/swarm ") {
+		args := strings.TrimSpace(strings.TrimPrefix(trimmed, "/swarm"))
+		msg, prompt, serr := swarm.ExecuteCommand(run.SwarmFromTools(env.Tools), args)
+		if serr != nil {
+			fmt.Fprintf(errOut, "pigo: %v\n", serr)
+			return 2
+		}
+		if prompt == "" {
+			if msg != "" {
+				fmt.Fprintln(out, msg)
+			}
+			return 0
+		}
+		if msg != "" {
+			fmt.Fprintln(errOut, msg)
+		}
+		p.Prompt = prompt
+	}
 	// Best-effort plugin slash-command support in headless mode: if the prompt is
 	// a "/cmd ..." naming a plugin command, invoke it, print its notifications to
 	// errOut, and use the returned prompt for this run (appending the raw args if
@@ -64,15 +120,6 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(errOut, "pigo: %v\n", err)
 		return 1
-	}
-
-	// Resolve the effective reasoning-effort level through the layered config
-	// chain (default < global < project < env < --thinking-level flag) before
-	// opening the session so the resolved level is recorded on the header.
-	thinking, err := run.ResolveThinkingLevel(p.ThinkingLevel)
-	if err != nil {
-		fmt.Fprintf(errOut, "pigo: %v\n", err)
-		return 2
 	}
 
 	// Back the headless run with a session so its id appears in the first
@@ -104,10 +151,6 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 		Tools:        env.Tools,
 	}
 
-	// Resolve the API key by provider name from the environment (never logged).
-	// An explicit --api-key overrides env/config for the resolved provider.
-	creds := provider.NewCredentialStore(nil)
-	creds.SetOverride(env.ProviderName, p.APIKey)
 	runCfg := run.NewConfig(p.Model, env.ProviderName, thinking, env.Provider, creds, run.ToolRegistry(env.Tools), run.TodoReminders(env.Tools), env.Schedule)
 	runCfg.SessionID = hs.header.ID
 	runCfg.Subagents = tracker

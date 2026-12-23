@@ -127,8 +127,12 @@ func printSnapshots(out io.Writer, snaps []subagentstatus.Snapshot) {
 			if detail == "" {
 				detail = s.State
 			}
-			fmt.Fprintf(out, "  %-8s %-10s %s  [%s]  (%s)\n",
-				s.State, s.Type, s.Task, detail, subagentDuration(s))
+			model := ""
+			if s.Model != "" {
+				model = " [" + s.Model + "]"
+			}
+			fmt.Fprintf(out, "  %-8s %-10s %s%s  [%s]  (%s)\n",
+				s.State, s.Type, s.Task, model, detail, subagentDuration(s))
 		}
 	}
 }

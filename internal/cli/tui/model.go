@@ -44,6 +44,8 @@ type Model struct {
 	picker themePicker
 	// configPicker is the interactive /config boolean-settings modal.
 	configPicker configPicker
+	// swarmBoard is the interactive /swarm board modal.
+	swarmBoard swarmBoard
 
 	// width and height track the terminal size reported by tea.WindowSizeMsg.
 	// They are zero until the first size message arrives; View degrades to a
@@ -319,6 +321,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd := m.requestStatusLine()
 		return m, tea.Batch(cmd, m.statusLineTick())
 
+	case swarmBoardTickMsg:
+		if !m.swarmBoard.active || msg.seq != m.swarmBoard.seq {
+			return m, nil
+		}
+		m.swarmBoard.refresh()
+		return m, m.tickSwarmBoard(msg.seq)
+
+	case swarmBoardKillDoneMsg:
+		if msg.err != nil {
+			m.swarmBoard.notice = "kill failed: " + msg.err.Error()
+		} else if msg.notice != "" {
+			m.swarmBoard.notice = msg.notice
+		}
+		m.swarmBoard.refresh()
+		return m, nil
+
 	case statusLineMsg:
 		if msg.seq != m.statusLine.seq {
 			return m, nil
@@ -422,6 +440,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.PasteMsg:
+		if m.swarmBoard.active {
+			m.swarmBoard.pasteText(msg.Content)
+			return m, nil
+		}
 		// Bracketed paste (e.g. Cmd+V / right-click paste): the terminal delivers
 		// the whole clipboard payload as one message. A multi-line paste is
 		// collapsed to a compact placeholder (expanded at submit); a single-line
@@ -432,6 +454,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.ClipboardMsg:
+		if m.swarmBoard.active {
+			m.swarmBoard.pasteText(msg.Content)
+			return m, nil
+		}
 		// OSC52 clipboard read reply (from tea.ReadClipboard on Ctrl+V / Cmd+V).
 		// Route through the same collapse-or-insert path as bracketed paste.
 		if !m.running {
@@ -555,10 +581,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.pumpNext()
 
 	case subagentProgressMsg:
-		// A running sub-agent reported structured progress: refresh its panel row's
-		// activity/tokens. update adds the row if it is missing so a late/out-of-order
-		// progress (arriving before the task's start) is still shown (SPEC 5.4).
-		m.subagents.update(msg.id, msg.desc, msg.activity, msg.tokens, time.Now())
+		// A running sub-agent or swarm worker reported structured progress. Done
+		// retires an individual worker row (used when one swarm call spawns multiple
+		// workers with distinct progress IDs).
+		if msg.done {
+			m.subagents.remove(msg.id)
+			m.relayout()
+			return m, m.pumpNext()
+		}
+		m.subagents.updateWithModel(msg.id, msg.desc, msg.model, msg.activity, msg.tokens, time.Now())
 		m.relayout() // a first-seen id adds a row; keep the transcript sized to it
 		return m, m.pumpNext()
 
@@ -585,10 +616,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			card.response = parseToolResult(result)
 			m.transcript.reflow()
 		}
-		// Retire the sub-agent's status-panel row (a no-op for non-task tools whose id
-		// was never added), reclaiming its reserved height.
+		// Retire the sub-agent's status-panel row (and any child swarm worker rows
+		// keyed as "<id>:<worker>"), reclaiming reserved height.
+		removedSub := false
 		if _, wasSub := m.subagents.byID[msg.id]; wasSub {
 			m.subagents.remove(msg.id)
+			removedSub = true
+		}
+		if m.subagents.removePrefix(msg.id + ":") {
+			removedSub = true
+		}
+		if removedSub {
 			m.relayout()
 		}
 		return m, m.pumpNext()
@@ -737,6 +775,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.configPicker.active {
 		return m.handleConfigPickerKey(msg)
+	}
+	if m.swarmBoard.active {
+		return m.handleSwarmBoardKey(msg)
 	}
 	if !m.running {
 		m.invalidatePrediction()
@@ -1005,6 +1046,12 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	// user config.toml and applies live settings to the model.
 	if line == "/config" || strings.HasPrefix(line, "/config ") {
 		return m.runConfigCommand(line)
+	}
+	// Bare /swarm board opens the interactive full-screen Swarm Board modal.
+	// Subcommands (/swarm board post|clear|N|--from|--kind) fall through to
+	// slash resolution so they execute directly and print status in transcript.
+	if strings.TrimSpace(line) == "/swarm board" {
+		return m.runSwarmBoardCommand(line)
 	}
 	// /memory is intercepted before registry resolution (like /rebuild): it
 	// prints the persistent-memory + infinite-context report, reading the live
@@ -1473,6 +1520,9 @@ func (m Model) renderContent() string {
 	}
 	if m.configPicker.active {
 		return m.renderConfigPickerContent()
+	}
+	if m.swarmBoard.active {
+		return m.renderSwarmBoardContent()
 	}
 	width := m.width
 	if width <= 0 {

@@ -23,8 +23,10 @@ import (
 
 	"github.com/smallnest/pigo/internal/cli"
 	"github.com/smallnest/pigo/internal/cli/prompts"
+	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
+	"github.com/smallnest/pigo/internal/swarm"
 )
 
 // maxMenuRows caps how many candidate rows the popup shows at once; a longer
@@ -63,6 +65,7 @@ func newSlashRegistry(opts Options, live *cli.LiveConfig) *runtime.SlashRegistry
 		Description:  "choose the text style that looks best with your terminal",
 		Action:       func(string) string { return "" },
 	})
+	swarm.RegisterCommand(reg, run.SwarmFromTools(opts.Tools))
 	reg.AddBuiltin(runtime.SlashCommand{
 		Name:         "config",
 		ArgumentHint: "[key] [on|off]",

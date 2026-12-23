@@ -210,5 +210,5 @@ func nameSet(names []string) map[string]struct{} {
 // model could dispatch a sub-agent and run bash there instead. Any future spawn
 // path must route through here for the same reason.
 func ChildToolSet(cwd string, policy ToolPolicy) []agentcore.AgentTool {
-	return ApplyToolPolicy(BuiltinToolsExcept(cwd, false, "task"), policy)
+	return ApplyToolPolicy(BuiltinToolsExcept(cwd, false, "task", "swarm"), policy)
 }

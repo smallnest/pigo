@@ -91,6 +91,23 @@ type FileConfig struct {
 	Recap RecapConfig `toml:"recap"`
 	// StatusLine configures the TUI's external bottom status line command.
 	StatusLine StatusLineConfig `toml:"status_line"`
+	// Swarm configures the /swarm multi-agent coordinator and worker LLM aliases.
+	Swarm SwarmConfig `toml:"swarm"`
+}
+
+// SwarmConfig is the [swarm] TOML table configuring default worker LLM
+// selection, concurrency, and reusable model aliases.
+type SwarmConfig struct {
+	// DefaultModel is the default model/connection/alias used by swarm workers
+	// when a spawn call does not specify one explicitly. Empty inherits parent.
+	DefaultModel string `toml:"default_model"`
+	// MaxWorkers caps concurrent swarm workers and task sub-agents. Non-positive
+	// values fall back to PIGO_MAX_SUBAGENTS / DefaultMaxSubagents (4).
+	MaxWorkers int `toml:"max_workers"`
+	// Models maps short role/tier aliases (e.g. "fast", "coder", "reviewer") to
+	// concrete model specs (model id, connection name, connection:model, or
+	// "<spec> @<effort>").
+	Models map[string]string `toml:"models"`
 }
 
 // ModelConfig stores connection-local metadata for one model. Metadata is

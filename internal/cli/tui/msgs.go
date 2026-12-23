@@ -65,8 +65,10 @@ type toolEndMsg struct {
 type subagentProgressMsg struct {
 	id       string
 	desc     string
+	model    string
 	activity string
 	tokens   int
+	done     bool
 }
 
 // telemetryMsg carries the run's end-of-run telemetry summary.

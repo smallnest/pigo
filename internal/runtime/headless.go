@@ -163,8 +163,19 @@ func RunHeadless(ctx context.Context, agentCtx *agentcore.AgentContext, cfg Head
 // (Description MAY be empty, Activity never is). Write errors are ignored:
 // progress is a non-critical, best-effort side channel.
 func writeProgressLine(w io.Writer, ev agentcore.SubAgentProgressEvent) {
-	if ev.Description != "" {
-		fmt.Fprintf(w, "  ⏺ %s · %s\n", ev.Description, ev.Activity)
+	if ev.Done || ev.Activity == "" {
+		return
+	}
+	label := ev.Description
+	if ev.Model != "" {
+		if label != "" {
+			label += " [" + ev.Model + "]"
+		} else {
+			label = "[" + ev.Model + "]"
+		}
+	}
+	if label != "" {
+		fmt.Fprintf(w, "  ⏺ %s · %s\n", label, ev.Activity)
 		return
 	}
 	fmt.Fprintf(w, "  ⏺ %s\n", ev.Activity)

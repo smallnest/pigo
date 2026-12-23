@@ -85,7 +85,7 @@ func TestSetupEnvDenyWinsOverAllow(t *testing.T) {
 // means the full built-in set, including the side-effect tools.
 func TestSetupEnvUnconstrainedIsUnchanged(t *testing.T) {
 	got := setupToolNames(t, ToolPolicy{})
-	for _, want := range []string{"read", "write", "edit", "grep", "find", "bash", "todo", "webfetch", "websearch", "task"} {
+	for _, want := range []string{"read", "write", "edit", "grep", "find", "bash", "todo", "webfetch", "websearch", "task", "swarm"} {
 		if !contains(got, want) {
 			t.Errorf("unconstrained run is missing %q: %q", want, got)
 		}
@@ -118,6 +118,9 @@ func TestChildToolSetInheritsPolicy(t *testing.T) {
 	}
 	if contains(child, "task") {
 		t.Errorf("child must not contain task (nesting guard): %q", child)
+	}
+	if contains(child, "swarm") {
+		t.Errorf("child must not contain swarm (nesting guard): %q", child)
 	}
 	if !contains(child, "read") {
 		t.Errorf("child lost an un-denied tool: %q", child)
@@ -208,5 +211,32 @@ func TestSetupEnvNoToolsWithPolicyWarns(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "--no-tools disables all tools") {
 		t.Errorf("expected an inert-policy warning on stderr, got %q", stderr)
+	}
+}
+
+func TestResolveMaxWorkersEnvOverridesConfig(t *testing.T) {
+	if got := resolveMaxWorkers(func(string) string { return "7" }, 2); got != 7 {
+		t.Errorf("env should override config: got %d, want 7", got)
+	}
+	if got := resolveMaxWorkers(func(string) string { return "" }, 6); got != 6 {
+		t.Errorf("config should override default: got %d, want 6", got)
+	}
+	if got := resolveMaxWorkers(func(string) string { return "" }, 0); got != 4 {
+		t.Errorf("default should be 4: got %d", got)
+	}
+}
+
+func TestSetupEnvKeepsResolverWhenSwarmDisallowed(t *testing.T) {
+	t.Setenv("OPENROUTER_API_KEY", "test-key")
+	t.Setenv("PIGO_HOME", t.TempDir())
+	env, err := SetupEnv("openrouter/free", "", "", "", "", false, true, "", nil, false, NewToolPolicy(nil, []string{"swarm"}), "")
+	if err != nil {
+		t.Fatalf("SetupEnv: %v", err)
+	}
+	if env.Resolver == nil {
+		t.Fatal("expected env.Resolver to remain set for task even when swarm is disallowed")
+	}
+	if SwarmFromTools(env.Tools) != nil {
+		t.Fatal("expected SwarmFromTools(env.Tools) to be nil when swarm is disallowed")
 	}
 }

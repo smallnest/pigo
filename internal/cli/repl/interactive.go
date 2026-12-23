@@ -27,6 +27,7 @@ import (
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
 	"github.com/smallnest/pigo/internal/subagentstatus"
+	"github.com/smallnest/pigo/internal/swarm"
 	"github.com/smallnest/pigo/internal/trust"
 )
 
@@ -58,8 +59,9 @@ type Options struct {
 	ContextWindow   int
 	MaxOutputTokens int
 	ServiceTier     string
-	Tools           []agentcore.AgentTool
-	SysPrompt       string
+	Tools            []agentcore.AgentTool
+	SysPrompt        string
+	SubagentResolver *swarm.LLMResolver
 
 	// ResumeID, when non-empty, resumes an existing session: its messages seed
 	// the context and replayed transcript. Otherwise a fresh session is created.
@@ -198,6 +200,11 @@ func Run(opts Options) error {
 	if opts.ResumeID != "" {
 		cli.ApplySessionDefaults(live, header)
 	}
+	if opts.SubagentResolver != nil {
+		cli.BindLiveResolver(opts.SubagentResolver, live, creds)
+	} else {
+		cli.BindLiveSubagents(opts.Tools, live, creds)
+	}
 
 	// Project trust (US-018, #134): load the persisted trust store for the
 	// launch directory. A load failure (e.g. a corrupted trust.json) is
@@ -235,6 +242,7 @@ func Run(opts Options) error {
 		fmt.Fprintf(os.Stderr, "pigo: slash-commands: %v\n", err)
 	}
 	trust.RegisterCommand(slash, mgr, cwd)
+	swarm.RegisterCommand(slash, run.SwarmFromTools(opts.Tools))
 
 	// --approve grants the launch directory session trust up front (mirrors pi's
 	// --approve/-a), so the first-launch prompt is skipped and side-effect tools

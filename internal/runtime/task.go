@@ -26,6 +26,7 @@ const DefaultMaxSubagents = 4
 const taskDescription = "Dispatch a general-purpose sub-agent to autonomously complete a delegated task. " +
 	"The sub-agent runs its own agent loop with a fresh context and the standard tool set, then returns its final report. " +
 	"Provide a complete, self-contained prompt since the sub-agent shares none of this conversation's context. " +
+	"Optional model, provider, connection, and thinking_level fields run the sub-agent on a different LLM than the parent. " +
 	"Multiple task calls in one message run in parallel."
 
 // taskSystemPrompt seeds every generic sub-agent's context. It is intentionally
@@ -49,6 +50,22 @@ var taskSchema = json.RawMessage(`{
     "prompt": {
       "type": "string",
       "description": "The full task for the sub-agent to perform. It must be self-contained since the sub-agent runs with a fresh context and shares none of this conversation."
+    },
+    "model": {
+      "type": "string",
+      "description": "Optional model override for this sub-agent: a model id, a configured connection name, <connection>:<model>, a [swarm.models] alias, or optional '<spec> @<effort>' suffix. Omit (or use 'inherit') to run on the parent model."
+    },
+    "provider": {
+      "type": "string",
+      "description": "Optional built-in provider or configured connection name override."
+    },
+    "connection": {
+      "type": "string",
+      "description": "Optional named connection from config.toml ([connections.<name>])."
+    },
+    "thinking_level": {
+      "type": "string",
+      "description": "Optional reasoning-effort override: off|minimal|low|medium|high|xhigh|max."
     }
   },
   "required": ["prompt"],
@@ -69,6 +86,20 @@ func NewTaskTool(factory func() RunConfig, sem chan struct{}) *SubAgentTool {
 		Schema:       taskSchema,
 		NewRunConfig: factory,
 		Sem:          sem,
+	})
+}
+
+// NewTaskToolWithResolver builds the generic `task` sub-agent tool whose child
+// RunConfig is resolved per call, allowing each task to run on a different LLM
+// (model, provider, connection, thinking level) than the parent agent.
+func NewTaskToolWithResolver(resolver func(SubAgentModelRequest) (RunConfig, error), sem chan struct{}) *SubAgentTool {
+	return NewSubAgentTool(SubAgentSpec{
+		Name:             "task",
+		Description:      taskDescription,
+		SystemPrompt:     taskSystemPrompt,
+		Schema:           taskSchema,
+		ResolveRunConfig: resolver,
+		Sem:              sem,
 	})
 }
 
@@ -133,6 +164,15 @@ func activityOf(ev agentcore.AgentEvent) string {
 // count of the child's streamed text (~4 chars per token). It rides along on
 // each progress event as a rough "↓ tokens" figure; 0 means unknown (no text
 // streamed yet).
+// ActivityOf maps a child sub-agent event to the display verb surfaced in a
+// SubAgentProgressEvent. Reused by internal/swarm workers so progress labels
+// stay consistent across task and swarm.
+func ActivityOf(ev agentcore.AgentEvent) string { return activityOf(ev) }
+
+// EstimateTokens gives a coarse output-token estimate from a running character
+// count of streamed text (~4 chars per token).
+func EstimateTokens(chars int) int { return estimateTokens(chars) }
+
 func estimateTokens(chars int) int {
 	if chars <= 0 {
 		return 0

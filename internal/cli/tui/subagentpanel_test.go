@@ -290,3 +290,13 @@ func TestSubagentPanelAppendOutputUnknown(t *testing.T) {
 		t.Errorf("active after appendOutput to unknown id = %d, want 0", p.active())
 	}
 }
+
+func TestSubagentPanelModelTag(t *testing.T) {
+	now := time.Now()
+	var p subagentPanel
+	p.updateWithModel("w1", "worker-1", "deepseek-chat", "Editing", 50, now)
+	line := p.view(DefaultTheme(), 120, now)
+	if !strings.Contains(line, "[deepseek-chat]") || !strings.Contains(line, "worker-1") || !strings.Contains(line, "Editing") {
+		t.Errorf("expected model tag in panel line, got %q", line)
+	}
+}

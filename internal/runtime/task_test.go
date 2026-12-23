@@ -261,3 +261,43 @@ func TestSubAgentGoroutinePreservesErrorMessage(t *testing.T) {
 		t.Fatalf("error = %q, want to preserve ErrorMessage", err.Error())
 	}
 }
+
+func TestTaskToolWithResolverUsesRequestedModel(t *testing.T) {
+	var seenModel string
+	var gotEvents []agentcore.SubAgentProgressEvent
+	resolver := func(req SubAgentModelRequest) (RunConfig, error) {
+		seenModel = req.Model
+		child := &fauxProvider{
+			name:   "faux-other",
+			models: []provider.Model{{Provider: "faux-other", ID: req.Model}},
+			turns:  []fauxTurn{textTurn("from other llm")},
+		}
+		return RunConfig{
+			LoopConfig: LoopConfig{
+				Model:  req.Model,
+				Stream: provider.StreamFnFromProvider(child),
+			},
+			Batch: agenttool.BatchConfig{ToolExecutorConfig: agenttool.ToolExecutorConfig{Registry: agenttool.NewToolRegistry()}},
+		}, nil
+	}
+	tool := NewTaskToolWithResolver(resolver, nil)
+	ctx := agentcore.WithProgressEmitter(context.Background(), func(_ context.Context, ev agentcore.AgentEvent) error {
+		if pe, ok := ev.(agentcore.SubAgentProgressEvent); ok {
+			gotEvents = append(gotEvents, pe)
+		}
+		return nil
+	})
+	res, err := tool.Execute(ctx, "t1", json.RawMessage(`{"description":"alt","prompt":"go","model":"deepseek-chat","thinking_level":"high"}`), nil)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if seenModel != "deepseek-chat" {
+		t.Errorf("resolved model = %q, want deepseek-chat", seenModel)
+	}
+	if got := agentcore.ContentToText(res.Content); got != "from other llm" {
+		t.Errorf("result = %q, want 'from other llm'", got)
+	}
+	if len(gotEvents) == 0 || gotEvents[0].Model != "deepseek-chat" {
+		t.Errorf("expected initial progress event with model=deepseek-chat, got %+v", gotEvents)
+	}
+}

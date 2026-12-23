@@ -137,11 +137,17 @@ type SubAgentProgressEvent struct {
 	ToolCallID string
 	// Description is the task call's description, for display (may be empty).
 	Description string
+	// Model is the LLM model id running this sub-agent or worker (empty omits it
+	// from display).
+	Model string
 	// Activity is the current activity: tool name / phase, e.g. "Editing",
 	// "Running bash", "Thinking".
 	Activity string
 	// Tokens is the estimated sub-agent output token count (0 = unknown).
 	Tokens int
+	// Done signals completion of an individual sub-agent/worker row (used when
+	// one swarm call runs multiple workers with distinct progress IDs).
+	Done bool
 }
 
 // ToolTiming records how long one tool invocation took, keyed by tool name in

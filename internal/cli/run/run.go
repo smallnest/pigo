@@ -11,16 +11,19 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/agenttool"
 	"github.com/smallnest/pigo/internal/builtinskills"
+	"github.com/smallnest/pigo/internal/cli/config"
 	"github.com/smallnest/pigo/internal/hooks"
 	"github.com/smallnest/pigo/internal/memory"
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
+	"github.com/smallnest/pigo/internal/swarm"
 	"github.com/smallnest/pigo/internal/trust"
 )
 
@@ -59,6 +62,16 @@ type Env struct {
 	// GetFollowUpMessages seam (see NewConfig) and front-ends can reach it via
 	// agenttool.ScheduleFromTools.
 	Schedule *agenttool.Schedule
+
+	// Swarm is the multi-agent swarm coordinator manager (with per-worker LLM
+	// resolution and git worktree isolation), or nil when tools are disabled.
+	// Callers MUST Close it on shutdown to stop any background workers.
+	Swarm *swarm.Manager
+
+	// Resolver is the shared LLMResolver backing both `task` and `swarm`. Kept
+	// separate from Swarm so drivers can still bind live parent settings onto
+	// `task` even when tool policy removes `swarm`.
+	Resolver *swarm.LLMResolver
 }
 
 // SetupEnv resolves the provider for model/baseURL, builds the tool set rooted
@@ -115,32 +128,62 @@ func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, no
 			tools = append(tools, &agenttool.MemorySearchTool{Store: store})
 		}
 	}
-	// Wire the generic task tool (US-002, #454) unless tools are disabled. It
-	// dispatches general-purpose sub-agents that reuse the resolved provider
-	// stream/model. Each spawn gets a fresh child RunConfig whose registry is the
-	// builtins with "task" removed (the nesting guard, so a child cannot fan out
-	// again), and all task calls in a run share one semaphore capping concurrency.
+	// Wire the generic task tool (US-002, #454) and the swarm coordinator tool
+	// unless tools are disabled. Both share one LLMResolver (so either tool can
+	// run a child on a different model/provider/connection than the parent) and
+	// one semaphore capping total concurrent child runs.
+	var swarmMgr *swarm.Manager
+	var llmResolver *swarm.LLMResolver
 	if !noTools {
-		sem := runtime.NewSubagentSemaphore()
+		var fileCfg config.FileConfig
+		if discoverPlugins {
+			if cfg, cfgErr := config.LoadFileConfig(config.FileConfigPath()); cfgErr == nil {
+				fileCfg = cfg
+			}
+		}
+		maxWorkers := resolveMaxWorkers(os.Getenv, fileCfg.Swarm.MaxWorkers)
+		sem := make(chan struct{}, maxWorkers)
 		// The child resolves credentials the same way the parent does: env/OAuth via
 		// a fresh store, plus the CLI/config api key as an override. Without the
 		// override a child would get an empty key whenever auth comes from config.toml
 		// or --api-key (not an env var), leaving every sub-agent unauthenticated.
 		childCreds := provider.NewCredentialStore(nil)
 		childCreds.SetOverride(resolvedName, apiKey)
-		factory := func() runtime.RunConfig {
-			childTools := ChildToolSet(cwd, policy)
-			return runtime.RunConfig{
-				LoopConfig: runtime.LoopConfig{
-					Model:     model,
-					Provider:  resolvedName,
-					Stream:    provider.StreamFnFromProvider(prov),
-					GetAPIKey: childCreds.GetAPIKey,
-				},
-				Batch: agenttool.BatchConfig{ToolExecutorConfig: agenttool.ToolExecutorConfig{Registry: ToolRegistry(childTools)}},
+		resolver := swarm.NewLLMResolver(func() swarm.ParentLLM {
+			return swarm.ParentLLM{
+				Model:        model,
+				ProviderName: resolvedName,
+				Provider:     prov,
+				BaseURL:      baseURL,
+				Protocol:     protocol,
+				GetAPIKey:    childCreds.GetAPIKey,
 			}
+		}, fileCfg, os.Getenv)
+		llmResolver = resolver
+		taskResolver := func(req runtime.SubAgentModelRequest) (runtime.RunConfig, error) {
+			resolved, err := resolver.Resolve(swarm.ModelRequest{
+				Model:         req.Model,
+				Provider:      req.Provider,
+				Connection:    req.Connection,
+				ThinkingLevel: req.ThinkingLevel,
+			})
+			if err != nil {
+				return runtime.RunConfig{}, err
+			}
+			return swarm.BuildRunConfig(resolved, ChildToolSet(cwd, policy)), nil
 		}
-		tools = append(tools, runtime.NewTaskTool(factory, sem))
+		tools = append(tools, runtime.NewTaskToolWithResolver(taskResolver, sem))
+
+		swarmMgr = swarm.NewManager(swarm.ManagerConfig{
+			RepoRoot: cwd,
+			Resolver: resolver,
+			ChildTools: func(workDir string) []agentcore.AgentTool {
+				return ChildToolSet(workDir, policy)
+			},
+			Sem:          sem,
+			DefaultModel: fileCfg.Swarm.DefaultModel,
+		})
+		tools = append(tools, swarmMgr.Tool())
 	}
 	// Wire the session-local reminder scheduler (issue #565) unless tools are
 	// disabled: three schedule_* tools over one in-memory store, whose due
@@ -215,6 +258,8 @@ func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, no
 		Plugins:      mgr,
 		Memory:       memStore,
 		Schedule:     sched,
+		Swarm:        swarmMgr,
+		Resolver:     llmResolver,
 	}, nil
 }
 
@@ -403,6 +448,37 @@ func SnapshotRecorderFromTools(tools []agentcore.AgentTool) *agenttool.FileSnaps
 			if tool.Snap != nil {
 				return tool.Snap
 			}
+		}
+	}
+	return nil
+}
+
+// resolveMaxWorkers applies precedence: PIGO_MAX_SUBAGENTS env > config
+// [swarm].max_workers > runtime.DefaultMaxSubagents (4), floored at 1.
+func resolveMaxWorkers(getenv func(string) string, cfgMax int) int {
+	if getenv != nil {
+		if v := strings.TrimSpace(getenv("PIGO_MAX_SUBAGENTS")); v != "" {
+			if n, err := strconv.Atoi(v); err == nil {
+				if n < 1 {
+					return 1
+				}
+				return n
+			}
+		}
+	}
+	if cfgMax > 0 {
+		return cfgMax
+	}
+	return runtime.DefaultMaxSubagents
+}
+
+// SwarmFromTools returns the swarm.Manager backing the run's swarm tool, or
+// nil when swarm is not wired into this tool set (e.g. --no-tools or filtered
+// out by tool policy).
+func SwarmFromTools(tools []agentcore.AgentTool) *swarm.Manager {
+	for _, t := range tools {
+		if st, ok := t.(*swarm.SwarmTool); ok {
+			return st.Manager()
 		}
 	}
 	return nil

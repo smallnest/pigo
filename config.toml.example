@@ -146,3 +146,13 @@ no_skills = false
 # percentage of the provider window ("50%"). It only lowers the trigger point and
 # is always clamped by the provider limit.
 # max_context = "300K"
+
+# [swarm] configures /swarm multi-agent orchestration and per-worker LLMs.
+# [swarm]
+# default_model = "fast"   # optional default for swarm workers (empty = inherit main model)
+# max_workers = 4          # optional concurrency cap for swarm workers and task sub-agents
+#
+# [swarm.models]
+# fast = "deepseek-chat @low"
+# coder = "claude-sonnet-4-6 @high"
+# reviewer = "company-gateway:internal-coder"

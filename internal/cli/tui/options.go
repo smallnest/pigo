@@ -7,6 +7,7 @@ import (
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
+	"github.com/smallnest/pigo/internal/swarm"
 )
 
 // Options carries the resolved run configuration into Run. It deliberately
@@ -37,8 +38,9 @@ type Options struct {
 	ContextWindow   int
 	MaxOutputTokens int
 	ServiceTier     string
-	Tools           []agentcore.AgentTool
-	SysPrompt       string
+	Tools            []agentcore.AgentTool
+	SysPrompt        string
+	SubagentResolver *swarm.LLMResolver
 
 	// ResumeID, when non-empty, resumes an existing session: its messages seed
 	// the context and replayed transcript. Otherwise a fresh session is created.

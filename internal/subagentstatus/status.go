@@ -46,6 +46,7 @@ type Subagent struct {
 	ID     string `json:"id"`
 	Type   string `json:"type,omitempty"`
 	Task   string `json:"task,omitempty"`
+	Model  string `json:"model,omitempty"`
 	Tool   string `json:"tool,omitempty"`
 	Turn   string `json:"turn,omitempty"`
 	Path   string `json:"path,omitempty"`
@@ -207,6 +208,21 @@ func (t *Tracker) Start(id, typ, task string) {
 	}
 	t.pruneLocked()
 	t.writeLocked()
+	t.mu.Unlock()
+}
+
+// SetModel records the LLM model id running a sub-agent or worker and writes
+// the snapshot if it changed.
+func (t *Tracker) SetModel(id, model string) {
+	if t == nil || id == "" || model == "" {
+		return
+	}
+	t.mu.Lock()
+	s, ok := t.subs[id]
+	if ok && s.Model != model {
+		s.Model = model
+		t.writeLocked()
+	}
 	t.mu.Unlock()
 }
 

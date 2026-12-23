@@ -926,6 +926,9 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 		if env.Memory != nil {
 			defer env.Memory.Close()
 		}
+		if env.Swarm != nil {
+			defer env.Swarm.Close()
+		}
 		thinking, err := run.ResolveThinkingLevel(opts.thinkingLevel)
 		if err != nil {
 			fmt.Fprintf(errOut, "pigo: %v\n", err)
@@ -952,6 +955,7 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 				ServiceTier:       opts.serviceTier,
 				Tools:             env.Tools,
 				SysPrompt:         env.SysPrompt,
+				SubagentResolver:  env.Resolver,
 				ResumeID:          resumeID,
 				SessionID:         opts.sessionID,
 				Approve:           opts.approve,
@@ -989,6 +993,7 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 			ServiceTier:       opts.serviceTier,
 			Tools:             env.Tools,
 			SysPrompt:         env.SysPrompt,
+			SubagentResolver:  env.Resolver,
 			ResumeID:          resumeID,
 			SessionID:         opts.sessionID,
 			Approve:           opts.approve,
@@ -1021,6 +1026,9 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 	}
 	if env.Memory != nil {
 		defer env.Memory.Close()
+	}
+	if env.Swarm != nil {
+		defer env.Swarm.Close()
 	}
 	return headless.Run(ctx, headless.RunParams{
 		Mode:            mode,
@@ -1080,6 +1088,9 @@ func runGitHubReview(ctx context.Context, opts cliOptions, errOut io.Writer) int
 	}
 	if env.Memory != nil {
 		defer env.Memory.Close()
+	}
+	if env.Swarm != nil {
+		defer env.Swarm.Close()
 	}
 	store, err := headless.SessionStore()
 	if err != nil {
