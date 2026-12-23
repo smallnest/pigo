@@ -11,6 +11,39 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.22] - 2026-12-23
+
+### Added
+- **`/steer` non-interrupting guidance**: queue mid-run instructions via
+  `/steer <instructions>` (or `/steer clear`) across runtime, REPL, TUI, and
+  remote-control without interrupting an active run. Directives coalesce cleanly
+  at turn boundaries via `GetSteeringMessages` / `GetFollowUpMessages`, and the
+  TUI keeps the composer editable mid-run with a queued-steer badge on the
+  spinner.
+- **Antigravity-style `/plan` and `/goal`**:
+  - `/plan [<task> | on | off | status | proceed | goal]` (plus idle
+    `Shift+Tab` toggling in TUI) enters read-only Plan Mode, filtering mutating
+    tools (`write`, `edit`, `bash`, `task`, `swarm`, `schedule_*`), capturing
+    the drafted plan, and handing off cleanly to execution or an autonomous
+    goal.
+  - Upgraded `/goal [--tokens N] <objective> | pause | resume | cancel | clear`
+    across both REPL and TUI with evidence-audit stop-hook continuation,
+    per-run tool advertisement via `LoopConfig.TransformTools`, session
+    reminder cloning, `Esc` pause support, and status bar mode indicators.
+- **`/dream` enhancements**:
+  - Wired `/dream`, `/dream --dry-run`, `/dream status`, and startup background
+    consolidation into the TUI (via shared `internal/cli/dreamcmd`), with `Esc`
+    cancellation for manual runs.
+  - Added `[dream].model` config override in `config.toml` (resolved via
+    `swarm.LLMResolver`, supporting built-in models, `connection:model`,
+    `[swarm.models]` aliases, and `@<effort>`; CLI `--model` flags retain
+    precedence).
+  - Added lightweight SQLite recall tracking (`recall_count`,
+    `last_recalled_at`) updated on `memory.Store.Search` hits and surfaced as
+    advisory metadata in `/dream` consolidation prompts without creating
+    `index.db` on dry-runs.
+  - Added `/dream status` (REPL & TUI) and a `dream:` status block in `/memory`.
+
 ## [0.5.21] - 2026-12-23
 
 ### Added
