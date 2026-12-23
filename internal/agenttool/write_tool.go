@@ -27,6 +27,9 @@ type WriteTool struct {
 	// Snap, when non-nil, records the file's prior content before it is written so
 	// the /rewind command can roll the change back. It is shared with the edit tool.
 	Snap *FileSnapshotRecorder
+	// Mutator, when non-nil, enforces writable-root separation, snapshot
+	// recording, atomic single-file writes, and post-mutation listeners.
+	Mutator *MutationService
 }
 
 // writeToolArgs is the decoded argument shape for WriteTool.
@@ -86,7 +89,13 @@ func (t *WriteTool) Execute(ctx context.Context, id string, args json.RawMessage
 	if a.Path == "" {
 		return errorResult("write: path is required"), nil
 	}
-	full, err := t.resolvePath(a.Path)
+	var full string
+	var err error
+	if t.Mutator != nil {
+		full, err = t.Mutator.ResolveWritable(a.Path)
+	} else {
+		full, err = t.resolvePath(a.Path)
+	}
 	if err != nil {
 		return errorResult("write: " + err.Error()), nil
 	}
@@ -101,17 +110,28 @@ func (t *WriteTool) Execute(ctx context.Context, id string, args json.RawMessage
 		overwrote = true
 	}
 
-	// Create parent directories as needed.
-	if dir := filepath.Dir(full); dir != "" {
-		if err := os.MkdirAll(dir, dirPerm); err != nil {
-			return errorResult(fmt.Sprintf("write: cannot create parent directories for %q: %v", a.Path, err)), nil
+	if t.Mutator != nil {
+		res, werr := t.Mutator.WriteFile(MutationRequest{
+			Path:    a.Path,
+			Content: []byte(a.Content),
+		})
+		if werr != nil {
+			return errorResult(fmt.Sprintf("write: cannot write %q: %v", a.Path, werr)), nil
 		}
-	}
+		overwrote = res.Overwrote
+	} else {
+		// Create parent directories as needed.
+		if dir := filepath.Dir(full); dir != "" {
+			if err := os.MkdirAll(dir, dirPerm); err != nil {
+				return errorResult(fmt.Sprintf("write: cannot create parent directories for %q: %v", a.Path, err)), nil
+			}
+		}
 
-	// Snapshot the prior state before mutating so /rewind can restore it.
-	t.Snap.Record(full)
-	if err := os.WriteFile(full, []byte(a.Content), filePerm); err != nil {
-		return errorResult(fmt.Sprintf("write: cannot write %q: %v", a.Path, err)), nil
+		// Snapshot the prior state before mutating so /rewind can restore it.
+		t.Snap.Record(full)
+		if err := os.WriteFile(full, []byte(a.Content), filePerm); err != nil {
+			return errorResult(fmt.Sprintf("write: cannot write %q: %v", a.Path, err)), nil
+		}
 	}
 	verb := "Created"
 	if overwrote {

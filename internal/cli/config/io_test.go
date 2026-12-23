@@ -254,3 +254,25 @@ func TestShowThinkingDefault(t *testing.T) {
 		t.Error("explicit show_thinking=false should be false")
 	}
 }
+
+func TestUpdateString_NestedTableAndPreservesContent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	original := "# keep me\nmodel = \"m\"\n\n[speculate]\nenabled = true\n"
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateString(path, "workspace.mode", WorkspaceModeWorktree); err != nil {
+		t.Fatalf("UpdateString: %v", err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "# keep me") || !strings.Contains(string(data), `mode = "worktree"`) {
+		t.Fatalf("unexpected saved config:\n%s", data)
+	}
+	cfg, err := LoadFileConfig(path)
+	if err != nil {
+		t.Fatalf("LoadFileConfig: %v", err)
+	}
+	if cfg.Workspace.Mode != WorkspaceModeWorktree {
+		t.Fatalf("Workspace.Mode = %q, want worktree", cfg.Workspace.Mode)
+	}
+}

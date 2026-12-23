@@ -16,8 +16,10 @@ import (
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/agenttool"
 	"github.com/smallnest/pigo/internal/cli"
+	"github.com/smallnest/pigo/internal/cli/btw"
 	"github.com/smallnest/pigo/internal/cli/goal"
 	"github.com/smallnest/pigo/internal/cli/memstatus"
+	"github.com/smallnest/pigo/internal/cli/reviewcmd"
 	"github.com/smallnest/pigo/internal/cli/status"
 	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/memory"
@@ -400,6 +402,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case predictionDoneMsg:
 		return m.handlePredictionDone(msg)
 
+	case btwDoneMsg:
+		if m.session != nil && msg.side != nil {
+			m.session.lastBtw = msg.side
+			m.session.lastBtwBase = msg.base
+		}
+		var b strings.Builder
+		b.WriteString(btw.BtwHeader)
+		if msg.warning != "" {
+			b.WriteString("\n" + msg.warning)
+		}
+		if msg.err != nil {
+			fmt.Fprintf(&b, "\nerror: %v", msg.err)
+		} else if msg.answer != "" {
+			b.WriteString("\n" + msg.answer)
+		} else {
+			b.WriteString("\n(no reply)")
+		}
+		m.transcript.addSystem(b.String())
+		m.relayout()
+		return m, nil
+
 	case tea.MouseWheelMsg:
 		// Mouse-wheel scrolling reaches the transcript viewport whether idle or
 		// running, so history stays scrollable with the wheel — not just PgUp/PgDn.
@@ -743,6 +766,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if err := m.session.persist(); err != nil {
 				m.transcript.addSystem("Session save failed: " + err.Error())
 			}
+			m.session.syncIdleMessages()
 		}
 		succeeded := msg.err == nil && !m.runInterrupted && m.runTurnError == ""
 		if succeeded && wasRunning {
@@ -1061,8 +1085,14 @@ func (m Model) submitWhileRunning() (tea.Model, tea.Cmd) {
 		m.images = make(map[int]string)
 		return m.runGoalCommand(prompt, true)
 	}
+	if prompt == "/btw" || strings.HasPrefix(prompt, "/btw ") {
+		m.recordHistory(raw)
+		m.pastes = make(map[int]string)
+		m.images = make(map[int]string)
+		return m.runBtwCommand(prompt)
+	}
 	m.menu.close()
-	m.transcript.addSystem("run in progress: use /steer <instructions> to guide it, or Esc to interrupt")
+	m.transcript.addSystem("run in progress: use /steer <instructions> or /btw <question>, or Esc to interrupt")
 	m.relayout()
 	return m, nil
 }
@@ -1072,7 +1102,7 @@ func (m Model) submitWhileRunning() (tea.Model, tea.Cmd) {
 func (m *Model) refreshSlashMenu() {
 	if m.running {
 		m.menu.refreshFiltered(m.input.Value(), m.slash, func(c runtime.SlashCommand) bool {
-			return c.Name == "steer" || (m.goalRunning && c.Name == "goal")
+			return c.Name == "steer" || c.Name == "btw" || (m.goalRunning && c.Name == "goal")
 		})
 		return
 	}
@@ -1163,6 +1193,30 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	}
 	if line == "/dream" || strings.HasPrefix(line, "/dream ") {
 		return m.runDreamCommand(line)
+	}
+	if m.opts.Review != nil && m.opts.Review.Features.ReviewEnabled && (line == "/review" || strings.HasPrefix(line, "/review ")) {
+		m.transcript.addUser(line)
+		m.input.Clear()
+		m.menu.close()
+		msg, rework := reviewcmd.RunReview(context.Background(), m.opts.Review, line)
+		m.transcript.addSystem(strings.TrimRight(msg, "\n"))
+		m.relayout()
+		if rework != "" && m.startRunFn != nil {
+			m.running = true
+			ch, cmd := m.startRunFn(rework)
+			m.runCh = ch
+			return m, cmd
+		}
+		return m, nil
+	}
+	if m.opts.Review != nil && m.opts.Review.Features.SpeculateEnabled && (line == "/speculate" || strings.HasPrefix(line, "/speculate ")) {
+		m.transcript.addUser(line)
+		m.input.Clear()
+		m.menu.close()
+		msg := reviewcmd.RunSpeculate(context.Background(), m.opts.Review, line)
+		m.transcript.addSystem(strings.TrimRight(msg, "\n"))
+		m.relayout()
+		return m, nil
 	}
 	// /status is intercepted before registry resolution (like /memory): it prints
 	// the shared runtime/context/project/credentials/telemetry report, which reads
@@ -1267,6 +1321,9 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	if line == "/goal" || strings.HasPrefix(line, "/goal ") {
 		return m.runGoalCommand(line, true)
 	}
+	if line == "/btw" || strings.HasPrefix(line, "/btw ") {
+		return m.runBtwCommand(line)
+	}
 	m.transcript.addUser(line)
 	m.input.Clear()
 	m.menu.close()
@@ -1301,6 +1358,49 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	}
 	next, cmd := m.startPrompt(outcome.Prompt)
 	return next, tea.Batch(cmd, lineCmd)
+}
+
+// runBtwCommand handles /btw in both idle and running states without mutating
+// or persisting the main conversation.
+func (m Model) runBtwCommand(line string) (tea.Model, tea.Cmd) {
+	question := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "/btw"))
+	m.transcript.addUser(line)
+	m.input.Clear()
+	m.menu.close()
+	if m.session == nil {
+		m.transcript.addSystem("(btw unavailable: no active session)")
+		m.relayout()
+		return m, nil
+	}
+	if question == "" {
+		if m.session.lastBtw == nil {
+			m.transcript.addSystem("usage: /btw <question> — ask a quick side question without touching the main conversation")
+			m.relayout()
+			return m, nil
+		}
+		var b strings.Builder
+		b.WriteString(btw.BtwHeader)
+		base := m.session.lastBtwBase
+		if base > len(m.session.lastBtw.Messages) {
+			base = len(m.session.lastBtw.Messages)
+		}
+		for _, msg := range m.session.lastBtw.Messages[base:] {
+			switch item := msg.(type) {
+			case agentcore.UserMessage:
+				fmt.Fprintf(&b, "\nyou: %s", agentcore.ContentToText(item.Content))
+			case agentcore.AssistantMessage:
+				if body := agentcore.ContentToText(item.Content); body != "" {
+					fmt.Fprintf(&b, "\n%s", body)
+				}
+			}
+		}
+		m.transcript.addSystem(b.String())
+		m.relayout()
+		return m, nil
+	}
+	m.transcript.addSystem(btw.BtwHeader + " — answering…")
+	m.relayout()
+	return m, m.session.btwCmd(question, m.running)
 }
 
 // runSteerCommand handles /steer in both running and idle states. While a run

@@ -143,3 +143,65 @@ api_key_env = "BAD NAME"
 		t.Fatalf("missing api_key_env diagnostic: %q", out)
 	}
 }
+
+func TestRunChecksAndFixesFeatureConflict(t *testing.T) {
+	path := writeDoctorConfig(t, `
+connection = "deepseek"
+
+[connections.deepseek]
+provider = "deepseek"
+model = "deepseek-chat"
+
+[workspace]
+mode = "direct"
+
+[speculate]
+enabled = true
+`, 0o600)
+
+	code, out, _ := runDoctor(t, "--path", path)
+	if code != 1 || !strings.Contains(out, "speculate.enabled=true requires workspace.mode") {
+		t.Fatalf("code = %d, out = %q", code, out)
+	}
+
+	code, out, errOut := runDoctor(t, "--path", path, "--fix")
+	if code != 0 {
+		t.Fatalf("fix code = %d, out = %q, err = %q", code, out, errOut)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `mode = "worktree"`) {
+		t.Fatalf("expected fixed workspace.mode=worktree, got %q", data)
+	}
+}
+
+func TestRunValidatesFeatureEnumsAndBounds(t *testing.T) {
+	path := writeDoctorConfig(t, `
+connection = "deepseek"
+
+[connections.deepseek]
+provider = "deepseek"
+model = "deepseek-chat"
+
+[workspace]
+mode = "invalid"
+
+[review]
+level = "bogus"
+
+[speculate]
+max_branches = 1
+`, 0o600)
+
+	code, out, _ := runDoctor(t, "--path", path)
+	if code != 1 {
+		t.Fatalf("code = %d, out = %q", code, out)
+	}
+	for _, want := range []string{"workspace.mode", "review.level", "max_branches"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in doctor output:\n%s", want, out)
+		}
+	}
+}

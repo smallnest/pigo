@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title data-en="Features — pigo" data-zh="特性 — pigo">Features — pigo</title>
-  <meta name="description" content="pigo features: dual run modes, multi-provider, built-in tools, stream-json, layered prompts, project trust, session resume, context compaction, memory, packages, hooks, plugins.">
+  <meta name="description" content="pigo features: verifiable review & evidence, task-aware semantic context, isolated worktree & safe rewind, hypothesis-first speculative search, dual run modes, multi-provider, built-in tools, memory, hooks and plugins.">
   <link rel="stylesheet" href="assets/site.css">
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
   <script defer src="assets/i18n.js"></script>
@@ -34,6 +34,10 @@
         <li><a href="install.html" data-en="Installation" data-zh="安装"></a></li>
         <li><a href="features.html" class="active" data-en="Features" data-zh="特性"></a>
           <ul class="doc-toc">
+            <li><a href="#verifiable-review" data-en="Verifiable review" data-zh="携证审查与可信验证"></a></li>
+            <li><a href="#semantic-context" data-en="Semantic context" data-zh="任务感知语义内核"></a></li>
+            <li><a href="#isolated-workspace" data-en="Workspace &amp; rewind" data-zh="隔离工作区与回滚"></a></li>
+            <li><a href="#speculate-search" data-en="Speculative search" data-zh="假设优先投机搜索"></a></li>
             <li><a href="#modes" data-en="Dual run modes" data-zh="双运行模式"></a></li>
             <li><a href="#providers" data-en="Multiple providers" data-zh="多 Provider"></a></li>
             <li><a href="#tools" data-en="Built-in tools" data-zh="内置工具"></a></li>
@@ -66,6 +70,142 @@
         <img src="../pigo.png" width="1024" height="600" loading="lazy"
              alt="pigo generating a quicksort implementation in Go" />
       </div>
+
+      <h2 id="verifiable-review" data-en="Verifiable review &amp; evidence ([review])" data-zh="携证审查与可信验证（[review]）"></h2>
+      <p data-en="Instead of trusting an agent's prose claim that &quot;tests passed&quot;, pigo builds a <strong>version-bound evidence bundle</strong> executed directly by the runtime. Every <code>Evidence</code> item records its exact <code>BaseSnapshotID</code>, <code>CandidateSnapshotID</code>, <code>PatchDigest</code>, command arguments, exit code, and toolchain version, keeping <strong>provenance</strong> (<code>runtime_observed</code> vs. <code>model_claimed</code>) strictly separate from <strong>status</strong> (<code>passed</code>, <code>failed</code>, <code>skipped</code>, <code>inconclusive</code>, <code>stale</code>, <code>cancelled</code>, <code>infrastructure_error</code>)."
+         data-zh="pigo 不再依赖模型口头宣称&quot;测试已通过&quot;，而是由运行时直接执行检查并生成<strong>版本绑定的证据包（Bundle）</strong>。每条 <code>Evidence</code> 都绑定确切的 <code>BaseSnapshotID</code>、<code>CandidateSnapshotID</code>、<code>PatchDigest</code>、命令参数、退出码与工具链版本，并将<strong>来源</strong>（<code>runtime_observed</code> 与 <code>model_claimed</code>）和<strong>状态</strong>（<code>passed</code>、<code>failed</code>、<code>skipped</code>、<code>inconclusive</code>、<code>stale</code>、<code>cancelled</code>、<code>infrastructure_error</code>）严格分离。"></p>
+      <ul>
+        <li data-en="<strong>Structured Go verification</strong> — runs <code>go build</code> and uncached <code>go test -json -count=1</code>, parsing JSON events into a <code>TestLedger</code>. Zero-match patterns or missing expected tests are marked <code>INCONCLUSIVE</code>, never <code>PASS</code>. Level <code>thorough</code> adds <code>-race</code>."
+            data-zh="<strong>结构化 Go 验证执行器</strong> —— 运行 <code>go build</code> 与禁缓存的 <code>go test -json -count=1</code>，解析 JSON 事件填充 <code>TestLedger</code>。0 匹配或缺少预期测试一律标记 <code>INCONCLUSIVE</code>，绝不误判为通过；<code>thorough</code> 级别会追加 <code>-race</code>。"></li>
+        <li data-en="<strong>Automatic staleness invalidation</strong> — every file edit through <code>edit</code>, <code>write</code>, or <code>semantic_edit</code> triggers <code>MutationService</code> listeners that immediately mark prior evidence <code>STALE</code> and block <code>/review apply</code> until re-verified."
+            data-zh="<strong>修改即自动失效</strong> —— 任何经由 <code>edit</code>、<code>write</code> 或 <code>semantic_edit</code> 的文件改动都会通过 <code>MutationService</code> 监听器立刻将旧证据标为 <code>STALE</code>，并阻止 <code>/review apply</code> 合入，直到重新验证。"></li>
+        <li data-en="<strong>Deterministic AST risk flags</strong> — detects weakened tests (deleted <code>Test*</code>, fewer assertions, new <code>t.Skip</code>, dropped <code>err != nil</code> checks), <code>//go:build</code> / <code>// +build</code> / <code>//go:embed</code> directive edits (never folded as plain comments), exported API changes, and concurrency edits without passing <code>-race</code>."
+            data-zh="<strong>确定性 AST 风险扫描</strong> —— 自动检测测试削弱（删除 <code>Test*</code>、减少断言、新增 <code>t.Skip</code>、删除 <code>err != nil</code> 检查）、<code>//go:build</code> / <code>// +build</code> / <code>//go:embed</code> 编译与嵌入指令改动（绝不当普通注释折叠）、导出 API 变更，以及未跑 <code>-race</code> 的并发代码改动。"></li>
+      </ul>
+      <table>
+        <thead><tr>
+          <th data-en="Command" data-zh="命令"></th>
+          <th data-en="Usage" data-zh="用途"></th>
+        </tr></thead>
+        <tbody>
+          <tr><td><code>/review run [pkg...]</code></td><td data-en="Run build + uncached structured Go tests (and <code>-race</code> on <code>thorough</code>) and build a fresh Bundle" data-zh="执行构建 + 无缓存结构化 Go 测试（<code>thorough</code> 追加 <code>-race</code>）并生成最新 Bundle"></td></tr>
+          <tr><td><code>/review</code> / <code>/review status</code></td><td data-en="Inspect the criterion table, snapshot consistency, STALE warnings, and AST risk flags" data-zh="查看验收条件对账单、证据版本一致性、<code>STALE</code> 警告与 AST 风险标记"></td></tr>
+          <tr><td><code>/review json</code></td><td data-en="Print the full Bundle as indented JSON for CI or tooling" data-zh="以 JSON 输出完整 Bundle，便于 CI 或外部工具消费"></td></tr>
+          <tr><td><code>/review apply</code></td><td data-en="Conflict-preflight and apply the verified candidate patch with a recovery journal (refuses stale or failing bundles)" data-zh="校验全部必需项通过且证据一致后，先做冲突预检再用恢复日志合入候选补丁"></td></tr>
+          <tr><td><code>/review comment &lt;note&gt;</code></td><td data-en="Package feedback with the current snapshot and risk flags and submit it back to the agent loop for targeted rework" data-zh="把批注连同当前快照和风险标记回流主循环，触发定向返工"></td></tr>
+        </tbody>
+      </table>
+      <div class="copy-wrap">
+        <pre><code># 临时开启，或在 config.toml 中设置 [review] enabled = true
+pigo --review --review-level=standard
+
+# 交互会话内运行验收与查看对账单
+&gt; /review run ./...
+任务：sample-repo
+候选快照：snap-57fa04180684（基线：base-b2126777dd25，证据版本一致）
+补丁摘要：patch-96137f074176d740
+
+验收条件                                     状态
+────────────────────────────────────────────────────────
+go build ./...                            PASS
+go test -json -count=1 ./...              PASS
+
+# 若验证后又修改了代码，再次查看会立即提示 STALE
+&gt; /review
+&gt; /review comment 把锁粒度缩小到文件级</code></pre>
+        <button class="copy-btn" data-copy='pigo --review --review-level=standard
+/review run ./...
+/review
+/review comment 把锁粒度缩小到文件级'>Copy</button>
+      </div>
+      <div class="note" data-en="<strong>Native runtime, not a skill:</strong> all four v2 capabilities are compiled into pigo's Go engine and default to <strong>off</strong> for zero overhead. When <code>review.enabled = false</code>, <code>/review</code> is not registered so any user prompt template named <code>review.md</code> stays untouched."
+           data-zh="<strong>原生内核能力，而非 skill：</strong>这四个功能直接编译在 pigo 的 Go 引擎里，默认全部<strong>关闭</strong>以保证零开销。关闭时不会注册 <code>/review</code>，避免遮蔽你自定义的 <code>review.md</code> 提示词模板。"></div>
+
+      <h2 id="semantic-context" data-en="Task-aware semantic context ([semantic])" data-zh="任务感知语义内核（[semantic]）"></h2>
+      <p data-en="Instead of dumping whole files or relying on blind grep, enabling <code>[semantic]</code> registers four native Go tools directly into the agent's toolset. Analysis explicitly separates <strong>L0</strong> (<code>go/parser</code> outlines, always available) from <strong>L1</strong> (<code>go/types</code> package references with explicit uncertainty tracking), plus an optional single-workspace <strong>gopls</strong> client speaking LSP 3.17 <code>Content-Length</code> header framing."
+         data-zh="开启 <code>[semantic]</code> 后，pigo 会向模型自动注册 4 个原生 Go 工具，减少盲目 <code>grep</code> 和整文件读取。内核显式区分 <strong>L0</strong>（<code>go/parser</code> 声明骨架，零外部依赖始终可用）与 <strong>L1</strong>（<code>go/types</code> 同包类型引用，显式标注不确定性），并可选懒启动单工作区 <strong>gopls</strong> 客户端（使用 LSP 3.17 <code>Content-Length</code> 头分帧）。"></p>
+      <table>
+        <thead><tr>
+          <th data-en="Tool" data-zh="工具"></th>
+          <th data-en="What it returns" data-zh="功能与返回内容"></th>
+        </tr></thead>
+        <tbody>
+          <tr><td><code>repo_map</code></td><td data-en="Token-budgeted Go declaration skeleton for a directory (types, functions, methods, first doc line)" data-zh="按 Token 预算输出指定目录的 Go 符号骨架（类型、函数、方法签名与首行文档）"></td></tr>
+          <tr><td><code>symbol_inspect</code></td><td data-en="Implementation code, behavioral constraints extracted from doc comments, related same-package tests, unverified assumptions, and estimated token cost" data-zh="返回目标符号实现、注释提取的行为约束、同包相关测试、未验证假设与 Token 估算"></td></tr>
+          <tr><td><code>blast_radius</code></td><td data-en="L1 callers and prioritized test suggestions; always sets <code>incomplete: true</code> and reports unresolved dynamic dispatch/reflection &mdash; never used alone to skip tests" data-zh="L1 同包调用方与优先测试建议；始终标注 <code>incomplete: true</code> 与未解析动态分派/反射，仅用于测试排序，绝不单独跳过测试"></td></tr>
+          <tr><td><code>semantic_edit</code></td><td data-en="Replaces one Go top-level declaration by symbol path (e.g. <code>func:(*Loop).Run</code>) with pre-write syntax validation, optimistic SHA-256 check via <code>MutationService</code>, and optional LSP diagnostics" data-zh="按符号路径（如 <code>func:(*Loop).Run</code>）替换顶层 Go 声明，写入前检查语法、经 <code>MutationService</code> 做乐观版本校验，并按需附带 LSP 诊断"></td></tr>
+        </tbody>
+      </table>
+      <p data-en="Delta diagnostics tolerate line-number drift (keyed by file, severity, code, message, and normalized line text) and support multi-file <code>EditBatch</code> grouping with monotonic version gating. If <code>gopls</code> is absent, pigo gracefully falls back to L0; if diagnostics time out, it returns <code>pending</code> instead of claiming zero errors."
+         data-zh="增量诊断支持容忍行号漂移（按文件、级别、错误码、消息与规范化行文本对比），并通过 <code>EditBatch</code> 编辑批次和单调版本号拦截过期通知。本机未安装 <code>gopls</code> 时自动降级到 L0；诊断超时返回 <code>pending</code>，绝不伪造零错误。"></p>
+      <div class="copy-wrap">
+        <pre><code># 启用语义工具（或在 config.toml 设置 [semantic] enabled = true）
+pigo --semantic
+
+# 仅允许语义只读查询，禁止符号编辑（走既有 ToolPolicy 硬边界）
+pigo --semantic --disallowed-tools semantic_edit
+
+# 可选：安装 gopls 以启用 LSP 增量诊断
+go install golang.org/x/tools/gopls@latest</code></pre>
+        <button class="copy-btn" data-copy='pigo --semantic
+pigo --semantic --disallowed-tools semantic_edit'>Copy</button>
+      </div>
+      <div class="note" data-en="<strong>No extra slash command needed:</strong> once enabled, just ask normally (e.g. &quot;inspect ApplyWithJournal in internal/workspace and check edge cases&quot;) and the model invokes <code>repo_map</code>, <code>symbol_inspect</code>, <code>blast_radius</code>, or <code>semantic_edit</code> automatically."
+           data-zh="<strong>无需手动敲命令：</strong>开启后直接正常提问（例如&quot;检查 internal/workspace 里 ApplyWithJournal 的边界条件&quot;），模型会自动调用 <code>repo_map</code>、<code>symbol_inspect</code>、<code>blast_radius</code> 或 <code>semantic_edit</code>。"></div>
+
+      <h2 id="isolated-workspace" data-en="Isolated worktree &amp; safe rewind ([workspace])" data-zh="隔离工作区与安全回滚（[workspace]）"></h2>
+      <p data-en="Unlike OS-level container sandboxing (see <code>docs/sandboxing.md</code>), <code>internal/workspace</code> manages <strong>immutable Git baselines</strong>, isolated candidate worktrees, conflict-checked patch application, and workspace-scoped background process ownership. It does not claim OS permission isolation; combine it with Docker when you need hard filesystem/network boundaries."
+         data-zh="<code>internal/workspace</code> 与容器级权限沙箱（见 <code>docs/sandboxing.md</code>）职责不同：它负责<strong>不可变 Git 基线</strong>、隔离候选 worktree、冲突预检补丁应用，以及工作区级后台进程回收。它不承诺操作系统权限隔离；需要硬边界时可与 Docker 叠加使用。"></p>
+      <ul>
+        <li data-en="<strong>Immutable Baseline</strong> — captures <code>HEAD</code> plus staged, unstaged, and selected untracked files (skipping <code>.git</code>, <code>node_modules</code>, <code>target</code>, <code>.venv</code>, oversized files, and <code>.env*</code>/<code>*.pem</code>/<code>*.key</code>) without running a full-repo SHA-256 scan. Patches always diff <code>Candidate - Baseline</code>, never <code>Candidate - HEAD</code>."
+            data-zh="<strong>不可变基线</strong> —— 记录 <code>HEAD</code> 加 staged、unstaged 与精选 untracked 文件（跳过 <code>.git</code>、<code>node_modules</code>、<code>target</code>、<code>.venv</code>、超大文件与 <code>.env*</code>/<code>*.pem</code>/<code>*.key</code>），不做全仓库 SHA-256 扫描。补丁始终计算 <code>Candidate - Baseline</code>，而非 <code>Candidate - HEAD</code>。"></li>
+        <li data-en="<strong>Conflict-checked journaled apply</strong> — <code>PatchSet</code> covers adds, modifies, deletes, renames, mode changes, symlinks, type changes, and binaries. <code>ApplyWithJournal</code> runs preflight checks before writing, rolls back on mid-apply failure, and refuses to overwrite concurrent user edits."
+            data-zh="<strong>冲突预检与恢复日志</strong> —— <code>PatchSet</code> 覆盖增删改、重命名、权限变化、符号链接、类型变化与二进制文件。<code>ApplyWithJournal</code> 写前校验冲突、失败自动回滚已写文件，绝不静默覆盖你的并发编辑。"></li>
+        <li data-en="<strong>Lifecycle ownership</strong> — background bash jobs launched inside a candidate bind to its <code>WorkspaceContext</code>; destroying a candidate stops new work, cancels workers, calls <code>KillAndWait</code> on all background jobs, closes cleanup hooks, and removes the worktree."
+            data-zh="<strong>后台进程所有权</strong> —— 候选工作区内的后台 bash 任务绑定到 <code>WorkspaceContext</code>；销毁候选时会依次停接新任务、取消 Worker、调用 <code>KillAndWait</code> 等全部后台进程退出、执行清理钩子并移除 worktree。"></li>
+        <li data-en="<strong>Hardened <code>/rewind</code></strong> — distinguishes <code>os.ErrNotExist</code> from permission/I/O stat errors, retains restore points on hard failures, and keeps the conversation leaf unchanged when files were skipped or failed unless you pass <code>/rewind &lt;n&gt; --force</code>."
+            data-zh="<strong>加固版 <code>/rewind</code></strong> —— 区分 <code>os.ErrNotExist</code> 与权限/IO 错误，硬失败时保留恢复点；若有文件被跳过或恢复失败，默认不切走对话叶节点（避免文件与对话状态分裂），确需切换可传 <code>/rewind &lt;n&gt; --force</code>。"></li>
+      </ul>
+      <div class="copy-wrap">
+        <pre><code># 开启 worktree 隔离模式（或在 config.toml 设置 [workspace] mode = &quot;worktree&quot;）
+pigo --workspace=worktree --review
+
+# 安全回滚（跳过/失败时默认保留对话）
+&gt; /rewind
+&gt; /rewind 1
+&gt; /rewind 1 --force</code></pre>
+        <button class="copy-btn" data-copy='pigo --workspace=worktree --review
+/rewind
+/rewind 1
+/rewind 1 --force'>Copy</button>
+      </div>
+
+      <h2 id="speculate-search" data-en="Hypothesis-first speculative search ([speculate])" data-zh="假设优先投机搜索（[speculate]）"></h2>
+      <p data-en="Instead of blindly spawning duplicate workers that share the same mistake, <code>internal/speculate</code> tests competing root-cause hypotheses with low-cost <strong>falsification probes</strong> first, shares verified facts on a common <code>FactBoard</code>, spawns up to <code>max_branches</code> (default 2) isolated worktrees only for surviving hypotheses, and evaluates frozen candidates against a single frozen <code>ValidationPlan</code> &mdash; never ranking by test count or AST size."
+         data-zh="<code>internal/speculate</code> 不再盲目启动多个同质 Worker 重复踩坑，而是先用低成本<strong>证伪探针</strong>筛查竞争根因假设、通过 <code>FactBoard</code> 共享已验证事实、仅为幸存假设派生最多 <code>max_branches</code>（默认 2）个隔离 worktree，最后在同一份冻结的 <code>ValidationPlan</code> 上由独立验证器裁决（绝不按测试数量或 AST 改动行数排名）。"></p>
+      <ul>
+        <li data-en="<strong>Reserved verification budget</strong> — <code>BudgetTracker</code> enforces token, cost, wall-time, tool-call, and parallelism caps while reserving a configurable slice (default 20%) exclusively for independent verification."
+            data-zh="<strong>预留验证预算</strong> —— <code>BudgetTracker</code> 统一限制 Token、费用、时长、工具调用与并发数，并默认预留 20% 预算专供独立验证，防止分支耗尽资源后无预算验收。"></li>
+        <li data-en="<strong>No auto-overwrite</strong> — losing branches are destroyed immediately (killing their background jobs); the winning <code>PatchSet</code> is returned for explicit approval via <code>/review apply</code>."
+            data-zh="<strong>绝不自动覆写</strong> —— 淘汰分支立刻销毁并回收后台进程；胜出补丁仅返回给用户确认，需显式通过 <code>/review apply</code> 合入。"></li>
+        <li data-en="<strong>Automatic worktree promotion</strong> — enabling <code>speculate.enabled</code> or <code>review.enabled</code> via TUI <code>/config</code> automatically persists <code>workspace.mode = &quot;worktree&quot;</code>; omitting <code>workspace.mode</code> with <code>speculate</code> also auto-promotes to <code>worktree</code>. Only an explicit <code>workspace.mode = &quot;direct&quot;</code> conflicts (exit code 2; <code>pigo doctor --fix</code> repairs it)."
+            data-zh="<strong>自动联动开启 worktree</strong> —— 在 TUI <code>/config</code> 开启 <code>speculate.enabled</code> 或 <code>review.enabled</code> 时会自动写入 <code>workspace.mode = &quot;worktree&quot;</code>；省略 <code>workspace.mode</code> 仅开启 <code>speculate</code> 也会自动升级为 <code>worktree</code>。仅显式设为 <code>workspace.mode = &quot;direct&quot;</code> 时才会报冲突（退出码 2；可用 <code>pigo doctor --fix</code> 自动修复）。"></li>
+      </ul>
+      <div class="copy-wrap">
+        <pre><code># 必须同时指定 --workspace=worktree
+pigo --workspace=worktree --speculate --max-branches=2 --review
+
+# 交互式命令（仅在启用 speculate 时出现在 / 与 /help 中）
+&gt; /speculate status
+&gt; /speculate &lt;goal&gt;
+
+# 运行内置评测套件（4 个真实 Go+Git 仓库场景，输出一级指标）
+go test -v ./internal/eval/...</code></pre>
+        <button class="copy-btn" data-copy='pigo --workspace=worktree --speculate --max-branches=2 --review
+go test -v ./internal/eval/...'>Copy</button>
+      </div>
+      <div class="note" data-en="<strong>Current status:</strong> the core coordinator, budget tracker, fact board, worktree isolation, independent verifier, and cleanup lifecycle are fully implemented and tested in <code>internal/speculate</code>. In the interactive REPL/TUI, <code>/speculate &lt;goal&gt;</code> prepares the frozen baseline and awaits a live model-backed <code>SpeculateRunner</code> callback to dispatch LLM workers automatically."
+           data-zh="<strong>当前状态说明：</strong><code>internal/speculate</code> 的核心调度器、预算预留、事实共享板、worktree 隔离、独立验证与后台进程回收已全部实现并通过竞态测试。交互式 REPL/TUI 中的 <code>/speculate &lt;goal&gt;</code> 目前已完成冻结基线准备与状态展示，自动派发真实 LLM Worker 需接入 <code>SpeculateRunner</code> 回调。"></div>
 
       <h2 id="modes" data-en="Dual run modes" data-zh="双运行模式"></h2>
       <p data-en="pigo runs the same engine two ways. <strong>Headless</strong> mode (<code>-p</code>) takes a single prompt, streams the answer, and exits — it reads piped stdin, so it slots into shell pipelines, git hooks, and CI jobs. <strong>TUI</strong> mode (no prompt) opens an interactive session for multi-step, conversational work where you refine, correct, and branch as you go."

@@ -187,6 +187,55 @@ pigo --protocol openai/resp_api -u https://my-gateway/v1 -m my-model'>Copy</butt
             data-zh="<code>[recap]</code> —— <code>enabled</code>（默认 true）。控制 TUI 后台会话 recap；设为 false 只关闭自动 recap，手动 <code>/recap</code> 仍可用。"></li>
       </ul>
 
+      <h2 id="v2-features" data-en="Optional v2 subsystem switches (default off)" data-zh="可选特性开关（默认关闭）"></h2>
+      <p data-en="Four additional TOML tables control pigo's verifiable review, task-aware semantic context, worktree isolation, and hypothesis-first speculative search. All default to off for zero overhead. Changes via TUI <code>/config</code> persist to <code>config.toml</code> and take effect on the next launch. See <a href='features.html#verifiable-review'>Features</a> for full workflows."
+         data-zh="以下四个 TOML 表用于控制携证审查、任务感知语义内核、worktree 隔离工作区和假设优先投机搜索，默认全部关闭以保证零开销。通过 TUI <code>/config</code> 修改会写回 <code>config.toml</code> 并在下次启动生效。完整用法见<a href='features.html#verifiable-review'>特性页</a>。"></p>
+      <table>
+        <thead><tr>
+          <th data-en="Table &amp; keys" data-zh="配置段与字段"></th>
+          <th data-en="Default" data-zh="默认值"></th>
+          <th data-en="CLI override" data-zh="CLI 覆盖参数"></th>
+          <th data-en="Notes" data-zh="说明"></th>
+        </tr></thead>
+        <tbody>
+          <tr>
+            <td><code>[semantic] enabled</code></td>
+            <td><code>false</code></td>
+            <td><code>--semantic</code> / <code>--no-semantic</code></td>
+            <td data-en="Registers <code>repo_map</code>, <code>symbol_inspect</code>, <code>blast_radius</code>, and <code>semantic_edit</code>. Falls back to L0 <code>go/parser</code> when <code>gopls</code> is absent." data-zh="注册 4 个 Go 原生语义工具；缺少 <code>gopls</code> 时自动降级到 L0 <code>go/parser</code>。"></td>
+          </tr>
+          <tr>
+            <td><code>[workspace] mode</code></td>
+            <td><code>&quot;direct&quot;</code></td>
+            <td><code>--workspace=direct|worktree</code></td>
+            <td data-en="<code>worktree</code> enables immutable Git baselines and isolated candidate worktrees." data-zh="设为 <code>worktree</code> 以启用不可变 Git 基线与隔离候选工作区。"></td>
+          </tr>
+          <tr>
+            <td><code>[speculate] enabled</code>, <code>max_branches</code></td>
+            <td><code>false</code>, <code>2</code></td>
+            <td><code>--speculate</code>, <code>--max-branches</code></td>
+            <td data-en="<code>max_branches</code> must be &ge; 2. Enabling via <code>/config</code> automatically sets <code>workspace.mode = &quot;worktree&quot;</code>; omitting <code>workspace.mode</code> auto-promotes to <code>worktree</code>. An explicit <code>workspace.mode = &quot;direct&quot;</code> exits with code 2 (<code>pigo doctor --fix</code> repairs it)." data-zh="<code>max_branches</code> 必须 &ge; 2。通过 <code>/config</code> 开启时自动写入 <code>workspace.mode = &quot;worktree&quot;</code>；省略 <code>workspace.mode</code> 会自动升级为 <code>worktree</code>。仅显式设为 <code>workspace.mode = &quot;direct&quot;</code> 时以退出码 2 拒绝（可用 <code>pigo doctor --fix</code> 自动修复）。"></td>
+          </tr>
+          <tr>
+            <td><code>[review] enabled</code>, <code>level</code></td>
+            <td><code>false</code>, <code>&quot;standard&quot;</code></td>
+            <td><code>--review</code>, <code>--review-level=minimal|standard|thorough</code></td>
+            <td data-en="Enables version-bound evidence collection and <code>/review</code>. <code>thorough</code> adds <code>-race</code>." data-zh="启用版本绑定证据采集与 <code>/review</code> 命令；<code>thorough</code> 追加 <code>-race</code> 检查。"></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="copy-wrap">
+        <pre><code># 校验配置冲突与 gopls 可用性（--fix 自动修复冲突）
+pigo doctor
+pigo doctor --fix
+
+# 命令行单次覆盖（优先级：CLI &gt; config.toml &gt; 默认值）
+pigo --semantic --workspace=worktree --speculate --review --review-level=thorough</code></pre>
+        <button class="copy-btn" data-copy='pigo doctor
+pigo doctor --fix
+pigo --semantic --workspace=worktree --speculate --review --review-level=thorough'>Copy</button>
+      </div>
+
       <h2 data-en="API keys via environment" data-zh="通过环境变量提供 API Key"></h2>
       <p data-en="Prefer env vars over an inline <code>api_key</code>. Each provider has a named variable — <code>OPENROUTER_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>, <code>NVIDIA_API_KEY</code>, <code>DEEPSEEK_API_KEY</code>, and so on. For an unknown provider, pigo falls back to a generic <code>&lt;PROVIDER&gt;_API_KEY</code> (uppercased provider name)."
          data-zh="相比内联 <code>api_key</code>，更推荐用环境变量。每个 provider 有对应变量 —— <code>OPENROUTER_API_KEY</code>、<code>ANTHROPIC_API_KEY</code>、<code>NVIDIA_API_KEY</code>、<code>DEEPSEEK_API_KEY</code> 等。对未知 provider，pigo 回退到通用的 <code>&lt;PROVIDER&gt;_API_KEY</code>（provider 名大写）。"></p>
@@ -222,7 +271,22 @@ interval_days = 7
 recent_sessions = 20
 
 [recap]
-enabled = true</code></pre>
+enabled = true
+
+# Optional v2 subsystems (all off by default; changes apply next launch)
+[semantic]
+enabled = false
+
+[workspace]
+mode = "direct"
+
+[speculate]
+enabled = false
+max_branches = 2
+
+[review]
+enabled = false
+level = "standard"</code></pre>
         <button class="copy-btn" data-copy='model = "gpt-5"
 base_url = "https://openrouter.ai/api/v1"
 output_format = "text"
@@ -250,7 +314,21 @@ interval_days = 7
 recent_sessions = 20
 
 [recap]
-enabled = true'>Copy</button>
+enabled = true
+
+[semantic]
+enabled = false
+
+[workspace]
+mode = "direct"
+
+[speculate]
+enabled = false
+max_branches = 2
+
+[review]
+enabled = false
+level = "standard"'>Copy</button>
       </div>
 
       <div class="note" data-en="Keep secrets out of the file — use <code>&lt;PROVIDER&gt;_API_KEY</code> env vars. Next, see the slash commands."

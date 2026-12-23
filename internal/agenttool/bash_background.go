@@ -47,6 +47,8 @@ type BashJob struct {
 	errMsg   string
 	finished time.Time
 	cancel   context.CancelFunc
+	done     chan struct{}
+	doneOnce sync.Once
 }
 
 // jobWriter adapts a BashJob to io.Writer so it can be a command's Stdout/Stderr;
@@ -75,11 +77,14 @@ func (j *BashJob) writer() jobWriter { return jobWriter{job: j} }
 // cmd.Wait (nil = success). It is idempotent-safe to call once per job.
 func (j *BashJob) finish(exitCode int, errMsg string) {
 	j.mu.Lock()
-	defer j.mu.Unlock()
 	j.status = BashExited
 	j.exitCode = exitCode
 	j.errMsg = errMsg
 	j.finished = time.Now()
+	j.mu.Unlock()
+	if j.done != nil {
+		j.doneOnce.Do(func() { close(j.done) })
+	}
 }
 
 // kill cancels the job's context (terminating the process) and marks it exited if
@@ -116,14 +121,33 @@ func (j *BashJob) snapshot() (status BashJobStatus, exitCode int, errMsg string)
 // the bash, bash_output and kill_bash tools so a job launched by one is visible to
 // the others. It is safe for concurrent use.
 type BashJobStore struct {
-	mu   sync.Mutex
-	jobs map[string]*BashJob
-	seq  int
+	mu      sync.Mutex
+	jobs    map[string]*BashJob
+	seq     int
+	baseCtx context.Context
 }
 
-// NewBashJobStore returns an empty store.
+// NewBashJobStore returns an empty store rooted at context.Background().
 func NewBashJobStore() *BashJobStore {
-	return &BashJobStore{jobs: map[string]*BashJob{}}
+	return NewBashJobStoreWithContext(context.Background())
+}
+
+// NewBashJobStoreWithContext returns a store whose background jobs derive from
+// wsCtx (for example, a workspace-scoped context so jobs survive across turns
+// yet terminate when the workspace is destroyed under invariant I6).
+func NewBashJobStoreWithContext(wsCtx context.Context) *BashJobStore {
+	if wsCtx == nil {
+		wsCtx = context.Background()
+	}
+	return &BashJobStore{jobs: map[string]*BashJob{}, baseCtx: wsCtx}
+}
+
+// baseContext returns the parent context for newly launched background jobs.
+func (s *BashJobStore) baseContext() context.Context {
+	if s == nil || s.baseCtx == nil {
+		return context.Background()
+	}
+	return s.baseCtx
 }
 
 // create registers a new running job for command with its cancel func, assigning
@@ -138,9 +162,37 @@ func (s *BashJobStore) create(command string, cancel context.CancelFunc) *BashJo
 		StartedAt: time.Now(),
 		status:    BashRunning,
 		cancel:    cancel,
+		done:      make(chan struct{}),
 	}
 	s.jobs[job.ID] = job
 	return job
+}
+
+// KillAndWait cancels every running job in the store and blocks until each job
+// finishes or ctx expires. It returns the number of jobs that were running when
+// signaled.
+func (s *BashJobStore) KillAndWait(ctx context.Context) int {
+	if s == nil {
+		return 0
+	}
+	jobs := s.List()
+	killed := 0
+	for _, j := range jobs {
+		if j.kill() {
+			killed++
+		}
+	}
+	for _, j := range jobs {
+		if j.done == nil {
+			continue
+		}
+		select {
+		case <-j.done:
+		case <-ctx.Done():
+			return killed
+		}
+	}
+	return killed
 }
 
 // Get returns the job with the given id, or (nil, false).

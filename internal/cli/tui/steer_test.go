@@ -103,14 +103,14 @@ func TestTUISteerMidRunAutocompleteAndNonSteerDraft(t *testing.T) {
 	m.running = true
 	m.spinner.begin(time.Now(), "")
 
-	// While running, "/" opens the autocomplete menu with ONLY /steer.
+	// While running, "/" opens the autocomplete menu with /btw and /steer.
 	m = typeInto(t, m, "/").(Model)
 	if !m.menu.active {
 		t.Fatal("slash menu should open while running")
 	}
 	names := menuNames(m)
-	if len(names) != 1 || names[0] != "/steer" {
-		t.Fatalf("mid-run slash candidates = %v, want [/steer]", names)
+	if len(names) != 2 || names[0] != "/btw" || names[1] != "/steer" {
+		t.Fatalf("mid-run slash candidates = %v, want [/btw /steer]", names)
 	}
 
 	// Clear and type a regular prompt while running; Enter preserves draft and hints /steer.

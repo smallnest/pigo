@@ -834,3 +834,56 @@ func TestApplyFileConfig_PredictPrompt(t *testing.T) {
 		t.Error("config predict_prompt=true should enable prediction")
 	}
 }
+
+func TestApplyFileConfig_FeatureSwitchesAndCLIOverrides(t *testing.T) {
+	on := true
+	cfg := config.FileConfig{
+		Semantic:  config.SemanticConfig{Enabled: &on},
+		Workspace: config.WorkspaceConfig{Mode: "worktree"},
+		Speculate: config.SpeculateConfig{Enabled: &on, MaxBranches: 3},
+		Review:    config.ReviewConfig{Enabled: &on, Level: "thorough"},
+	}
+
+	opts := cliOptions{}
+	applyFileConfig(&opts, cfg, changedSet())
+	if !opts.features.SemanticEnabled || opts.features.WorkspaceMode != "worktree" || !opts.features.SpeculateEnabled || opts.features.MaxBranches != 3 || !opts.features.ReviewEnabled || opts.features.ReviewLevel != "thorough" {
+		t.Fatalf("unexpected features from config: %+v", opts.features)
+	}
+
+	// CLI flags override config.toml.
+	opts = cliOptions{
+		flagNoSemantic:  true,
+		flagWorkspace:   "direct",
+		flagSpeculate:   false,
+		flagReviewLevel: "minimal",
+	}
+	applyFileConfig(&opts, cfg, changedSet("no-semantic", "workspace", "speculate", "review-level"))
+	if opts.features.SemanticEnabled {
+		t.Error("--no-semantic should override config semantic.enabled=true")
+	}
+	if opts.features.WorkspaceMode != "direct" || opts.features.SpeculateEnabled || opts.features.ReviewLevel != "minimal" {
+		t.Fatalf("unexpected features after CLI overrides: %+v", opts.features)
+	}
+
+	// Invalid explicit config combination is preserved (not swallowed) so dispatch fails with exit 2.
+	badCfg := config.FileConfig{
+		Workspace: config.WorkspaceConfig{Mode: "direct"},
+		Speculate: config.SpeculateConfig{Enabled: &on},
+	}
+	opts = cliOptions{}
+	applyFileConfig(&opts, badCfg, changedSet())
+	if err := opts.features.Validate(); err == nil {
+		t.Fatal("expected Validate error for speculate=true with workspace.mode=direct")
+	}
+	var out, errOut strings.Builder
+	if code := dispatch(t.Context(), opts, &out, &errOut); code != 2 {
+		t.Fatalf("dispatch exit code = %d, want 2 (err=%q)", code, errOut.String())
+	}
+
+	// Omitted workspace.mode with --speculate auto-promotes to worktree.
+	opts = cliOptions{flagSpeculate: true}
+	applyFileConfig(&opts, config.FileConfig{}, changedSet("speculate"))
+	if opts.features.WorkspaceMode != config.WorkspaceModeWorktree {
+		t.Fatalf("expected --speculate without --workspace to auto-select worktree, got %q", opts.features.WorkspaceMode)
+	}
+}

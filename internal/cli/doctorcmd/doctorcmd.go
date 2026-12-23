@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 
@@ -252,6 +253,46 @@ func checkTopLevel(rep *report, cfg config.FileConfig) {
 	}
 	if cfg.Dream.IntervalDays < 0 || cfg.Dream.RecentSessions < 0 {
 		rep.issues = append(rep.issues, issue{severity: severityError, message: "dream interval_days and recent_sessions cannot be negative"})
+	}
+	checkFeatures(rep, cfg)
+}
+
+func checkFeatures(rep *report, cfg config.FileConfig) {
+	if mode := strings.ToLower(strings.TrimSpace(cfg.Workspace.Mode)); mode != "" && mode != config.WorkspaceModeDirect && mode != config.WorkspaceModeWorktree {
+		rep.issues = append(rep.issues, issue{
+			severity: severityError,
+			message:  fmt.Sprintf("invalid workspace.mode %q (want %s|%s)", cfg.Workspace.Mode, config.WorkspaceModeDirect, config.WorkspaceModeWorktree),
+			fix:      fixAction{section: "workspace", key: "mode", value: config.QuoteTOMLString(config.WorkspaceModeDirect)},
+		})
+	}
+	if level := strings.ToLower(strings.TrimSpace(cfg.Review.Level)); level != "" && level != config.ReviewLevelMinimal && level != config.ReviewLevelStandard && level != config.ReviewLevelThorough {
+		rep.issues = append(rep.issues, issue{
+			severity: severityError,
+			message:  fmt.Sprintf("invalid review.level %q (want %s|%s|%s)", cfg.Review.Level, config.ReviewLevelMinimal, config.ReviewLevelStandard, config.ReviewLevelThorough),
+			fix:      fixAction{section: "review", key: "level", value: config.QuoteTOMLString(config.ReviewLevelStandard)},
+		})
+	}
+	if cfg.Speculate.MaxBranches != 0 && cfg.Speculate.MaxBranches < 2 {
+		rep.issues = append(rep.issues, issue{
+			severity: severityError,
+			message:  fmt.Sprintf("invalid speculate.max_branches %d (must be >= 2)", cfg.Speculate.MaxBranches),
+		})
+	}
+	mode := strings.ToLower(strings.TrimSpace(cfg.Workspace.Mode))
+	if cfg.Speculate.IsEnabled() && mode == config.WorkspaceModeDirect {
+		rep.issues = append(rep.issues, issue{
+			severity: severityError,
+			message:  fmt.Sprintf("speculate.enabled=true requires workspace.mode=%q (got %q)", config.WorkspaceModeWorktree, mode),
+			fix:      fixAction{section: "workspace", key: "mode", value: config.QuoteTOMLString(config.WorkspaceModeWorktree)},
+		})
+	}
+	if cfg.Semantic.IsEnabled() {
+		if _, err := exec.LookPath("gopls"); err != nil {
+			rep.issues = append(rep.issues, issue{
+				severity: severityWarning,
+				message:  "semantic.enabled=true but gopls was not found on PATH; falling back to L0 go/parser outline",
+			})
+		}
 	}
 }
 

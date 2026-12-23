@@ -7,12 +7,14 @@
 package run
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/agenttool"
@@ -23,8 +25,11 @@ import (
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
+	"github.com/smallnest/pigo/internal/semantic"
 	"github.com/smallnest/pigo/internal/swarm"
 	"github.com/smallnest/pigo/internal/trust"
+	"github.com/smallnest/pigo/internal/verification"
+	"github.com/smallnest/pigo/internal/workspace"
 )
 
 // Env is the environment every run shares: the working directory, the tool set
@@ -72,6 +77,31 @@ type Env struct {
 	// separate from Swarm so drivers can still bind live parent settings onto
 	// `task` even when tool policy removes `swarm`.
 	Resolver *swarm.LLMResolver
+
+	// Optional v2 subsystem handles (all nil when disabled for zero overhead).
+	Features  config.ResolvedFeatures
+	Mutation  *agenttool.MutationService
+	Evidence  *verification.EvidenceStore
+	Semantic  *semantic.Manager
+	Workspace *workspace.Manager
+}
+
+// CloseFeatures releases optional v2 subsystem resources (stopping any lazily
+// started LSP process and destroying any active candidate worktrees).
+func (e Env) CloseFeatures() {
+	if e.Semantic != nil {
+		_ = e.Semantic.Close()
+	}
+	if e.Workspace != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		e.Workspace.DestroyAll(ctx)
+	}
+}
+
+// SetupEnvWithFeatures is like SetupEnv with explicit resolved v2 feature flags.
+func SetupEnvWithFeatures(model, baseURL, protocol, providerName, apiKey string, noTools, noSkills bool, systemPrompt string, appendSystemPrompt []string, memEnabled bool, policy ToolPolicy, workingDir string, features config.ResolvedFeatures) (Env, error) {
+	return setupEnv(model, baseURL, protocol, providerName, apiKey, noTools, noSkills, systemPrompt, appendSystemPrompt, memEnabled, policy, workingDir, true, features)
 }
 
 // SetupEnv resolves the provider for model/baseURL, builds the tool set rooted
@@ -90,17 +120,23 @@ type Env struct {
 // tool set and the anchor of the system prompt (the SDK's per-session working
 // directory); an empty value keeps the process working directory.
 func SetupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, noSkills bool, systemPrompt string, appendSystemPrompt []string, memEnabled bool, policy ToolPolicy, workingDir string) (Env, error) {
-	return setupEnv(model, baseURL, protocol, providerName, apiKey, noTools, noSkills, systemPrompt, appendSystemPrompt, memEnabled, policy, workingDir, true)
+	return setupEnv(model, baseURL, protocol, providerName, apiKey, noTools, noSkills, systemPrompt, appendSystemPrompt, memEnabled, policy, workingDir, true, config.DefaultResolvedFeatures())
 }
 
 // SetupEnvHermetic is like SetupEnv but skips automatic external plugin
 // discovery from ~/.pigo/plugins so embedded SDK sessions stay hermetic and do
 // not execute arbitrary host binaries by default.
 func SetupEnvHermetic(model, baseURL, protocol, providerName, apiKey string, noTools, noSkills bool, systemPrompt string, appendSystemPrompt []string, memEnabled bool, policy ToolPolicy, workingDir string) (Env, error) {
-	return setupEnv(model, baseURL, protocol, providerName, apiKey, noTools, noSkills, systemPrompt, appendSystemPrompt, memEnabled, policy, workingDir, false)
+	return setupEnv(model, baseURL, protocol, providerName, apiKey, noTools, noSkills, systemPrompt, appendSystemPrompt, memEnabled, policy, workingDir, false, config.DefaultResolvedFeatures())
 }
 
-func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, noSkills bool, systemPrompt string, appendSystemPrompt []string, memEnabled bool, policy ToolPolicy, workingDir string, discoverPlugins bool) (Env, error) {
+func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, noSkills bool, systemPrompt string, appendSystemPrompt []string, memEnabled bool, policy ToolPolicy, workingDir string, discoverPlugins bool, features config.ResolvedFeatures) (Env, error) {
+	if features.WorkspaceMode == "" && features.ReviewLevel == "" && features.MaxBranches == 0 {
+		features = config.DefaultResolvedFeatures()
+	}
+	if err := features.Validate(); err != nil {
+		return Env{}, err
+	}
 	cwd := workingDir
 	if cwd == "" {
 		cwd, _ = os.Getwd()
@@ -114,6 +150,46 @@ func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, no
 		return Env{}, err
 	}
 	tools := BuiltinTools(cwd, noTools)
+
+	// Wire optional v2 subsystems strictly when enabled (zero overhead when off).
+	var (
+		mutator  *agenttool.MutationService
+		evStore  *verification.EvidenceStore
+		semMgr   *semantic.Manager
+		wsMgr    *workspace.Manager
+	)
+	if !noTools && (features.ReviewEnabled || features.SemanticEnabled || features.WorkspaceMode == config.WorkspaceModeWorktree) {
+		snap := SnapshotRecorderFromTools(tools)
+		mutator = agenttool.NewMutationService(cwd, ReadableExtraRoots(), snap)
+		for _, t := range tools {
+			switch ft := t.(type) {
+			case *agenttool.WriteTool:
+				ft.Mutator = mutator
+			case *agenttool.EditTool:
+				ft.Mutator = mutator
+			}
+		}
+	}
+	if !noTools && features.ReviewEnabled {
+		evStore = verification.NewEvidenceStore()
+		if mutator != nil {
+			mutator.OnMutate(func(agenttool.MutationEvent) {
+				evStore.InvalidateAll()
+			})
+		}
+	}
+	if !noTools && features.SemanticEnabled {
+		semMgr = semantic.NewManager(cwd, mutator)
+		if mutator != nil {
+			mutator.OnMutate(semMgr.OnFileMutated)
+		}
+		tools = append(tools, semMgr.Tools()...)
+	}
+	if !noTools && features.WorkspaceMode == config.WorkspaceModeWorktree {
+		if base, berr := workspace.CaptureBaseline(context.Background(), cwd, workspace.BaselineOptions{}); berr == nil {
+			wsMgr = workspace.NewManager(base, "")
+		}
+	}
 	// Open the persistent memory store once (issue #481) and expose it as the
 	// memory_search tool so the agent can recall earlier context. Memory is a
 	// tool, so it is skipped under --no-tools; memory.enabled=false disables it
@@ -260,6 +336,11 @@ func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, no
 		Schedule:     sched,
 		Swarm:        swarmMgr,
 		Resolver:     llmResolver,
+		Features:     features,
+		Mutation:     mutator,
+		Evidence:     evStore,
+		Semantic:     semMgr,
+		Workspace:    wsMgr,
 	}, nil
 }
 

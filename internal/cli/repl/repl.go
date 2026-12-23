@@ -30,6 +30,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/btw"
 	"github.com/smallnest/pigo/internal/cli/goal"
 	"github.com/smallnest/pigo/internal/cli/memstatus"
+	"github.com/smallnest/pigo/internal/cli/reviewcmd"
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/cli/status"
 	"github.com/smallnest/pigo/internal/cli/ui"
@@ -119,6 +120,9 @@ type replDeps struct {
 
 	// dreamCfg holds the resolved [dream] configuration for /dream status and /memory.
 	dreamCfg dream.Config
+
+	// reviewState holds the optional /review and /speculate state.
+	reviewState *reviewcmd.SessionState
 
 	// lastBtw holds the most recent /btw side thread from this process (US-004,
 	// #281), so a bare "/btw" reopens it and shows its history. It is nil until
@@ -582,6 +586,29 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 			// closure cannot reach (#443). The exact-or-space-prefix guard keeps a
 			// longer command from being mistaken for it.
 			runRemoteControl(out, &deps, line)
+			continue
+		}
+
+		// Intercept /review and /speculate only when enabled so user prompt
+		// templates with the same name (e.g. review.md) remain unaffected when off.
+		if deps.reviewState != nil && deps.reviewState.Features.ReviewEnabled && (line == "/review" || strings.HasPrefix(line, "/review ")) {
+			runCtx, cancel := context.WithCancel(context.Background())
+			setCancel(cancel)
+			msg, rework := reviewcmd.RunReview(runCtx, deps.reviewState, line)
+			cancel()
+			setCancel(nil)
+			fmt.Fprint(out, msg)
+			if rework == "" {
+				continue
+			}
+			line = rework
+		} else if deps.reviewState != nil && deps.reviewState.Features.SpeculateEnabled && (line == "/speculate" || strings.HasPrefix(line, "/speculate ")) {
+			runCtx, cancel := context.WithCancel(context.Background())
+			setCancel(cancel)
+			msg := reviewcmd.RunSpeculate(runCtx, deps.reviewState, line)
+			cancel()
+			setCancel(nil)
+			fmt.Fprint(out, msg)
 			continue
 		}
 

@@ -93,6 +93,13 @@ type FileConfig struct {
 	StatusLine StatusLineConfig `toml:"status_line"`
 	// Swarm configures the /swarm multi-agent coordinator and worker LLM aliases.
 	Swarm SwarmConfig `toml:"swarm"`
+	// Semantic, Workspace, Speculate, and Review configure the optional v2
+	// verification, context optimization, and recoverable workspace subsystems.
+	// All default to disabled/direct for zero overhead when unset.
+	Semantic  SemanticConfig  `toml:"semantic"`
+	Workspace WorkspaceConfig `toml:"workspace"`
+	Speculate SpeculateConfig `toml:"speculate"`
+	Review    ReviewConfig    `toml:"review"`
 }
 
 // SwarmConfig is the [swarm] TOML table configuring default worker LLM

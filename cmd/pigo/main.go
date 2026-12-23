@@ -38,6 +38,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/pkgcmd"
 	"github.com/smallnest/pigo/internal/cli/providercmd"
 	"github.com/smallnest/pigo/internal/cli/repl"
+	"github.com/smallnest/pigo/internal/cli/reviewcmd"
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/cli/sessioncmd"
 	"github.com/smallnest/pigo/internal/cli/subagentscmd"
@@ -213,6 +214,19 @@ type cliOptions struct {
 	// but can never widen the boundary.
 	allowedTools    []string
 	disallowedTools []string
+	// features holds the resolved [semantic]/[workspace]/[speculate]/[review]
+	// switches (CLI > config.toml > defaults). Zero-valued means all disabled.
+	features              config.ResolvedFeatures
+	workspaceModeExplicit bool
+	// Raw CLI flag targets for feature switches, merged over config.toml in
+	// applyFileConfig/dispatch so explicit flags always win.
+	flagSemantic    bool
+	flagNoSemantic  bool
+	flagWorkspace   string
+	flagSpeculate   bool
+	flagMaxBranches int
+	flagReview      bool
+	flagReviewLevel string
 }
 
 // wasSet reports whether name was explicitly provided on the command line.
@@ -347,7 +361,12 @@ func main() {
 
 	// Automatic TUI recap is on by default even when config.toml is absent or
 	// malformed (a parse warning must not silently turn it off).
-	opts := cliOptions{autoRecap: true, showThinking: true, showToolCalls: true}
+	opts := cliOptions{
+		autoRecap:     true,
+		showThinking:  true,
+		showToolCalls: true,
+		features:      config.DefaultResolvedFeatures(),
+	}
 	flag.StringVarP(&opts.prompt, "print", "p", "", "prompt to run in headless print mode")
 	flag.StringVarP(&opts.model, "model", "m", "openrouter/free", "model id to run against (a well-known model name like claude-opus-4-8 or deepseek-chat auto-selects its provider when --provider/--protocol/--base-url are unset)")
 	flag.StringVarP(&opts.baseURL, "base-url", "u", "", "override provider base URL (e.g. local Ollama)")
@@ -381,6 +400,13 @@ func main() {
 	flag.BoolVar(&opts.dreamDryRun, "dream-dry-run", false, "internal: with --dream, analyze and report without writing files or updating dream state (SPEC §5.5)")
 	flag.BoolVar(&opts.noTUI, "no-tui", false, "use the line-based REPL instead of the full-screen TUI")
 	flag.StringVar(&opts.theme, "theme", "", "TUI color theme: auto | dark | light | dark-colorblind | light-colorblind | dark-ansi | light-ansi (overrides config.toml)")
+	flag.BoolVar(&opts.flagSemantic, "semantic", false, "enable task-aware semantic context tools (overrides config.toml)")
+	flag.BoolVar(&opts.flagNoSemantic, "no-semantic", false, "disable task-aware semantic context tools (overrides config.toml)")
+	flag.StringVar(&opts.flagWorkspace, "workspace", "", "workspace isolation mode: direct | worktree (overrides config.toml)")
+	flag.BoolVar(&opts.flagSpeculate, "speculate", false, "enable manual /speculate dual-branch hypothesis search; requires --workspace=worktree (overrides config.toml)")
+	flag.IntVar(&opts.flagMaxBranches, "max-branches", 0, "maximum branches for /speculate (must be >= 2; overrides config.toml)")
+	flag.BoolVar(&opts.flagReview, "review", false, "enable version-bound evidence collection and /review (overrides config.toml)")
+	flag.StringVar(&opts.flagReviewLevel, "review-level", "", "verification depth for /review: minimal | standard | thorough (overrides config.toml)")
 	flag.StringVarP(&opts.cwd, "cwd", "C", "", "run as if pigo was started in this directory (matches the Claude Agent SDK's cwd; like git -C): tool file access, trust, hooks, and project config all resolve against it")
 	flag.BoolVarP(&opts.showVersion, "version", "v", false, "print version information and exit")
 	// Extend the default pflag usage with a "Supported providers" block so
@@ -545,6 +571,55 @@ func applyFileConfig(opts *cliOptions, cfg config.FileConfig, changed func(strin
 	opts.showToolCalls = cfg.IsShowToolCalls()
 	opts.predictPrompt = cfg.IsPredictPrompt()
 	opts.statusLine = cfg.StatusLine
+	opts.features = config.DefaultResolvedFeatures()
+	opts.workspaceModeExplicit = false
+	opts.features.SemanticEnabled = cfg.Semantic.IsEnabled()
+	if mode := strings.ToLower(strings.TrimSpace(cfg.Workspace.Mode)); mode != "" {
+		opts.features.WorkspaceMode = mode
+		opts.workspaceModeExplicit = true
+	}
+	opts.features.SpeculateEnabled = cfg.Speculate.IsEnabled()
+	if cfg.Speculate.MaxBranches != 0 {
+		opts.features.MaxBranches = cfg.Speculate.MaxBranches
+	}
+	opts.features.ReviewEnabled = cfg.Review.IsEnabled()
+	if level := strings.ToLower(strings.TrimSpace(cfg.Review.Level)); level != "" {
+		opts.features.ReviewLevel = level
+	}
+	applyFeatureFlags(opts, changed)
+}
+
+func applyFeatureFlags(opts *cliOptions, changed func(string) bool) {
+	if opts.features.WorkspaceMode == "" && opts.features.ReviewLevel == "" && opts.features.MaxBranches == 0 {
+		opts.features = config.DefaultResolvedFeatures()
+	}
+	if changed("semantic") && opts.flagSemantic {
+		opts.features.SemanticEnabled = true
+	}
+	if changed("no-semantic") && opts.flagNoSemantic {
+		opts.features.SemanticEnabled = false
+	}
+	if changed("workspace") {
+		opts.features.WorkspaceMode = strings.ToLower(strings.TrimSpace(opts.flagWorkspace))
+		opts.workspaceModeExplicit = true
+	}
+	if changed("speculate") {
+		opts.features.SpeculateEnabled = opts.flagSpeculate
+	}
+	if changed("max-branches") && opts.flagMaxBranches != 0 {
+		opts.features.MaxBranches = opts.flagMaxBranches
+	}
+	if changed("review") {
+		opts.features.ReviewEnabled = opts.flagReview
+	}
+	if changed("review-level") {
+		opts.features.ReviewLevel = strings.ToLower(strings.TrimSpace(opts.flagReviewLevel))
+	}
+	// Auto-promote unset workspace.mode to worktree when speculate is enabled so
+	// `pigo --speculate` starts cleanly. Explicit direct remains a hard error.
+	if !opts.workspaceModeExplicit && opts.features.SpeculateEnabled {
+		opts.features.WorkspaceMode = config.WorkspaceModeWorktree
+	}
 }
 
 // applyProviderProfile overlays a named provider profile after the legacy flat
@@ -769,6 +844,19 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 		return 0
 	}
 
+	// Ensure CLI feature overrides apply even when config.toml is absent or
+	// callers construct cliOptions directly in tests.
+	if opts.explicit != nil {
+		applyFeatureFlags(&opts, func(name string) bool { return opts.explicit[name] })
+	}
+	if opts.features.WorkspaceMode == "" && opts.features.ReviewLevel == "" && opts.features.MaxBranches == 0 {
+		opts.features = config.DefaultResolvedFeatures()
+	}
+	if err := opts.features.Validate(); err != nil {
+		fmt.Fprintf(errOut, "pigo: %v\n", err)
+		return 2
+	}
+
 	if opts.forkSession && opts.resumeID == "" && !opts.continueLast && !opts.resumePicker {
 		fmt.Fprintln(errOut, "pigo: --fork-session requires --resume or --continue")
 		return 2
@@ -921,11 +1009,12 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 			fmt.Fprintln(errOut, "pigo: no prompt (use -p \"...\" or positional args)")
 			return 2
 		}
-		env, err := run.SetupEnv(opts.model, opts.baseURL, opts.protocol, opts.provider, opts.apiKey, opts.noTools, opts.noSkills, opts.systemPrompt, opts.appendSystemPrompt, opts.memory.Memory.Enabled, run.NewToolPolicy(opts.allowedTools, opts.disallowedTools), "")
+		env, err := run.SetupEnvWithFeatures(opts.model, opts.baseURL, opts.protocol, opts.provider, opts.apiKey, opts.noTools, opts.noSkills, opts.systemPrompt, opts.appendSystemPrompt, opts.memory.Memory.Enabled, run.NewToolPolicy(opts.allowedTools, opts.disallowedTools), "", opts.features)
 		if err != nil {
 			fmt.Fprintf(errOut, "pigo: %v\n", err)
 			return setupExitCode(err)
 		}
+		defer env.CloseFeatures()
 		if env.Plugins != nil {
 			defer env.Plugins.Close()
 		}
@@ -934,6 +1023,10 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 		}
 		if env.Swarm != nil {
 			defer env.Swarm.Close()
+		}
+		var reviewState *reviewcmd.SessionState
+		if opts.features.ReviewEnabled || opts.features.SpeculateEnabled {
+			reviewState = reviewcmd.NewSessionState(env.Cwd, opts.features, env.Evidence, env.Workspace)
 		}
 		thinking, err := run.ResolveThinkingLevel(opts.thinkingLevel)
 		if err != nil {
@@ -979,6 +1072,7 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 				StatusLineRefresh: opts.statusLine.RefreshInterval(),
 				StatusLineTimeout: opts.statusLine.Timeout(),
 				Dream:             opts.dreamCfg,
+				Review:            reviewState,
 			}); err != nil {
 				fmt.Fprintf(errOut, "pigo: %v\n", err)
 				return 1
@@ -1010,6 +1104,7 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 			CliPrompts:        opts.promptTemplates,
 			NoPromptTemplates: opts.noPromptTemplates,
 			Dream:             opts.dreamCfg,
+			Review:            reviewState,
 		}); err != nil {
 			fmt.Fprintf(errOut, "pigo: %v\n", err)
 			return 1
@@ -1023,11 +1118,12 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 		return 2
 	}
 
-	env, err := run.SetupEnv(opts.model, opts.baseURL, opts.protocol, opts.provider, opts.apiKey, opts.noTools, opts.noSkills, opts.systemPrompt, opts.appendSystemPrompt, opts.memory.Memory.Enabled, run.NewToolPolicy(opts.allowedTools, opts.disallowedTools), "")
+	env, err := run.SetupEnvWithFeatures(opts.model, opts.baseURL, opts.protocol, opts.provider, opts.apiKey, opts.noTools, opts.noSkills, opts.systemPrompt, opts.appendSystemPrompt, opts.memory.Memory.Enabled, run.NewToolPolicy(opts.allowedTools, opts.disallowedTools), "", opts.features)
 	if err != nil {
 		fmt.Fprintf(errOut, "pigo: %v\n", err)
 		return setupExitCode(err)
 	}
+	defer env.CloseFeatures()
 	if env.Plugins != nil {
 		defer env.Plugins.Close()
 	}
@@ -1085,11 +1181,12 @@ func runGitHubReview(ctx context.Context, opts cliOptions, errOut io.Writer) int
 		fmt.Fprintf(errOut, "pigo: --github-review requires a webhook secret in $%s\n", opts.githubWebhookSecretEnv)
 		return 2
 	}
-	env, err := run.SetupEnv(opts.model, opts.baseURL, opts.protocol, opts.provider, opts.apiKey, opts.noTools, opts.noSkills, opts.systemPrompt, opts.appendSystemPrompt, opts.memory.Memory.Enabled, run.NewToolPolicy(opts.allowedTools, opts.disallowedTools), "")
+	env, err := run.SetupEnvWithFeatures(opts.model, opts.baseURL, opts.protocol, opts.provider, opts.apiKey, opts.noTools, opts.noSkills, opts.systemPrompt, opts.appendSystemPrompt, opts.memory.Memory.Enabled, run.NewToolPolicy(opts.allowedTools, opts.disallowedTools), "", opts.features)
 	if err != nil {
 		fmt.Fprintf(errOut, "pigo: %v\n", err)
 		return setupExitCode(err)
 	}
+	defer env.CloseFeatures()
 	if env.Plugins != nil {
 		defer env.Plugins.Close()
 	}

@@ -87,3 +87,33 @@ func TestREPLRewindDisabled(t *testing.T) {
 		t.Errorf("want unavailable message, got:\n%s", out.String())
 	}
 }
+
+// When restore produces a warning (e.g. a file skipped because it was too large
+// or unreadable), /rewind leaves the conversation unchanged unless --force.
+func TestREPLRewindWarningPreservesConversationWithoutForce(t *testing.T) {
+	p := &replProvider{reply: "hi"}
+	deps, _ := newTestDeps(t, p)
+	deps.snap = agenttool.NewFileSnapshotRecorder()
+	deps.agentCtx.Messages = agentcore.MessageList{
+		agentcore.UserMessage{RoleField: agentcore.RoleUser},
+	}
+	deps.persisted = 1
+
+	dir := t.TempDir()
+	big := filepath.Join(dir, "big.bin")
+	// Directory entries are recorded as TooLarge, triggering a skip warning on Restore.
+	if err := os.Mkdir(big, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	deps.snap.Record(big)
+	deps.snap.Commit("", "touch big dir")
+
+	var out bytes.Buffer
+	runRewind(&out, &deps, "/rewind 1")
+	if len(deps.agentCtx.Messages) != 1 {
+		t.Fatalf("conversation should stay unchanged on warning without --force, got %d messages", len(deps.agentCtx.Messages))
+	}
+	if !strings.Contains(out.String(), "--force") {
+		t.Fatalf("expected --force hint, got:\n%s", out.String())
+	}
+}

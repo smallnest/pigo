@@ -23,6 +23,7 @@ import (
 
 	"github.com/smallnest/pigo/internal/cli"
 	"github.com/smallnest/pigo/internal/cli/prompts"
+	"github.com/smallnest/pigo/internal/cli/reviewcmd"
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
@@ -66,6 +67,7 @@ func newSlashRegistry(opts Options, live *cli.LiveConfig) *runtime.SlashRegistry
 		Action:       func(string) string { return "" },
 	})
 	swarm.RegisterCommand(reg, run.SwarmFromTools(opts.Tools))
+	reviewcmd.RegisterCommands(reg, opts.Review)
 	reg.AddBuiltin(runtime.SlashCommand{
 		Name:         "config",
 		ArgumentHint: "[key] [on|off]",

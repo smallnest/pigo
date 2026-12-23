@@ -142,6 +142,17 @@ func setTopLevelTOMLKey(content, key, assignment string) string {
 // missing file or table is created. Malformed existing TOML is rejected rather
 // than overwritten.
 func UpdateBool(path, keyPath string, value bool) error {
+	return updateKey(path, keyPath, strconv.FormatBool(value))
+}
+
+// UpdateString sets a quoted string setting in config.toml while preserving
+// comments, ordering, and unrelated keys. A missing file or table is created.
+// Malformed existing TOML is rejected rather than overwritten.
+func UpdateString(path, keyPath, value string) error {
+	return updateKey(path, keyPath, QuoteTOMLString(value))
+}
+
+func updateKey(path, keyPath, rawValue string) error {
 	if path == "" {
 		return fmt.Errorf("config path is empty")
 	}
@@ -153,7 +164,7 @@ func UpdateBool(path, keyPath string, value bool) error {
 	}
 	key := parts[len(parts)-1]
 	section := parts[:len(parts)-1]
-	assignment := key + " = " + strconv.FormatBool(value)
+	assignment := key + " = " + rawValue
 
 	existing, err := os.ReadFile(path)
 	if err != nil {

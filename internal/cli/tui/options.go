@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/cli/reviewcmd"
 	"github.com/smallnest/pigo/internal/dream"
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/provider"
@@ -107,4 +108,7 @@ type Options struct {
 	// Dream is the resolved [dream] configuration for startup background
 	// consolidation, /dream status, and /memory.
 	Dream dream.Config
+
+	// Review holds the optional /review and /speculate session state.
+	Review *reviewcmd.SessionState
 }

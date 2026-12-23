@@ -13,6 +13,7 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/agenttool"
 	"github.com/smallnest/pigo/internal/cli"
+	"github.com/smallnest/pigo/internal/cli/btw"
 	"github.com/smallnest/pigo/internal/cli/goal"
 	"github.com/smallnest/pigo/internal/cli/headless"
 	"github.com/smallnest/pigo/internal/cli/run"
@@ -118,11 +120,15 @@ type runSession struct {
 	cancelRun context.CancelFunc
 
 	// lastBtw is the /btw side thread's context from this process and
-	// lastBtwBase the background-message index it diverged from. Both are
-	// carried on the Host contract for parity with the REPL; the TUI does not
-	// run /btw today, so they stay nil/0.
+	// lastBtwBase the background-message index it diverged from. Both stay in
+	// memory only so bare /btw replays the latest side Q&A without polluting the
+	// main conversation or disk transcript.
 	lastBtw     *agentcore.AgentContext
 	lastBtwBase int
+	// idleMsgs holds a shallow copy of agentCtx.Messages captured whenever no
+	// main run is in flight, so /btw can safely read background context even
+	// while a main run is actively mutating agentCtx.Messages.
+	idleMsgs agentcore.MessageList
 
 	// remote owns the running remote-control server+bridge (remotecontrol.go),
 	// nil when /remote-control is off. buildConfig reads it to install the remote
@@ -290,6 +296,7 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 	}
 	// /trust is a per-session command (its closure captures mgr + cwd), so it is
 	// registered here rather than in newSlashRegistry. A nil mgr is a no-op.
+	s.syncIdleMessages()
 	trust.RegisterCommand(s.slash, mgr, cwd)
 
 	// Wire hooks uniformly with every other driver (#425): resolve the trust-gated
@@ -362,6 +369,7 @@ func (s *runSession) switchResumed(res session.Resumed) error {
 	s.bindHookSession(res.Header.ID)
 	s.lastBtw = nil
 	s.lastBtwBase = 0
+	s.syncIdleMessages()
 	if s.steer != nil {
 		s.steer.Clear()
 	}
@@ -594,7 +602,138 @@ func (s *runSession) rebuild() (string, error) {
 		source, res.TokensBefore, res.TokensAfter, res.SummarizedCount, res.KeptCount), nil
 }
 
-// prompt to the growing context as a user message, then hands the context and a
+// syncIdleMessages snapshots the current main conversation slice header while
+// no run goroutine is writing agentCtx.Messages.
+func (s *runSession) syncIdleMessages() {
+	if s == nil || s.agentCtx == nil {
+		return
+	}
+	msgs := make(agentcore.MessageList, len(s.agentCtx.Messages))
+	copy(msgs, s.agentCtx.Messages)
+	s.idleMsgs = msgs
+}
+
+// btwDoneMsg carries the completed outcome of a TUI /btw side question back to
+// Model.Update without touching the main conversation or persisted session.
+type btwDoneMsg struct {
+	question string
+	answer   string
+	warning  string
+	err      error
+	side     *agentcore.AgentContext
+	base     int
+}
+
+// btwCmd executes a single throwaway /btw question off the tea goroutine. It
+// snapshots background messages (from idleMsgs when a main run is active so it
+// never races agentCtx.Messages), resolves btw.json overrides via the shared
+// btw package, and leaves the main context and disk store untouched.
+func (s *runSession) btwCmd(question string, mainRunning bool) tea.Cmd {
+	var warnBuf bytes.Buffer
+	settings := btw.ResolveBtwSettings(&warnBuf, s)
+	warning := strings.TrimSpace(warnBuf.String())
+
+	srcMsgs := s.agentCtx.Messages
+	if mainRunning {
+		srcMsgs = s.idleMsgs
+	}
+	msgs := make(agentcore.MessageList, len(srcMsgs))
+	copy(msgs, srcMsgs)
+	base := len(msgs)
+	side := &agentcore.AgentContext{
+		SystemPrompt: s.agentCtx.SystemPrompt,
+		Messages:     msgs,
+		Tools:        s.agentCtx.Tools,
+	}
+
+	ctxWindow := 0
+	if s.live != nil {
+		ctxWindow = s.live.ContextWindow
+	}
+	getAPIKey := s.creds.GetAPIKey
+	reg := s.reg
+	reminders := s.reminders
+	trustMgr := s.trust
+	remote := s.remote
+	cwd := s.cwd
+	dispatcher := s.dispatcher
+	hookDeps := s.hookDeps
+
+	return func() tea.Msg {
+		content, err := ui.BuildUserContent(question)
+		if err != nil {
+			return btwDoneMsg{question: question, warning: warning, err: err}
+		}
+		side.Messages = append(side.Messages, agentcore.UserMessage{
+			RoleField: agentcore.RoleUser,
+			Content:   content,
+		})
+
+		cfg := runtime.RunConfig{
+			LoopConfig: runtime.LoopConfig{
+				Model:         settings.Model,
+				Provider:      settings.ProviderName,
+				ThinkingLevel: settings.ThinkingLevel,
+				Stream:        provider.StreamFnFromProvider(settings.Provider),
+				GetAPIKey:     getAPIKey,
+				ContextWindow: ctxWindow,
+				Compaction:    compaction.DefaultCompactionSettings,
+			},
+			Batch: agenttool.BatchConfig{
+				ToolExecutorConfig: agenttool.ToolExecutorConfig{
+					Registry: reg,
+				},
+			},
+			Reminders: reminders,
+		}
+		if dispatcher != nil {
+			run.InstallSeams(&cfg, dispatcher, hookDeps)
+		}
+		if trustMgr != nil {
+			cfg.Batch.ToolExecutorConfig.BeforeToolCall = run.ChainBeforeToolCall(
+				toolTrustSeam(remote, trustMgr, cwd),
+				cfg.Batch.ToolExecutorConfig.BeforeToolCall,
+			)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		stream := runtime.StartRun(ctx, side, cfg)
+		var text strings.Builder
+		var turnErr string
+		lastMsg, runErr := runtime.DrainStream(ctx, stream, runtime.StreamHandler{
+			OnText: func(delta string) {
+				text.WriteString(delta)
+			},
+			OnTurnEnd: func(msg agentcore.AssistantMessage, _ []agentcore.ToolResultMessage) {
+				if msg.StopReason == agentcore.StopReasonError && strings.TrimSpace(msg.ErrorMessage) != "" {
+					turnErr = strings.TrimSpace(msg.ErrorMessage)
+				}
+				if text.Len() == 0 {
+					if body := agentcore.ContentToText(msg.Content); body != "" {
+						text.WriteString(body)
+					}
+				}
+			},
+		})
+		if text.Len() == 0 && lastMsg != nil {
+			text.WriteString(agentcore.ContentToText(lastMsg.Content))
+		}
+		if runErr == nil && turnErr != "" {
+			runErr = fmt.Errorf("%s", turnErr)
+		}
+		return btwDoneMsg{
+			question: question,
+			answer:   strings.TrimSpace(text.String()),
+			warning:  warning,
+			err:      runErr,
+			side:     side,
+			base:     base,
+		}
+	}
+}
+
+// startRun appends prompt to the growing context...
 // freshly-built config to the event bridge (bridge.startRun → runtime.StartRun +
 // DrainStream on a goroutine), returning the bridge channel and the first
 // waitForEvent Cmd so Update can pump the run's events. The context grows in
@@ -618,6 +757,7 @@ func (s *runSession) startRun(prompt string) (chan tea.Msg, tea.Cmd) {
 		}
 		s.reminders = pc.Reminders
 	}
+	s.syncIdleMessages()
 	s.agentCtx.Messages = append(s.agentCtx.Messages, agentcore.UserMessage{
 		RoleField: agentcore.RoleUser,
 		Content:   content,
@@ -643,6 +783,7 @@ func (s *runSession) startGoalRun(prompt string) (chan tea.Msg, tea.Cmd) {
 	if s.plan != nil {
 		s.plan.Exit()
 	}
+	s.syncIdleMessages()
 	if strings.TrimSpace(prompt) != "" {
 		s.agentCtx.Messages = append(s.agentCtx.Messages, agentcore.UserMessage{
 			RoleField: agentcore.RoleUser,

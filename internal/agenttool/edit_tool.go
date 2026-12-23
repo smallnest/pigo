@@ -27,6 +27,10 @@ type EditTool struct {
 	// Snap, when non-nil, records the file's prior content before it is edited so
 	// the /rewind command can roll the change back. It is shared with the write tool.
 	Snap *FileSnapshotRecorder
+	// Mutator, when non-nil, handles write validation (writable roots only),
+	// optimistic version checking, snapshot recording, atomic replacement, and
+	// post-mutation invalidation listeners.
+	Mutator *MutationService
 }
 
 // editToolArgs is the decoded argument shape for EditTool.
@@ -117,10 +121,21 @@ func (t *EditTool) Execute(ctx context.Context, id string, args json.RawMessage,
 		updated = strings.Replace(original, a.OldString, a.NewString, 1)
 	}
 
-	// Snapshot the prior state before mutating so /rewind can restore it.
-	t.Snap.Record(full)
-	if err := os.WriteFile(full, []byte(updated), filePerm); err != nil {
-		return errorResult(fmt.Sprintf("edit: cannot write %q: %v", a.Path, err)), nil
+	if t.Mutator != nil {
+		if _, err := t.Mutator.WriteFile(MutationRequest{
+			Path:           a.Path,
+			Content:        []byte(updated),
+			ExpectedDigest: BytesDigest(data),
+			RequireExists:  true,
+		}); err != nil {
+			return errorResult(fmt.Sprintf("edit: cannot write %q: %v", a.Path, err)), nil
+		}
+	} else {
+		// Snapshot the prior state before mutating so /rewind can restore it.
+		t.Snap.Record(full)
+		if err := os.WriteFile(full, []byte(updated), filePerm); err != nil {
+			return errorResult(fmt.Sprintf("edit: cannot write %q: %v", a.Path, err)), nil
+		}
 	}
 
 	diff := unifiedDiff(a.Path, original, updated)

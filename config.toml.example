@@ -156,3 +156,25 @@ no_skills = false
 # fast = "deepseek-chat @low"
 # coder = "claude-sonnet-4-6 @high"
 # reviewer = "company-gateway:internal-coder"
+
+# --- Optional v2 subsystems (all off by default; changes apply next launch) ---
+
+# [semantic] enables task-aware Go outline/inspect/blast_radius/semantic_edit tools.
+# [semantic]
+# enabled = false
+
+# [workspace] selects candidate edit isolation: "direct" | "worktree".
+# [workspace]
+# mode = "direct"
+
+# [speculate] enables manual /speculate dual-branch hypothesis search.
+# Requires workspace.mode = "worktree".
+# [speculate]
+# enabled = false
+# max_branches = 2
+
+# [review] enables version-bound evidence collection and /review.
+# level: "minimal" | "standard" | "thorough"
+# [review]
+# enabled = false
+# level = "standard"

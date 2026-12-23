@@ -67,23 +67,35 @@ func runRewind(out io.Writer, deps *replDeps, line string) {
 		fmt.Fprintf(out, "invalid selection %q — run /rewind to list points (1..%d)\n", fields[1], len(points))
 		return
 	}
-
-	leafID, restored, warnings, rErr := deps.snap.Restore(n - 1)
-	if rErr != nil {
-		fmt.Fprintf(out, "pigo: rewind failed: %v\n", rErr)
-		return
+	force := false
+	for _, arg := range fields[2:] {
+		if arg == "--force" {
+			force = true
+		}
 	}
 
+	leafID, restored, warnings, rErr := deps.snap.Restore(n - 1)
 	if len(restored) > 0 {
 		fmt.Fprintf(out, "restored %d file(s):\n", len(restored))
 		for _, p := range restored {
 			fmt.Fprintf(out, "  %s\n", displayPath(deps.cwd, p))
 		}
-	} else {
+	} else if rErr == nil {
 		fmt.Fprintln(out, "no files to restore for this point")
 	}
 	for _, w := range warnings {
 		fmt.Fprintf(out, "  warning: %s\n", w)
+	}
+	if rErr != nil {
+		fmt.Fprintf(out, "pigo: rewind failed: %v\n", rErr)
+		if !force {
+			fmt.Fprintln(out, "conversation was left unchanged to prevent state divergence (re-run with --force to switch conversation anyway)")
+			return
+		}
+	}
+	if len(warnings) > 0 && !force {
+		fmt.Fprintln(out, "conversation was left unchanged because some files were skipped (re-run with --force to switch conversation anyway)")
+		return
 	}
 
 	// Move the conversation back to the leaf that preceded the turn, rebuilding the

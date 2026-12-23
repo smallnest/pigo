@@ -381,6 +381,7 @@ func (t *BashTool) startBackground(a bashToolArgs) (agentcore.AgentToolResult, e
 		return errorResult("bash: run_in_background is not available in this environment"), nil
 	}
 
+	parentCtx := t.Jobs.baseContext()
 	var jobCtx context.Context
 	var cancel context.CancelFunc
 	if a.TimeoutMs > 0 {
@@ -388,9 +389,9 @@ func (t *BashTool) startBackground(a bashToolArgs) (agentcore.AgentToolResult, e
 		if timeout > bashMaxTimeout {
 			timeout = bashMaxTimeout
 		}
-		jobCtx, cancel = context.WithTimeout(context.Background(), timeout)
+		jobCtx, cancel = context.WithTimeout(parentCtx, timeout)
 	} else {
-		jobCtx, cancel = context.WithCancel(context.Background())
+		jobCtx, cancel = context.WithCancel(parentCtx)
 	}
 
 	shell, flag := resolveShell(t.Shell, runtime.GOOS, shellLookPath)

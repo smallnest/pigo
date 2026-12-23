@@ -10,6 +10,7 @@
 package agenttool
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -27,10 +28,12 @@ const snapshotMaxBytes = 16 * 1024 * 1024
 // deletes it). TooLarge marks a file that exceeded snapshotMaxBytes, whose
 // content was not retained.
 type fileSnapshot struct {
-	Path     string
-	Existed  bool
-	TooLarge bool
-	Content  []byte
+	Path       string
+	Existed    bool
+	TooLarge   bool
+	StatFailed bool
+	StatErr    string
+	Content    []byte
 }
 
 // RestorePoint is one turn's worth of file snapshots plus the conversation leaf
@@ -78,10 +81,14 @@ func (r *FileSnapshotRecorder) Record(absPath string) {
 	snap := fileSnapshot{Path: absPath}
 	info, err := os.Stat(absPath)
 	switch {
-	case err != nil:
-		// Treat any stat error (including not-exist) as "did not exist": rewind will
-		// delete the file created this turn.
+	case errors.Is(err, os.ErrNotExist):
+		// File did not exist before this turn: rewind deletes it.
 		snap.Existed = false
+	case err != nil:
+		// Preserve non-ENOENT stat failures (e.g. permission denied, I/O error)
+		// instead of misclassifying the file as newly created and deleting it.
+		snap.StatFailed = true
+		snap.StatErr = err.Error()
 	case info.IsDir():
 		// A directory is never written by the file tools; skip content capture.
 		snap.Existed = true
@@ -169,18 +176,29 @@ func (r *FileSnapshotRecorder) Restore(idx int) (leafID string, restored []strin
 	// baseline. Iterate points oldest→newest and keep only the first snapshot seen
 	// for each path, so the earliest baseline is the one applied.
 	applied := map[string]bool{}
+	hadHardFailure := false
 	for i := idx; i < len(r.points); i++ {
 		for _, s := range r.points[i].Snapshots {
 			if applied[s.Path] {
 				continue
 			}
 			applied[s.Path] = true
-			if w := applySnapshot(s); w != "" {
+			w, hardFail := applySnapshot(s)
+			if w != "" {
 				warnings = append(warnings, w)
+				if hardFail {
+					hadHardFailure = true
+				}
 				continue
 			}
 			restored = append(restored, s.Path)
 		}
+	}
+
+	// Retain restore points when any real filesystem failure occurred so the user
+	// does not silently lose recovery history after a partial rewind.
+	if hadHardFailure {
+		return leafID, restored, warnings, fmt.Errorf("restore incomplete (%d error(s)); restore points were retained", len(warnings))
 	}
 
 	r.points = r.points[:idx]
@@ -194,20 +212,23 @@ func (r *FileSnapshotRecorder) Restore(idx int) (leafID string, restored []strin
 
 // applySnapshot restores one file to its recorded prior state: rewrite the prior
 // content, or delete the file if it did not exist before. It returns a warning
-// string when the file cannot be safely restored (too large to have retained
-// content, or a filesystem error), or "" on success.
-func applySnapshot(s fileSnapshot) string {
+// string and whether the failure was a hard filesystem error (as opposed to an
+// informational skip such as TooLarge).
+func applySnapshot(s fileSnapshot) (string, bool) {
+	if s.StatFailed {
+		return fmt.Sprintf("%s: skipped (stat failed before edit: %s)", s.Path, s.StatErr), true
+	}
 	if s.TooLarge {
-		return fmt.Sprintf("%s: skipped (too large to snapshot; left unchanged)", s.Path)
+		return fmt.Sprintf("%s: skipped (too large to snapshot; left unchanged)", s.Path), false
 	}
 	if !s.Existed {
 		if err := os.Remove(s.Path); err != nil && !os.IsNotExist(err) {
-			return fmt.Sprintf("%s: could not delete: %v", s.Path, err)
+			return fmt.Sprintf("%s: could not delete: %v", s.Path, err), true
 		}
-		return ""
+		return "", false
 	}
 	if err := os.WriteFile(s.Path, s.Content, filePerm); err != nil {
-		return fmt.Sprintf("%s: could not restore: %v", s.Path, err)
+		return fmt.Sprintf("%s: could not restore: %v", s.Path, err), true
 	}
-	return ""
+	return "", false
 }
