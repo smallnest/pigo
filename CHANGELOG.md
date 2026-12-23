@@ -11,6 +11,30 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.21] - 2026-12-23
+
+### Added
+- **`/swarm` multi-agent orchestration**: Antigravity & Claude Code-inspired
+  `/swarm` command and `swarm` / `swarm_board` tools supporting named worker
+  rosters, parallel fan-out (`n`, `tasks`, multi-model `models`), isolated git
+  worktrees (`workspace="worktree"`), follow-up `send`, mid-session `model`
+  switching, `wait`, `kill`, `status`, and `reset`, plus `[swarm]` /
+  `[swarm.models]` configuration in `config.toml`.
+- **Multi-LLM sub-agents**: both `swarm` workers and `task` sub-agents can run
+  on a different model, provider, named connection (`<connection>:<model>`),
+  `[swarm.models]` alias, or reasoning effort (`@<effort>`) than the main
+  agent, with credential and `BaseURL` isolation and live `/model` & `/think`
+  inheritance when omitted. Subagent status panels, headless stderr progress,
+  and `pigo subagents` now display each worker's model.
+- **`/swarm board`**: interactive full-screen TUI Swarm Board modal (Board /
+  Workers / Models tabs, live 500ms refresh, inline expansion, `/` filtering,
+  `p` posting, async `k` kill, `c` clear) and CLI/REPL/headless subcommands
+  (`/swarm board [N] [--from <name>] [--kind <kind>]`,
+  `/swarm board post [@target|--to <target>] <msg>`, `/swarm board clear`).
+
+### Fixed
+- Skip blank and carriage-return-only lines in TUI tool card output (`d3b35b1`).
+
 ## [0.5.20] - 2026-12-22
 
 ### Added
@@ -413,7 +437,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.20...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.21...HEAD
+[0.5.21]: https://github.com/smallnest/pigo/compare/v0.5.20...v0.5.21
 [0.5.20]: https://github.com/smallnest/pigo/compare/v0.5.19...v0.5.20
 [0.5.19]: https://github.com/smallnest/pigo/compare/v0.5.18...v0.5.19
 [0.5.18]: https://github.com/smallnest/pigo/compare/v0.5.17...v0.5.18
