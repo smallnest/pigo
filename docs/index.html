@@ -31,20 +31,33 @@
   <!-- HERO -->
   <header class="hero">
     <div class="container">
-      <span class="hero-badge" data-en="Open source · Go 1.27+" data-zh="开源 · Go 1.27+"></span>
-      <h1 data-en="The coding agent for your <span class='grad'>terminal</span>"
-          data-zh="属于你终端的 <span class='grad'>编码 Agent</span>"></h1>
-      <p class="lead"
-         data-en="pigo is a fast, hackable command-line coding agent written in Go. Headless one-shot or interactive TUI, any provider, built-in tools, skills, plugins and persistent memory."
-         data-zh="pigo 是一个用 Go 编写的、快速且可深度定制的命令行编码 Agent。headless 一次性执行或交互式 TUI，兼容任意 Provider，内置工具、技能、插件与持久记忆。"></p>
-      <div class="hero-cta">
-        <a class="btn btn-primary" href="web/quickstart.html" data-en="Get started →" data-zh="快速开始 →"></a>
-        <a class="btn btn-ghost" href="https://github.com/smallnest/pigo" target="_blank" rel="noopener" data-en="View on GitHub" data-zh="在 GitHub 查看"></a>
-      </div>
-      <div class="hero-cmd copy-wrap">
-        <span class="prompt">$</span>
-        <span>curl -fsSL https://raw.githubusercontent.com/smallnest/pigo/master/install.sh | sh</span>
-        <button class="copy-btn" data-copy="curl -fsSL https://raw.githubusercontent.com/smallnest/pigo/master/install.sh | sh">Copy</button>
+      <div class="hero-stage" data-hero-stage>
+        <canvas class="hero-glow" data-glow aria-hidden="true"></canvas>
+        <canvas class="hero-layer" data-drift aria-hidden="true"></canvas>
+        <div class="hero-stage-content">
+          <span class="hero-badge" data-en="Open source · Go 1.27+" data-zh="开源 · Go 1.27+"></span>
+          <h1 data-en="The coding agent for your <span class='grad'>terminal</span>"
+              data-zh="属于你终端的 <span class='grad'>编码 Agent</span>"></h1>
+          <p class="lead"
+             data-en="pigo is a fast, hackable command-line coding agent written in Go. Headless one-shot or interactive TUI, any provider, built-in tools, skills, plugins and persistent memory."
+             data-zh="pigo 是一个用 Go 编写的、快速且可深度定制的命令行编码 Agent。headless 一次性执行或交互式 TUI，兼容任意 Provider，内置工具、技能、插件与持久记忆。"></p>
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="web/quickstart.html" data-en="Get started →" data-zh="快速开始 →"></a>
+            <a class="btn btn-ghost" href="https://github.com/smallnest/pigo" target="_blank" rel="noopener" data-en="View on GitHub" data-zh="在 GitHub 查看"></a>
+          </div>
+          <div class="hero-cmd copy-wrap">
+            <span class="prompt">$</span>
+            <span>curl -fsSL https://raw.githubusercontent.com/smallnest/pigo/master/install.sh | sh</span>
+            <button class="copy-btn" data-copy="curl -fsSL https://raw.githubusercontent.com/smallnest/pigo/master/install.sh | sh">Copy</button>
+          </div>
+        </div>
+        <canvas class="hero-layer" data-play aria-hidden="true"></canvas>
+        <div class="stage-hud" role="group" aria-label="Hero interactive controls">
+          <span class="hud-stat" data-hud-hits title="Letters struck">✦ 0</span>
+          <button class="hud-btn" type="button" data-hud-play aria-pressed="false" data-en="Pause" data-zh="暂停">暂停</button>
+          <button class="hud-btn" type="button" data-hud-sound aria-pressed="false" aria-label="Toggle sound">🔇</button>
+          <button class="hud-btn" type="button" data-hud-reset title="Restore letters" data-en="Reset" data-zh="重置">重置</button>
+        </div>
       </div>
       <div class="shot hero-shot">
         <img src="pigo-tui.png" width="1280" height="720" loading="eager"
@@ -54,6 +67,107 @@
          data-zh="pigo 的交互式 TUI —— 对话、工具与代码，尽在一个终端。"></p>
     </div>
   </header>
+
+  <!-- PASSING SLOW-MOTION GLYPH RIBBON -->
+  <section class="passing-section" aria-label="Interactive token ribbon">
+    <div class="container">
+      <div class="passing-wrap">
+        <canvas class="passing-canvas" data-passing></canvas>
+      </div>
+      <p class="passing-hint"
+         data-en="Move across or click to scatter the tokens — watch them drift back in slow motion."
+         data-zh="移动或点击以震散终端符号 —— 看它们在慢动作中重新聚拢。"></p>
+    </div>
+  </section>
+
+  <!-- INTERACTIVE AGENT LOOP SCRUBBER -->
+  <section class="loop-section">
+    <div class="container">
+      <div class="loop-lab" data-loop-lab>
+        <div class="loop-head">
+          <div>
+            <span class="tag" data-en="Interactive diagram" data-zh="交互式图解"></span>
+            <h2 data-en="Inside one turn" data-zh="一次对话轮次的内部"></h2>
+            <p data-en="Drag the scale or click a node to trace how pigo drives tools and verifies edits."
+               data-zh="拖动刻度尺或点击节点，逐步查看 pigo 如何调用工具并校验改动。"></p>
+          </div>
+          <button class="btn btn-ghost loop-toggle" type="button" data-loop-toggle aria-pressed="false" data-en="Pause" data-zh="暂停">暂停</button>
+        </div>
+        <div class="loop-grid">
+          <div class="loop-stage-wrap">
+            <svg class="loop-svg" viewBox="0 0 640 272" role="img" aria-label="Interactive 5-stage pigo agent loop diagram">
+              <!-- edges -->
+              <line class="loop-edge" x1="110" y1="98" x2="140" y2="98"/>
+              <line class="loop-edge" x1="240" y1="98" x2="270" y2="98"/>
+              <line class="loop-edge" x1="370" y1="98" x2="400" y2="98"/>
+              <line class="loop-edge" x1="500" y1="98" x2="530" y2="98"/>
+              <!-- loop-back: tool_use -->
+              <path class="loop-trace" d="M320 124 V152 H190 V124"/>
+              <text class="loop-edge-label" x="255" y="166" text-anchor="middle">tool_use</text>
+              <!-- loop-back: retry -->
+              <path class="loop-trace" d="M450 72 V42 H190 V72"/>
+              <text class="loop-edge-label" x="320" y="34" text-anchor="middle">retry (review)</text>
+
+              <!-- 5 nodes aligned to ticks 0, 10, 20, 30, 40 (x = 60, 190, 320, 450, 580) -->
+              <g class="loop-node is-current" data-stage="0" transform="translate(60 98)">
+                <rect x="-50" y="-26" width="100" height="52" rx="12"/>
+                <text class="node-title" x="0" y="-3" text-anchor="middle" data-en="Prompt" data-zh="提示词">Prompt</text>
+                <text class="node-sub" x="0" y="14" text-anchor="middle">Run()</text>
+              </g>
+              <g class="loop-node" data-stage="1" transform="translate(190 98)">
+                <rect x="-50" y="-26" width="100" height="52" rx="12"/>
+                <text class="node-title" x="0" y="-3" text-anchor="middle" data-en="Stream" data-zh="流式回复">Stream</text>
+                <text class="node-sub" x="0" y="14" text-anchor="middle">SSE turn</text>
+              </g>
+              <g class="loop-node" data-stage="2" transform="translate(320 98)">
+                <rect x="-50" y="-26" width="100" height="52" rx="12"/>
+                <text class="node-title" x="0" y="-3" text-anchor="middle" data-en="Tools" data-zh="工具执行">Tools</text>
+                <text class="node-sub" x="0" y="14" text-anchor="middle">edit / bash</text>
+              </g>
+              <g class="loop-node" data-stage="3" transform="translate(450 98)">
+                <rect x="-50" y="-26" width="100" height="52" rx="12"/>
+                <text class="node-title" x="0" y="-3" text-anchor="middle" data-en="Gate" data-zh="交付门禁">Gate</text>
+                <text class="node-sub" x="0" y="14" text-anchor="middle">--review</text>
+              </g>
+              <g class="loop-node" data-stage="4" transform="translate(580 98)">
+                <rect x="-50" y="-26" width="100" height="52" rx="12"/>
+                <text class="node-title" x="0" y="-3" text-anchor="middle" data-en="Finish" data-zh="收敛结束">Finish</text>
+                <text class="node-sub" x="0" y="14" text-anchor="middle">finish()</text>
+              </g>
+
+              <!-- traveling packet orb aligned cleanly on the scrubber scale -->
+              <circle class="loop-orb" data-loop-orb cx="60" cy="228" r="5"/>
+
+              <!-- 41-tick scrubber scale -->
+              <line class="loop-scale-base" x1="60" y1="228" x2="580" y2="228"/>
+              <g class="loop-scale" data-scale></g>
+              <text class="loop-scale-lab" x="60" y="254" text-anchor="middle">0%</text>
+              <text class="loop-scale-lab" x="190" y="254" text-anchor="middle">25%</text>
+              <text class="loop-scale-lab" x="320" y="254" text-anchor="middle">50%</text>
+              <text class="loop-scale-lab" x="450" y="254" text-anchor="middle">75%</text>
+              <text class="loop-scale-lab" x="580" y="254" text-anchor="middle">100%</text>
+
+              <!-- floating pill badge -->
+              <g class="loop-badge" data-loop-badge transform="translate(60 198)">
+                <rect x="-32" y="-12" width="64" height="22" rx="11"/>
+                <text x="0" y="3" text-anchor="middle" data-loop-badge-text>0%</text>
+              </g>
+
+              <!-- interactive scrub hit area -->
+              <rect class="loop-track" data-loop-track x="40" y="178" width="560" height="84" rx="12"
+                    tabindex="0" role="slider" aria-label="Agent loop progress"
+                    aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"/>
+            </svg>
+          </div>
+          <div class="loop-telemetry" aria-live="polite">
+            <div class="loop-file" data-loop-file>agent/core.go · AgentCore.Run</div>
+            <pre class="loop-code" data-loop-code></pre>
+            <p class="loop-note" data-loop-note></p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <!-- FEATURE-SECTIONS -->
   <section class="features">
@@ -224,7 +338,6 @@ $ pigo
       </div>
     </div>
   </footer>
-  <script defer src="web/assets/anime.min.js"></script>
   <script defer src="web/assets/anim.js"></script>
 </body>
 </html>
