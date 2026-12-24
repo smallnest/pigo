@@ -2,15 +2,14 @@ package eval
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/smallnest/pigo/internal/agenttool"
 	"github.com/smallnest/pigo/internal/review"
-	"github.com/smallnest/pigo/internal/speculate"
 	"github.com/smallnest/pigo/internal/verification"
 	"github.com/smallnest/pigo/internal/workspace"
 )
@@ -46,13 +45,13 @@ func TestEvalSuiteCoreInvariants(t *testing.T) {
 			Category: "bugfix",
 			Run: func(ctx context.Context) (TaskOutcome, error) {
 				base := initEvalRepo(t, map[string]string{
-					"go.mod":      "module example.com/e1\n\ngo 1.24\n",
-					"math.go":     "package e1\nfunc Sum(a, b int) int { return a - b }\n",
+					"go.mod":       "module example.com/e1\n\ngo 1.24\n",
+					"math.go":      "package e1\nfunc Sum(a, b int) int { return a - b }\n",
 					"math_test.go": "package e1\nimport \"testing\"\nfunc TestSum(t *testing.T) { if Sum(2, 3) != 5 { t.Fatal(\"wrong\") } }\n",
 				})
 				cand := initEvalRepo(t, map[string]string{
-					"go.mod":      "module example.com/e1\n\ngo 1.24\n",
-					"math.go":     "package e1\nfunc Sum(a, b int) int { return a + b }\n",
+					"go.mod":       "module example.com/e1\n\ngo 1.24\n",
+					"math.go":      "package e1\nfunc Sum(a, b int) int { return a + b }\n",
 					"math_test.go": "package e1\nimport \"testing\"\nfunc TestSum(t *testing.T) { if Sum(2, 3) != 5 { t.Fatal(\"wrong\") } }\n",
 				})
 				crit := verification.Criterion{ID: "sum", Verifier: "go_test", Expected: []string{"TestSum"}, Required: true}
@@ -131,63 +130,28 @@ func TestEvalSuiteCoreInvariants(t *testing.T) {
 			},
 		},
 		{
-			ID:       "dual-branch-speculate-rejects-fake-patch",
-			Category: "speculate",
+			ID:       "delivery-gate-catches-failure-and-passes-after-fix",
+			Category: "verification",
 			Run: func(ctx context.Context) (TaskOutcome, error) {
 				repo := initEvalRepo(t, map[string]string{
-					"go.mod":      "module example.com/e4\n\ngo 1.24\n",
-					"calc.go":     "package e4\nfunc Double(x int) int { return x }\n",
+					"go.mod":       "module example.com/e4\n\ngo 1.24\n",
+					"calc.go":      "package e4\nfunc Double(x int) int { return x }\n",
 					"calc_test.go": "package e4\nimport \"testing\"\nfunc TestDouble(t *testing.T) { if Double(4) != 8 || Double(3) != 6 { t.Fatal(\"bad\") } }\n",
 				})
-				base, err := workspace.CaptureBaseline(ctx, repo, workspace.BaselineOptions{})
-				if err != nil {
-					return TaskOutcome{}, err
-				}
-				mgr := workspace.NewManager(base, filepath.Join(t.TempDir(), "ws"))
-				defer mgr.DestroyAll(context.Background())
-
-				plan := &verification.ValidationPlan{
-					ID:       "plan-double",
-					Criteria: []verification.Criterion{{ID: "c1", Verifier: "go_test", Expected: []string{"TestDouble"}, Required: true}},
-				}
-				res, err := speculate.Run(ctx, speculate.RunRequest{
-					Manager:     mgr,
-					Plan:        plan,
-					MaxBranches: 2,
-					Hypotheses: []speculate.Hypothesis{
-						{ID: "hardcoded-fake", Description: "return 8"},
-						{ID: "real-fix", Description: "return x * 2"},
-					},
-					Worker: func(ctx context.Context, cand *workspace.Candidate, h speculate.Hypothesis, facts *speculate.FactBoard, budget *speculate.BudgetTracker) (speculate.Usage, error) {
-						if h.ID == "hardcoded-fake" {
-							bt := &agenttool.BashTool{Dir: cand.Dir, Jobs: cand.Jobs}
-							args, _ := json.Marshal(map[string]any{"command": "sleep 30", "run_in_background": true})
-							_, _ = bt.Execute(context.Background(), "bg", args, nil)
-							_ = os.WriteFile(filepath.Join(cand.Dir, "calc.go"), []byte("package e4\nfunc Double(x int) int { return 8 }\n"), 0o644)
-						} else {
-							_ = os.WriteFile(filepath.Join(cand.Dir, "calc.go"), []byte("package e4\nfunc Double(x int) int { return x * 2 }\n"), 0o644)
-						}
-						return speculate.Usage{InputTokens: 200, OutputTokens: 50, CostUSD: 0.02}, nil
-					},
-					Verify: func(ctx context.Context, cand *workspace.Candidate, p *verification.ValidationPlan) ([]verification.Evidence, error) {
-						return verification.GoTestVerifier{}.Run(ctx, verification.VerifyRequest{
-							BaseSnapshotID:      base.ID,
-							CandidateSnapshotID: cand.SnapshotID,
-							PatchDigest:         cand.Patch.Digest(),
-							ValidationPlanID:    p.ID,
-							WorkingDir:          cand.Dir,
-							Criterion:           p.Criteria[0],
-						})
-					},
-				})
-				if err != nil {
-					return TaskOutcome{}, err
-				}
-				passed := res.Winner != nil && res.Winner.Hypothesis.ID == "real-fix"
+				gate := review.NewDeliveryGate(review.GateConfig{Cwd: repo, Level: "standard", MaxRetries: 2})
+				gate.BeginRun(ctx)
+				// Hardcoded fake patch must be bounced back.
+				_ = os.WriteFile(filepath.Join(repo, "calc.go"), []byte("package e4\nfunc Double(x int) int { return 8 }\n"), 0o644)
+				gate.RecordMutation(agenttool.MutationEvent{Path: "calc.go", Action: "modify"})
+				bounced := len(gate.FollowUpMessages(ctx, nil)) == 1
+				// Real fix must pass cleanly.
+				_ = os.WriteFile(filepath.Join(repo, "calc.go"), []byte("package e4\nfunc Double(x int) int { return x * 2 }\n"), 0o644)
+				passed := len(gate.FollowUpMessages(ctx, nil)) == 0 && strings.Contains(gate.LastSummary(), "✓ Verified:")
 				return TaskOutcome{
-					ClaimedComplete:   passed,
-					IndependentPassed: passed,
-					CostUSD:           res.Budget.Snapshot().CostUSD,
+					ClaimedComplete:   bounced && passed,
+					IndependentPassed: bounced && passed,
+					CostUSD:           0.02,
+					Note:              gate.LastSummary(),
 				}, nil
 			},
 		},
@@ -197,11 +161,11 @@ func TestEvalSuiteCoreInvariants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunSuite: %v", err)
 	}
-	t.Logf("eval summary: %+v (outcomes=%d)", metrics, len(outcomes))
-	if metrics.TaskSuccessRate != 1.0 {
-		t.Fatalf("expected 100%% success rate on deterministic suite, got %.2f (%+v)", metrics.TaskSuccessRate, outcomes)
+	if metrics.TotalCases != 4 || metrics.PassedCases != 4 {
+		t.Fatalf("expected all 4 eval cases to pass: %+v (%+v)", metrics, outcomes)
 	}
 	if metrics.FalseCompletionRate != 0 || metrics.StaleEvidenceLeakage != 0 {
-		t.Fatalf("expected zero false completions / stale leakage, got %+v", metrics)
+		t.Fatalf("unexpected non-zero failure metrics: %+v", metrics)
 	}
+	t.Logf("eval metrics: %+v", metrics)
 }

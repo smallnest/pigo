@@ -211,29 +211,23 @@ pigo --protocol openai/resp_api -u https://my-gateway/v1 -m my-model'>Copy</butt
             <td data-en="<code>worktree</code> enables immutable Git baselines and isolated candidate worktrees." data-zh="设为 <code>worktree</code> 以启用不可变 Git 基线与隔离候选工作区。"></td>
           </tr>
           <tr>
-            <td><code>[speculate] enabled</code>, <code>max_branches</code></td>
-            <td><code>false</code>, <code>2</code></td>
-            <td><code>--speculate</code>, <code>--max-branches</code></td>
-            <td data-en="<code>max_branches</code> must be &ge; 2. Enabling via <code>/config</code> automatically sets <code>workspace.mode = &quot;worktree&quot;</code>; omitting <code>workspace.mode</code> auto-promotes to <code>worktree</code>. An explicit <code>workspace.mode = &quot;direct&quot;</code> exits with code 2 (<code>pigo doctor --fix</code> repairs it)." data-zh="<code>max_branches</code> 必须 &ge; 2。通过 <code>/config</code> 开启时自动写入 <code>workspace.mode = &quot;worktree&quot;</code>；省略 <code>workspace.mode</code> 会自动升级为 <code>worktree</code>。仅显式设为 <code>workspace.mode = &quot;direct&quot;</code> 时以退出码 2 拒绝（可用 <code>pigo doctor --fix</code> 自动修复）。"></td>
-          </tr>
-          <tr>
             <td><code>[review] enabled</code>, <code>level</code></td>
             <td><code>false</code>, <code>&quot;standard&quot;</code></td>
             <td><code>--review</code>, <code>--review-level=minimal|standard|thorough</code></td>
-            <td data-en="Enables version-bound evidence collection and <code>/review</code>. <code>thorough</code> adds <code>-race</code>." data-zh="启用版本绑定证据采集与 <code>/review</code> 命令；<code>thorough</code> 追加 <code>-race</code> 检查。"></td>
+            <td data-en="Enables the automatic, silent delivery verification gate for Go edits (<code>go build</code>, uncached <code>go test -json -count=1</code>, AST test-weakening checks, bounded bounce-back fixes). <code>thorough</code> adds <code>-race</code>." data-zh="启用面向 Go 改动的自动静默交付门禁（结束前自动执行 <code>go build</code>、禁缓存 <code>go test -json -count=1</code>、AST 测试削弱扫描，失败自动打回修复）；<code>thorough</code> 追加 <code>-race</code>。"></td>
           </tr>
         </tbody>
       </table>
       <div class="copy-wrap">
-        <pre><code># 校验配置冲突与 gopls 可用性（--fix 自动修复冲突）
+        <pre><code># 校验配置与 gopls 可用性（--fix 自动修复无效枚举）
 pigo doctor
 pigo doctor --fix
 
 # 命令行单次覆盖（优先级：CLI &gt; config.toml &gt; 默认值）
-pigo --semantic --workspace=worktree --speculate --review --review-level=thorough</code></pre>
+pigo --semantic --workspace=worktree --review --review-level=thorough</code></pre>
         <button class="copy-btn" data-copy='pigo doctor
 pigo doctor --fix
-pigo --semantic --workspace=worktree --speculate --review --review-level=thorough'>Copy</button>
+pigo --semantic --workspace=worktree --review --review-level=thorough'>Copy</button>
       </div>
 
       <h2 data-en="API keys via environment" data-zh="通过环境变量提供 API Key"></h2>
@@ -280,10 +274,6 @@ enabled = false
 [workspace]
 mode = "direct"
 
-[speculate]
-enabled = false
-max_branches = 2
-
 [review]
 enabled = false
 level = "standard"</code></pre>
@@ -321,10 +311,6 @@ enabled = false
 
 [workspace]
 mode = "direct"
-
-[speculate]
-enabled = false
-max_branches = 2
 
 [review]
 enabled = false

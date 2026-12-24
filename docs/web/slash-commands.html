@@ -66,8 +66,6 @@
           <tr><td><code>/clone</code></td><td data-en="Duplicate the current session into an independent branch" data-zh="将当前会话复制为一条独立分支"></td></tr>
           <tr><td><code>/tree</code></td><td data-en="Show the session branch tree; switch branch: /tree [n]" data-zh="显示会话分支树；切换分支：/tree [n]"></td></tr>
           <tr><td><code>/rewind</code></td><td data-en="Roll files and the conversation back to before an earlier turn: /rewind [n] [--force]. Retains restore points and keeps the conversation unchanged on warnings/errors unless --force is passed." data-zh="将文件与对话回滚到某轮之前：/rewind [n] [--force]。遇跳过或恢复失败时保留恢复点且默认不切走对话，传 --force 可强制切换。"></td></tr>
-          <tr><td><code>/review</code></td><td data-en="Inspect version-bound verification evidence and AST risk flags: /review [run [pkg...] | status | json | apply | comment &lt;note&gt;]. Registered only when <code>[review] enabled = true</code> or <code>--review</code> is set (preserving user <code>review.md</code> templates when off)." data-zh="查看版本绑定验证证据与 AST 风险标记：/review [run [pkg...] | status | json | apply | comment &lt;批注&gt;]。仅在开启 <code>[review] enabled = true</code> 或 <code>--review</code> 时注册（关闭时不遮蔽自定义 <code>review.md</code> 模板）。"></td></tr>
-          <tr><td><code>/speculate</code></td><td data-en="Hypothesis-first dual-branch verification in isolated worktrees: /speculate [status | &lt;goal&gt;]. Registered only when <code>[speculate] enabled = true</code> and <code>workspace.mode = &quot;worktree&quot;</code>." data-zh="在隔离 worktree 中执行假设优先的双分支验证：/speculate [status | &lt;目标&gt;]。仅在开启 <code>[speculate] enabled = true</code> 且 <code>workspace.mode = &quot;worktree&quot;</code> 时注册。"></td></tr>
           <tr><td><code>/export</code></td><td data-en="Export the session to a file: /export [path.jsonl|path.html]" data-zh="导出会话到文件：/export [path.jsonl|path.html]"></td></tr>
           <tr><td><code>/import</code></td><td data-en="Import a JSONL export as a new session: /import &lt;path.jsonl&gt;" data-zh="将 JSONL 导出导入为新会话：/import &lt;path.jsonl&gt;"></td></tr>
           <tr><td><code>/copy</code></td><td data-en="Copy the most recent assistant reply to the clipboard" data-zh="复制最近一条助手回复到剪贴板"></td></tr>
@@ -81,6 +79,10 @@
           <tr><td><code>/goal</code></td><td data-en="Run autonomously toward a goal until verified complete: /goal [--tokens N] &lt;objective&gt; | pause | resume | cancel | clear" data-zh="自主推进目标直到经证据验证完成：/goal [--tokens N] &lt;目标&gt; | pause | resume | cancel | clear"></td></tr>
           <tr><td><code>/btw</code></td><td data-en="Ask a quick side question without touching the main conversation: /btw &lt;question&gt;" data-zh="不打扰主对话地问一个侧边问题：/btw &lt;问题&gt;（裸 /btw 重开上一个）"></td></tr>
           <tr><td><code>/remote-control</code></td><td data-en="Mirror this session to a phone/browser on your LAN: /remote-control [stop|status]" data-zh="把本会话镜像到局域网内的手机/浏览器：/remote-control [stop|status]"></td></tr>
+          <tr><td><code>/swarm</code></td><td data-en="Orchestrate multi-agent swarm workers with independent LLMs and optional git worktrees: /swarm [status|models|model|board|kill|reset|&lt;goal&gt;]" data-zh="编排支持独立模型与可选 git worktree 的多智能体 swarm：/swarm [status|models|model|board|kill|reset|&lt;目标&gt;]"></td></tr>
+          <tr><td><code>/theme</code></td><td data-en="Open the TUI color theme picker or switch themes: /theme [theme]" data-zh="打开 TUI 配色主题选择器或直接切换：/theme [主题名]"></td></tr>
+          <tr><td><code>/config</code></td><td data-en="View or toggle boolean options in config.toml: /config [key] [on|off]" data-zh="查看或切换 config.toml 中的布尔开关：/config [key] [on|off]"></td></tr>
+          <tr><td><code>/trust</code></td><td data-en="Inspect or update project trust status for hooks and project-local templates" data-zh="查看或更新当前项目的信任状态（影响 hooks 与项目级模板）"></td></tr>
           <tr><td><code>/exit</code></td><td data-en="Exit the TUI (alias /quit)" data-zh="退出 TUI（别名 /quit）"></td></tr>
         </tbody>
       </table>

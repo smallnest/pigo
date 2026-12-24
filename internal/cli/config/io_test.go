@@ -257,7 +257,7 @@ func TestShowThinkingDefault(t *testing.T) {
 
 func TestUpdateString_NestedTableAndPreservesContent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	original := "# keep me\nmodel = \"m\"\n\n[speculate]\nenabled = true\n"
+	original := "# keep me\nmodel = \"m\"\n\n[review]\nenabled = true\n"
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}

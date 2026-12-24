@@ -37,7 +37,6 @@
             <li><a href="#verifiable-review" data-en="Verifiable review" data-zh="携证审查与可信验证"></a></li>
             <li><a href="#semantic-context" data-en="Semantic context" data-zh="任务感知语义内核"></a></li>
             <li><a href="#isolated-workspace" data-en="Workspace &amp; rewind" data-zh="隔离工作区与回滚"></a></li>
-            <li><a href="#speculate-search" data-en="Speculative search" data-zh="假设优先投机搜索"></a></li>
             <li><a href="#modes" data-en="Dual run modes" data-zh="双运行模式"></a></li>
             <li><a href="#providers" data-en="Multiple providers" data-zh="多 Provider"></a></li>
             <li><a href="#tools" data-en="Built-in tools" data-zh="内置工具"></a></li>
@@ -77,49 +76,26 @@
       <ul>
         <li data-en="<strong>Structured Go verification</strong> — runs <code>go build</code> and uncached <code>go test -json -count=1</code>, parsing JSON events into a <code>TestLedger</code>. Zero-match patterns or missing expected tests are marked <code>INCONCLUSIVE</code>, never <code>PASS</code>. Level <code>thorough</code> adds <code>-race</code>."
             data-zh="<strong>结构化 Go 验证执行器</strong> —— 运行 <code>go build</code> 与禁缓存的 <code>go test -json -count=1</code>，解析 JSON 事件填充 <code>TestLedger</code>。0 匹配或缺少预期测试一律标记 <code>INCONCLUSIVE</code>，绝不误判为通过；<code>thorough</code> 级别会追加 <code>-race</code>。"></li>
-        <li data-en="<strong>Automatic staleness invalidation</strong> — every file edit through <code>edit</code>, <code>write</code>, or <code>semantic_edit</code> triggers <code>MutationService</code> listeners that immediately mark prior evidence <code>STALE</code> and block <code>/review apply</code> until re-verified."
-            data-zh="<strong>修改即自动失效</strong> —— 任何经由 <code>edit</code>、<code>write</code> 或 <code>semantic_edit</code> 的文件改动都会通过 <code>MutationService</code> 监听器立刻将旧证据标为 <code>STALE</code>，并阻止 <code>/review apply</code> 合入，直到重新验证。"></li>
+        <li data-en="<strong>Automatic staleness invalidation</strong> — every file edit through <code>edit</code>, <code>write</code>, or <code>semantic_edit</code> triggers <code>MutationService</code> listeners that immediately mark prior evidence <code>STALE</code> and require re-verification before applying patches."
+            data-zh="<strong>修改即自动失效</strong> —— 任何经由 <code>edit</code>、<code>write</code> 或 <code>semantic_edit</code> 的文件改动都会通过 <code>MutationService</code> 监听器立刻将旧证据标为 <code>STALE</code>，并要求在合入补丁前重新验证。"></li>
         <li data-en="<strong>Deterministic AST risk flags</strong> — detects weakened tests (deleted <code>Test*</code>, fewer assertions, new <code>t.Skip</code>, dropped <code>err != nil</code> checks), <code>//go:build</code> / <code>// +build</code> / <code>//go:embed</code> directive edits (never folded as plain comments), exported API changes, and concurrency edits without passing <code>-race</code>."
             data-zh="<strong>确定性 AST 风险扫描</strong> —— 自动检测测试削弱（删除 <code>Test*</code>、减少断言、新增 <code>t.Skip</code>、删除 <code>err != nil</code> 检查）、<code>//go:build</code> / <code>// +build</code> / <code>//go:embed</code> 编译与嵌入指令改动（绝不当普通注释折叠）、导出 API 变更，以及未跑 <code>-race</code> 的并发代码改动。"></li>
       </ul>
-      <table>
-        <thead><tr>
-          <th data-en="Command" data-zh="命令"></th>
-          <th data-en="Usage" data-zh="用途"></th>
-        </tr></thead>
-        <tbody>
-          <tr><td><code>/review run [pkg...]</code></td><td data-en="Run build + uncached structured Go tests (and <code>-race</code> on <code>thorough</code>) and build a fresh Bundle" data-zh="执行构建 + 无缓存结构化 Go 测试（<code>thorough</code> 追加 <code>-race</code>）并生成最新 Bundle"></td></tr>
-          <tr><td><code>/review</code> / <code>/review status</code></td><td data-en="Inspect the criterion table, snapshot consistency, STALE warnings, and AST risk flags" data-zh="查看验收条件对账单、证据版本一致性、<code>STALE</code> 警告与 AST 风险标记"></td></tr>
-          <tr><td><code>/review json</code></td><td data-en="Print the full Bundle as indented JSON for CI or tooling" data-zh="以 JSON 输出完整 Bundle，便于 CI 或外部工具消费"></td></tr>
-          <tr><td><code>/review apply</code></td><td data-en="Conflict-preflight and apply the verified candidate patch with a recovery journal (refuses stale or failing bundles)" data-zh="校验全部必需项通过且证据一致后，先做冲突预检再用恢复日志合入候选补丁"></td></tr>
-          <tr><td><code>/review comment &lt;note&gt;</code></td><td data-en="Package feedback with the current snapshot and risk flags and submit it back to the agent loop for targeted rework" data-zh="把批注连同当前快照和风险标记回流主循环，触发定向返工"></td></tr>
-        </tbody>
-      </table>
       <div class="copy-wrap">
         <pre><code># 临时开启，或在 config.toml 中设置 [review] enabled = true
 pigo --review --review-level=standard
 
-# 交互会话内运行验收与查看对账单
-&gt; /review run ./...
-任务：sample-repo
-候选快照：snap-57fa04180684（基线：base-b2126777dd25，证据版本一致）
-补丁摘要：patch-96137f074176d740
+# 每次修改 Go 代码准备结束时自动运行（零斜杠命令）：
+#   ✓ Verified: go build &amp; go test PASS (1 pkg)
+# 若构建/测试失败或检测到删断言/加 t.Skip，自动打回给 Agent 修复（最多 2 轮）
 
-验收条件                                     状态
-────────────────────────────────────────────────────────
-go build ./...                            PASS
-go test -json -count=1 ./...              PASS
-
-# 若验证后又修改了代码，再次查看会立即提示 STALE
-&gt; /review
-&gt; /review comment 把锁粒度缩小到文件级</code></pre>
+# 运行核心验证与评测测试套件
+go test -v ./internal/review/... ./internal/verification/... ./internal/eval/...</code></pre>
         <button class="copy-btn" data-copy='pigo --review --review-level=standard
-/review run ./...
-/review
-/review comment 把锁粒度缩小到文件级'>Copy</button>
+go test -v ./internal/review/... ./internal/verification/... ./internal/eval/...'>Copy</button>
       </div>
-      <div class="note" data-en="<strong>Native runtime, not a skill:</strong> all four v2 capabilities are compiled into pigo's Go engine and default to <strong>off</strong> for zero overhead. When <code>review.enabled = false</code>, <code>/review</code> is not registered so any user prompt template named <code>review.md</code> stays untouched."
-           data-zh="<strong>原生内核能力，而非 skill：</strong>这四个功能直接编译在 pigo 的 Go 引擎里，默认全部<strong>关闭</strong>以保证零开销。关闭时不会注册 <code>/review</code>，避免遮蔽你自定义的 <code>review.md</code> 提示词模板。"></div>
+      <div class="note" data-en="<strong>Automatic delivery gate, not a slash command:</strong> all three kept v2 capabilities (<code>[semantic]</code>, <code>[review]</code>, <code>[workspace]</code>) are compiled into pigo's Go engine and default to <strong>off</strong> for zero overhead. When <code>[review] enabled = true</code>, the runtime silently verifies modified Go packages before a run finishes (read-only turns and doc-only edits are skipped with zero cost)."
+           data-zh="<strong>自动静默门禁，无需手敲命令：</strong>保留的三项原生能力（<code>[semantic]</code>、<code>[review]</code>、<code>[workspace]</code>）默认全部<strong>关闭</strong>以保证零开销。开启 <code>[review] enabled = true</code> 后，只要本轮修改了 Go 代码，pigo 就会在结束前自动执行构建、禁缓存测试与 AST 测试削弱扫描（纯问答或改文档零开销跳过）。"></div>
 
       <h2 id="semantic-context" data-en="Task-aware semantic context ([semantic])" data-zh="任务感知语义内核（[semantic]）"></h2>
       <p data-en="Instead of dumping whole files or relying on blind grep, enabling <code>[semantic]</code> registers four native Go tools directly into the agent's toolset. Analysis explicitly separates <strong>L0</strong> (<code>go/parser</code> outlines, always available) from <strong>L1</strong> (<code>go/types</code> package references with explicit uncertainty tracking), plus an optional single-workspace <strong>gopls</strong> client speaking LSP 3.17 <code>Content-Length</code> header framing."
@@ -179,33 +155,6 @@ pigo --workspace=worktree --review
 /rewind 1
 /rewind 1 --force'>Copy</button>
       </div>
-
-      <h2 id="speculate-search" data-en="Hypothesis-first speculative search ([speculate])" data-zh="假设优先投机搜索（[speculate]）"></h2>
-      <p data-en="Instead of blindly spawning duplicate workers that share the same mistake, <code>internal/speculate</code> tests competing root-cause hypotheses with low-cost <strong>falsification probes</strong> first, shares verified facts on a common <code>FactBoard</code>, spawns up to <code>max_branches</code> (default 2) isolated worktrees only for surviving hypotheses, and evaluates frozen candidates against a single frozen <code>ValidationPlan</code> &mdash; never ranking by test count or AST size."
-         data-zh="<code>internal/speculate</code> 不再盲目启动多个同质 Worker 重复踩坑，而是先用低成本<strong>证伪探针</strong>筛查竞争根因假设、通过 <code>FactBoard</code> 共享已验证事实、仅为幸存假设派生最多 <code>max_branches</code>（默认 2）个隔离 worktree，最后在同一份冻结的 <code>ValidationPlan</code> 上由独立验证器裁决（绝不按测试数量或 AST 改动行数排名）。"></p>
-      <ul>
-        <li data-en="<strong>Reserved verification budget</strong> — <code>BudgetTracker</code> enforces token, cost, wall-time, tool-call, and parallelism caps while reserving a configurable slice (default 20%) exclusively for independent verification."
-            data-zh="<strong>预留验证预算</strong> —— <code>BudgetTracker</code> 统一限制 Token、费用、时长、工具调用与并发数，并默认预留 20% 预算专供独立验证，防止分支耗尽资源后无预算验收。"></li>
-        <li data-en="<strong>No auto-overwrite</strong> — losing branches are destroyed immediately (killing their background jobs); the winning <code>PatchSet</code> is returned for explicit approval via <code>/review apply</code>."
-            data-zh="<strong>绝不自动覆写</strong> —— 淘汰分支立刻销毁并回收后台进程；胜出补丁仅返回给用户确认，需显式通过 <code>/review apply</code> 合入。"></li>
-        <li data-en="<strong>Automatic worktree promotion</strong> — enabling <code>speculate.enabled</code> or <code>review.enabled</code> via TUI <code>/config</code> automatically persists <code>workspace.mode = &quot;worktree&quot;</code>; omitting <code>workspace.mode</code> with <code>speculate</code> also auto-promotes to <code>worktree</code>. Only an explicit <code>workspace.mode = &quot;direct&quot;</code> conflicts (exit code 2; <code>pigo doctor --fix</code> repairs it)."
-            data-zh="<strong>自动联动开启 worktree</strong> —— 在 TUI <code>/config</code> 开启 <code>speculate.enabled</code> 或 <code>review.enabled</code> 时会自动写入 <code>workspace.mode = &quot;worktree&quot;</code>；省略 <code>workspace.mode</code> 仅开启 <code>speculate</code> 也会自动升级为 <code>worktree</code>。仅显式设为 <code>workspace.mode = &quot;direct&quot;</code> 时才会报冲突（退出码 2；可用 <code>pigo doctor --fix</code> 自动修复）。"></li>
-      </ul>
-      <div class="copy-wrap">
-        <pre><code># 必须同时指定 --workspace=worktree
-pigo --workspace=worktree --speculate --max-branches=2 --review
-
-# 交互式命令（仅在启用 speculate 时出现在 / 与 /help 中）
-&gt; /speculate status
-&gt; /speculate &lt;goal&gt;
-
-# 运行内置评测套件（4 个真实 Go+Git 仓库场景，输出一级指标）
-go test -v ./internal/eval/...</code></pre>
-        <button class="copy-btn" data-copy='pigo --workspace=worktree --speculate --max-branches=2 --review
-go test -v ./internal/eval/...'>Copy</button>
-      </div>
-      <div class="note" data-en="<strong>Current status:</strong> the core coordinator, budget tracker, fact board, worktree isolation, independent verifier, and cleanup lifecycle are fully implemented and tested in <code>internal/speculate</code>. In the interactive REPL/TUI, <code>/speculate &lt;goal&gt;</code> prepares the frozen baseline and awaits a live model-backed <code>SpeculateRunner</code> callback to dispatch LLM workers automatically."
-           data-zh="<strong>当前状态说明：</strong><code>internal/speculate</code> 的核心调度器、预算预留、事实共享板、worktree 隔离、独立验证与后台进程回收已全部实现并通过竞态测试。交互式 REPL/TUI 中的 <code>/speculate &lt;goal&gt;</code> 目前已完成冻结基线准备与状态展示，自动派发真实 LLM Worker 需接入 <code>SpeculateRunner</code> 回调。"></div>
 
       <h2 id="modes" data-en="Dual run modes" data-zh="双运行模式"></h2>
       <p data-en="pigo runs the same engine two ways. <strong>Headless</strong> mode (<code>-p</code>) takes a single prompt, streams the answer, and exits — it reads piped stdin, so it slots into shell pipelines, git hooks, and CI jobs. <strong>TUI</strong> mode (no prompt) opens an interactive session for multi-step, conversational work where you refine, correct, and branch as you go."

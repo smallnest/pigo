@@ -360,9 +360,17 @@ func RegisterLiveCommands(reg *runtime.SlashRegistry, live *cli.LiveConfig, cred
 		Description: "list available slash commands",
 		Action: func(string) string {
 			color := ui.Enabled()
+			var builtins, others []runtime.SlashCommand
+			for _, c := range reg.List() {
+				if c.Source == runtime.SourceBuiltin {
+					builtins = append(builtins, c)
+				} else {
+					others = append(others, c)
+				}
+			}
 			var b strings.Builder
 			b.WriteString(ui.Colorize(color, ui.Bold, "available commands:"))
-			for _, c := range reg.List() {
+			for _, c := range append(builtins, others...) {
 				b.WriteString("\n  ")
 				b.WriteString(ui.Colorize(color, ui.Cyan, "/"+c.Name))
 				rest := ""
@@ -402,6 +410,8 @@ func RegisterLiveCommands(reg *runtime.SlashRegistry, live *cli.LiveConfig, cred
 		{"session", "show session stats: messages, tokens, model, compactions"},
 		{"recap", "generate a one-line recap of the current session on demand"},
 		{"status", "show session status: runtime config, context, telemetry, credentials, environment"},
+		{"memory", "inspect persistent memory and context status"},
+		{"rebuild", "rebuild context from the latest checkpoint + memory recall"},
 		{"btw", "ask a quick side question without touching the main conversation: /btw <question> (bare /btw reopens the last one)"},
 		{"remote-control", "mirror this session to a phone/browser on your LAN: /remote-control [stop|status]"},
 	} {

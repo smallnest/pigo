@@ -24,6 +24,7 @@ import (
 	"github.com/smallnest/pigo/internal/memory"
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/provider"
+	"github.com/smallnest/pigo/internal/review"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/semantic"
 	"github.com/smallnest/pigo/internal/swarm"
@@ -79,11 +80,12 @@ type Env struct {
 	Resolver *swarm.LLMResolver
 
 	// Optional v2 subsystem handles (all nil when disabled for zero overhead).
-	Features  config.ResolvedFeatures
-	Mutation  *agenttool.MutationService
-	Evidence  *verification.EvidenceStore
-	Semantic  *semantic.Manager
-	Workspace *workspace.Manager
+	Features     config.ResolvedFeatures
+	Mutation     *agenttool.MutationService
+	Evidence     *verification.EvidenceStore
+	DeliveryGate *review.DeliveryGate
+	Semantic     *semantic.Manager
+	Workspace    *workspace.Manager
 }
 
 // CloseFeatures releases optional v2 subsystem resources (stopping any lazily
@@ -131,7 +133,7 @@ func SetupEnvHermetic(model, baseURL, protocol, providerName, apiKey string, noT
 }
 
 func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, noSkills bool, systemPrompt string, appendSystemPrompt []string, memEnabled bool, policy ToolPolicy, workingDir string, discoverPlugins bool, features config.ResolvedFeatures) (Env, error) {
-	if features.WorkspaceMode == "" && features.ReviewLevel == "" && features.MaxBranches == 0 {
+	if features.WorkspaceMode == "" && features.ReviewLevel == "" {
 		features = config.DefaultResolvedFeatures()
 	}
 	if err := features.Validate(); err != nil {
@@ -153,10 +155,11 @@ func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, no
 
 	// Wire optional v2 subsystems strictly when enabled (zero overhead when off).
 	var (
-		mutator  *agenttool.MutationService
-		evStore  *verification.EvidenceStore
-		semMgr   *semantic.Manager
-		wsMgr    *workspace.Manager
+		mutator *agenttool.MutationService
+		evStore *verification.EvidenceStore
+		gate    *review.DeliveryGate
+		semMgr  *semantic.Manager
+		wsMgr   *workspace.Manager
 	)
 	if !noTools && (features.ReviewEnabled || features.SemanticEnabled || features.WorkspaceMode == config.WorkspaceModeWorktree) {
 		snap := SnapshotRecorderFromTools(tools)
@@ -172,9 +175,16 @@ func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, no
 	}
 	if !noTools && features.ReviewEnabled {
 		evStore = verification.NewEvidenceStore()
+		gate = review.NewDeliveryGate(review.GateConfig{
+			Cwd:      cwd,
+			Level:    features.ReviewLevel,
+			Evidence: evStore,
+		})
+		gate.BeginRun(context.Background())
 		if mutator != nil {
-			mutator.OnMutate(func(agenttool.MutationEvent) {
+			mutator.OnMutate(func(ev agenttool.MutationEvent) {
 				evStore.InvalidateAll()
+				gate.RecordMutation(ev)
 			})
 		}
 	}
@@ -339,6 +349,7 @@ func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, no
 		Features:     features,
 		Mutation:     mutator,
 		Evidence:     evStore,
+		DeliveryGate: gate,
 		Semantic:     semMgr,
 		Workspace:    wsMgr,
 	}, nil

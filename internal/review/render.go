@@ -8,8 +8,8 @@ import (
 	"github.com/smallnest/pigo/internal/verification"
 )
 
-// RenderText renders the v2 §2.4 decision-oriented review view showing each
-// acceptance criterion, evidence freshness, risk flags, and speculation summary.
+// RenderText renders the decision-oriented review bundle showing each
+// acceptance criterion, evidence freshness, and deterministic risk flags.
 func RenderText(b *Bundle) string {
 	if b == nil {
 		return "no review bundle available\n"
@@ -43,27 +43,6 @@ func RenderText(b *Bundle) string {
 		}
 	}
 
-	if b.Speculation != nil && len(b.Speculation.Branches) > 0 {
-		out.WriteString("\n投机分支对比\n")
-		for _, br := range b.Speculation.Branches {
-			tag := ""
-			if br.ID == b.Speculation.WinnerID {
-				tag = " [WINNER]"
-			}
-			extra := br.Eliminated
-			if extra == "" {
-				extra = br.ProbeNote
-			}
-			if extra != "" {
-				extra = " — " + extra
-			}
-			fmt.Fprintf(&out, "- %s%s: %s (%s)%s\n", br.ID, tag, br.Hypothesis, br.Status, extra)
-		}
-		if b.Speculation.BudgetSummary != "" {
-			fmt.Fprintf(&out, "  预算：%s\n", b.Speculation.BudgetSummary)
-		}
-	}
-
 	out.WriteString("\n风险与说明\n")
 	if len(b.RiskFlags) == 0 {
 		out.WriteString("  - 未发现高危 AST、测试削弱或编译指令变更\n")
@@ -76,11 +55,10 @@ func RenderText(b *Bundle) string {
 		fmt.Fprintf(&out, "  - 剩余风险：%s\n", rr)
 	}
 	if b.ReadyToApply {
-		out.WriteString("  - 建议：必需验收项均已通过且版本一致，可执行 /review apply 合入\n")
+		out.WriteString("  - 建议：必需验收项均已通过且版本一致，可以合入\n")
 	} else {
 		out.WriteString("  - 建议：存在未通过、未运行或过期项，请先修复或补充验证\n")
 	}
-	out.WriteString("  - 操作：/review run [pkg...] 重新验证 | /review apply 应用补丁 | /review comment <批注> 定向返工 | /review json\n")
 	return out.String()
 }
 

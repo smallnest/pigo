@@ -23,7 +23,6 @@ import (
 
 	"github.com/smallnest/pigo/internal/cli"
 	"github.com/smallnest/pigo/internal/cli/prompts"
-	"github.com/smallnest/pigo/internal/cli/reviewcmd"
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
@@ -67,7 +66,6 @@ func newSlashRegistry(opts Options, live *cli.LiveConfig) *runtime.SlashRegistry
 		Action:       func(string) string { return "" },
 	})
 	swarm.RegisterCommand(reg, run.SwarmFromTools(opts.Tools))
-	reviewcmd.RegisterCommands(reg, opts.Review)
 	reg.AddBuiltin(runtime.SlashCommand{
 		Name:         "config",
 		ArgumentHint: "[key] [on|off]",
@@ -123,15 +121,21 @@ func (mn *slashMenu) refreshFiltered(buffer string, reg *runtime.SlashRegistry, 
 		mn.close()
 		return
 	}
-	var out []runtime.SlashCommand
+	var builtins, others []runtime.SlashCommand
 	for _, c := range reg.List() {
 		if allow != nil && !allow(c) {
 			continue
 		}
-		if strings.HasPrefix(c.Name, token) {
-			out = append(out, c)
+		if !strings.HasPrefix(c.Name, token) {
+			continue
+		}
+		if c.Source == runtime.SourceBuiltin {
+			builtins = append(builtins, c)
+		} else {
+			others = append(others, c)
 		}
 	}
+	out := append(builtins, others...)
 	mn.filtered = out
 	mn.active = len(out) > 0
 	if mn.selected >= len(out) || mn.selected < 0 {

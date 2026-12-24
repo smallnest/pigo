@@ -11,14 +11,12 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/agenttool"
 	"github.com/smallnest/pigo/internal/cli"
 	"github.com/smallnest/pigo/internal/cli/goal"
 	"github.com/smallnest/pigo/internal/cli/memstatus"
-	"github.com/smallnest/pigo/internal/cli/reviewcmd"
 	"github.com/smallnest/pigo/internal/cli/status"
 	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/clipboard"
@@ -173,15 +171,9 @@ type Model struct {
 	// expanded state and re-flows the transcript.
 	lastToolCard *toolCard
 
-	// draggingScrollbar is set while the left mouse button is held after pressing
-	// on the transcript scrollbar column, so subsequent motion events drag the
-	// thumb (and scroll the viewport) until the button is released.
-	draggingScrollbar bool
-
-	// sel is the current mouse text selection over the rendered shell (screen
-	// cells). A left-press off the scrollbar starts it, drag extends it, and it
-	// persists after release so Ctrl+C can copy the highlighted text.
-	sel selection
+	// pendingClearScreen requests a primary-screen clear before flushing the next
+	// session's banner and history after /clear, /resume, or /branch.
+	pendingClearScreen bool
 
 	// spinner is the animated "working" indicator (verb + elapsed/token/effort
 	// stats) shown on the row above the input while a run is in flight.
@@ -324,12 +316,71 @@ func (m Model) Init() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Update implements tea.Model. It tracks the terminal size, drives the minimal
-// input line, starts runs on submit, and pumps bridged run events into the
-// transcript and status bar. It quits on the standard exit keys (Ctrl+C /
-// Ctrl+D).
+// modalActive reports whether a full-screen interactive modal is currently open
+// (those temporarily switch to AltScreen while inline mode is the default).
+func (m Model) modalActive() bool {
+	return m.picker.active || m.configPicker.active || m.swarmBoard.active
+}
+
+func batchCmds(a, b tea.Cmd) tea.Cmd {
+	switch {
+	case a == nil:
+		return b
+	case b == nil:
+		return a
+	default:
+		return tea.Batch(a, b)
+	}
+}
+
+func (m *Model) flushScrollbackCmd() tea.Cmd {
+	var seq []tea.Cmd
+	if m.pendingClearScreen {
+		m.pendingClearScreen = false
+		seq = append(seq, func() tea.Msg { return tea.ClearScreen() })
+	}
+	if chunk := m.transcript.drainCommitted(); chunk != "" {
+		seq = append(seq, tea.Println(chunk))
+	}
+	switch len(seq) {
+	case 0:
+		return nil
+	case 1:
+		return seq[0]
+	default:
+		return tea.Sequence(seq...)
+	}
+}
+
+// Update implements tea.Model. It delegates message handling to update and, in
+// inline mode, flushes newly finalized transcript blocks into native terminal
+// scrollback via tea.Println.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	wasModal := m.modalActive()
+	next, cmd := m.update(msg)
+	nm, ok := next.(Model)
+	if !ok || nm.quitting || nm.width <= 0 || nm.modalActive() {
+		return next, cmd
+	}
+	if wasModal && (nm.transcript.hasCommitted() || nm.pendingClearScreen) {
+		deferCmd := tea.Tick(35*time.Millisecond, func(time.Time) tea.Msg {
+			return flushScrollbackMsg{}
+		})
+		return nm, batchCmds(cmd, deferCmd)
+	}
+	return nm, batchCmds(nm.flushScrollbackCmd(), cmd)
+}
+
+func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case flushScrollbackMsg:
+		return m, nil
+
+	case gateNoticeMsg:
+		m.transcript.addSystem(msg.text)
+		m.relayout()
+		return m, m.pumpNext()
+
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
@@ -415,71 +466,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.btw.applyDone(msg)
 		m.relayout()
-		return m, nil
-
-	case tea.MouseWheelMsg:
-		// When the /btw bottom overlay is open and the wheel scrolls over it,
-		// scroll the overlay body instead of the main transcript.
-		if m.btw.active && msg.Y >= m.transcript.viewportHeight() {
-			switch msg.Button {
-			case tea.MouseWheelUp:
-				m.btw.scrollBy(-3, m.theme, m.width, m.btwMaxHeight())
-			case tea.MouseWheelDown:
-				m.btw.scrollBy(3, m.theme, m.width, m.btwMaxHeight())
-			}
-			return m, nil
-		}
-		// Mouse-wheel scrolling reaches the transcript viewport whether idle or
-		// running, so history stays scrollable with the wheel — not just PgUp/PgDn.
-		// The viewport (MouseWheelEnabled by default) turns the wheel event into a
-		// scroll; enabling MouseModeCellMotion in View is what makes the terminal
-		// deliver these events under the alt-screen at all.
-		cmd := m.transcript.update(msg)
-		m.sel = selection{}
-		return m, cmd
-
-	case tea.MouseClickMsg:
-		// A left press on the scrollbar column grabs the thumb (jump + drag). A left
-		// press anywhere else begins a text selection at that cell, replacing any
-		// prior one; a bare click (no drag) leaves it empty so it clears the old
-		// highlight without starting a copyable range.
-		if msg.Button == tea.MouseLeft {
-			if m.onScrollbar(msg.X, msg.Y) {
-				m.draggingScrollbar = true
-				m.transcript.scrollToRow(msg.Y)
-				return m, nil
-			}
-			m.sel = selection{active: true, anchor: point{msg.X, msg.Y}, cursor: point{msg.X, msg.Y}}
-			return m, nil
-		}
-		return m, nil
-
-	case tea.MouseMotionMsg:
-		// While the thumb is grabbed, vertical motion drags it regardless of the
-		// cursor's column. Otherwise, motion after a left press extends the text
-		// selection to the current cell.
-		if m.draggingScrollbar {
-			m.transcript.scrollToRow(msg.Y)
-			return m, nil
-		}
-		if m.sel.active {
-			m.sel.cursor = point{msg.X, msg.Y}
-		}
-		return m, nil
-
-	case tea.MouseReleaseMsg:
-		wasDragging := m.draggingScrollbar
-		m.draggingScrollbar = false
-		if !wasDragging && m.sel.active && msg.Button == tea.MouseLeft {
-			m.sel.cursor = point{msg.X, msg.Y}
-			if m.sel.anchor == m.sel.cursor {
-				m.transcript.toggleAtRow(m.sel.anchor.y)
-				return m, nil
-			}
-			if text := m.selectedText(); text != "" {
-				return m, tea.SetClipboard(text)
-			}
-		}
 		return m, nil
 
 	case tea.PasteMsg:
@@ -785,6 +771,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			summary += " · done " + time.Now().Format("3:04 PM")
 			m.transcript.addSystem(summary)
 		}
+		if m.session != nil && m.session.gate != nil && !m.runInterrupted {
+			if gateSummary := m.session.gate.LastSummary(); gateSummary != "" {
+				m.transcript.addSystem(gateSummary)
+			}
+		}
 		if m.goalRunning {
 			m.goalRunning = false
 			if m.session != nil && m.session.goal != nil {
@@ -934,33 +925,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	switch msg.String() {
 	case "ctrl+c":
-		// Ctrl+C copies the current mouse selection when there is one (over OSC52),
-		// clearing it afterward; with no selection it keeps its interrupt-or-quit
-		// role. Copying works even mid-run, so grabbing streamed output never
-		// interrupts the run.
-		if !m.sel.empty() {
-			text := m.selectedText()
-			m.sel = selection{}
-			if text != "" {
-				return m, tea.SetClipboard(text)
-			}
-			return m, nil
-		}
 		return m.interruptOrQuit()
 	case "super+c":
-		// Cmd+C on macOS is the platform-standard copy: copy the mouse selection
-		// when there is one (clearing it), else the whole input buffer. Unlike
-		// Ctrl+C it never interrupts/quits — Cmd+C means "copy" on macOS. Most
-		// terminals intercept Cmd+C for their own native copy and never deliver it
-		// here; this branch serves terminals that forward the Super modifier.
-		if !m.sel.empty() {
-			text := m.selectedText()
-			m.sel = selection{}
-			if text != "" {
-				return m, tea.SetClipboard(text)
-			}
-			return m, nil
-		}
+		// Cmd+C on macOS copies the composer buffer when non-empty; terminal text
+		// selection is handled natively in inline mode.
 		if v := m.input.Value(); v != "" {
 			return m, tea.SetClipboard(v)
 		}
@@ -988,14 +956,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m.submitWhileRunning()
 	case "pgup", "pgdown":
-		// Page scrolling reaches the transcript viewport whether idle or running,
-		// so history stays readable while a run streams. Scrolling shifts the
-		// content under a screen-anchored selection, so drop the selection to avoid
-		// a stale highlight. Line-oriented keys (up / down / home / end) belong to
-		// the multi-line editor and are delegated below.
-		m.sel = selection{}
-		cmd := m.transcript.update(msg)
-		return m, cmd
+		// In inline mode, scrolling through history is handled natively by the
+		// terminal emulator's scrollback buffer.
+		return m, nil
 	case "ctrl+v":
 		// Explicit paste key: first try to pull an image off the clipboard (Claude
 		// Code-style image paste); the reply arrives as clipboardImageMsg and, when
@@ -1205,30 +1168,6 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	}
 	if line == "/dream" || strings.HasPrefix(line, "/dream ") {
 		return m.runDreamCommand(line)
-	}
-	if m.opts.Review != nil && m.opts.Review.Features.ReviewEnabled && (line == "/review" || strings.HasPrefix(line, "/review ")) {
-		m.transcript.addUser(line)
-		m.input.Clear()
-		m.menu.close()
-		msg, rework := reviewcmd.RunReview(context.Background(), m.opts.Review, line)
-		m.transcript.addSystem(strings.TrimRight(msg, "\n"))
-		m.relayout()
-		if rework != "" && m.startRunFn != nil {
-			m.running = true
-			ch, cmd := m.startRunFn(rework)
-			m.runCh = ch
-			return m, cmd
-		}
-		return m, nil
-	}
-	if m.opts.Review != nil && m.opts.Review.Features.SpeculateEnabled && (line == "/speculate" || strings.HasPrefix(line, "/speculate ")) {
-		m.transcript.addUser(line)
-		m.input.Clear()
-		m.menu.close()
-		msg := reviewcmd.RunSpeculate(context.Background(), m.opts.Review, line)
-		m.transcript.addSystem(strings.TrimRight(msg, "\n"))
-		m.relayout()
-		return m, nil
 	}
 	// /status is intercepted before registry resolution (like /memory): it prints
 	// the shared runtime/context/project/credentials/telemetry report, which reads
@@ -1444,13 +1383,6 @@ func (m Model) handleBtwPanelKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.btw.scrollBy(5, m.theme, m.width, m.btwMaxHeight())
 		return m, nil
 	case "ctrl+c":
-		if !m.sel.empty() {
-			text := m.selectedText()
-			m.sel = selection{}
-			if text != "" {
-				return m, tea.SetClipboard(text)
-			}
-		}
 		return m, nil
 	default:
 		return m, nil
@@ -1879,30 +1811,27 @@ func (m Model) pumpNext() tea.Cmd {
 	return nil
 }
 
-// View implements tea.Model. It renders the shell on the alt-screen: the
-// scrolling transcript filling the top rows, then the autocomplete popup (when
-// open) and the multi-line input editor, and finally the persistent status bar
-// (#386) on the very bottom row — below the input, per the layout fix. Setting
-// AltScreen on the returned View is how Bubble Tea v2 enters/leaves the alternate
-// screen buffer, so the user's scrollback is restored on quit.
+// View implements tea.Model. By default it renders in primary-screen (inline)
+// mode so committed transcript history lives in the terminal's native
+// scrollback with the terminal's native scrollbar, scrolling, and text
+// selection. Full-screen modals (/theme, /config, /swarm) temporarily switch to
+// AltScreen and restore inline mode on close.
 func (m Model) View() tea.View {
 	if m.quitting {
-		return tea.View{AltScreen: true}
+		return tea.View{}
 	}
-
-	content := m.applySelection(m.renderContent())
-
-	// MouseModeCellMotion enables click/release/wheel events. Without it the
-	// alt-screen swallows the wheel (no native scrollback), so history could only
-	// be reached via PgUp/PgDn; enabling it lets the wheel scroll the transcript
-	// and drives both scrollbar drag and mouse text selection.
-	return tea.View{Content: content, AltScreen: true, MouseMode: tea.MouseModeCellMotion, ReportFocus: true}
+	return tea.View{
+		Content:     m.renderContent(),
+		AltScreen:   m.modalActive(),
+		MouseMode:   tea.MouseModeNone,
+		ReportFocus: true,
+	}
 }
 
-// renderContent builds the full-screen shell string (transcript, autocomplete
-// popup, input editor, status bar) without any selection overlay. View wraps it
-// with applySelection for display, and selectedText reuses it to extract the
-// copied text from the exact rows the user sees.
+// renderContent builds the compact inline bottom region (unflushed live
+// transcript tail, optional running spinner/subagents, /btw overlay or
+// autocomplete menu + composer, and persistent status bar) or the active
+// full-screen modal content.
 func (m Model) renderContent() string {
 	if m.picker.active {
 		return m.renderThemePickerContent()
@@ -1923,141 +1852,69 @@ func (m Model) renderContent() string {
 	}
 
 	status := m.renderStatusLine(width)
+	statusH := m.statusLineHeight()
 
-	// The input editor renders its own prompt column and cursor across as many
-	// rows as the buffer currently spans (up to maxInputRows).
-	input := m.input.View()
-
-	// Fallback transcript rows before the first size message; once sized the
-	// viewport is pre-sized by relayout and pads its own content.
-	var btwView string
-	btwH := 0
+	var bottom string
 	if m.btw.active {
-		btwView, btwH, _, _ = m.btw.layout(m.theme, width, m.btwMaxHeightFor(width, height))
-	}
-	bottomH := 1
-	if m.btw.active {
-		bottomH = btwH
-	}
-	rows := height - bottomH - m.statusLineHeight()
-	if rows < 0 {
-		rows = 0
-	}
-	sized := m.width > 0 && m.height > 0
-
-	var b strings.Builder
-	if sized {
-		// The viewport pads its content to exactly the rows relayout reserved.
-		b.WriteString(m.transcript.view())
-		b.WriteByte('\n')
+		bottom, _, _, _ = m.btw.layout(m.theme, width, m.btwMaxHeightFor(width, height))
 	} else {
-		for i := 0; i < rows; i++ {
-			b.WriteByte('\n')
+		var bb strings.Builder
+		if menu := m.menu.view(width); menu != "" {
+			bb.WriteString(menu)
+			bb.WriteByte('\n')
 		}
+		bb.WriteString(m.input.View())
+		bottom = bb.String()
 	}
-	// The working spinner sits on its own row just above the input while a run is
-	// in flight (relayout reserves the row so the transcript shrinks to fit). The
-	// sub-agent status panel, when any `task` sub-agents are live, renders on the
-	// rows just ABOVE the spinner: one line each, elapsed refreshed every tick.
+	bottomH := strings.Count(bottom, "\n") + 1
+
+	var runningBlock string
+	runningH := 0
 	if m.running {
-		// Leave one blank row between the transcript and the working area so the
-		// spinner line does not butt up against the last transcript row.
-		b.WriteByte('\n')
+		var rb strings.Builder
+		rb.WriteByte('\n')
 		if panel := m.subagents.view(m.theme, width, time.Now()); panel != "" {
-			b.WriteString(panel)
-			b.WriteByte('\n')
+			rb.WriteString(panel)
+			rb.WriteByte('\n')
 		}
 		if line := m.spinner.view(width); line != "" {
-			b.WriteString(line)
+			rb.WriteString(line)
+			rb.WriteByte('\n')
+		}
+		rb.WriteByte('\n')
+		runningBlock = rb.String()
+		runningH = strings.Count(runningBlock, "\n")
+	}
+
+	maxLive := height - statusH - bottomH - runningH
+	if maxLive > 0 && !m.running && maxLive > 1 {
+		maxLive-- // reserve one blank separator line above bottom chrome
+	}
+	live := ""
+	if maxLive > 0 {
+		live = m.transcript.liveView(maxLive)
+	}
+
+	var b strings.Builder
+	if live != "" {
+		b.WriteString(live)
+		b.WriteByte('\n')
+		if !m.running {
 			b.WriteByte('\n')
 		}
-		// Keep the working area separated from the composer below as well.
-		b.WriteByte('\n')
 	}
-	if m.btw.active {
-		b.WriteString(btwView)
-		b.WriteByte('\n')
-	} else {
-		// The autocomplete popup, when open, renders just above the input line as an
-		// overlay (it contributes no rows while idle, so the empty-shell layout is
-		// unchanged).
-		if menu := m.menu.view(width); menu != "" {
-			b.WriteString(menu)
-			b.WriteByte('\n')
-		}
-		b.WriteString(input)
-		b.WriteByte('\n')
+	if runningBlock != "" {
+		b.WriteString(runningBlock)
 	}
-	// The status bar is the final line, pinned to the very bottom of the shell
-	// below the input editor.
+	b.WriteString(bottom)
+	b.WriteByte('\n')
 	b.WriteString(status)
 	return b.String()
 }
 
-// applySelection overlays the mouse selection highlight onto the rendered
-// content, inverting the selected cells like a terminal's own selection. Only
-// rows the selection intersects are rewritten (as plain text with the span
-// inverted); untouched rows keep their original coloring. It is a no-op when the
-// selection is empty.
-func (m Model) applySelection(content string) string {
-	if m.sel.empty() {
-		return content
-	}
-	start, end := m.sel.ordered()
-	hi := lipgloss.NewStyle().Reverse(true)
-	rows := strings.Split(content, "\n")
-	for y := start.y; y <= end.y && y < len(rows); y++ {
-		if y < 0 {
-			continue
-		}
-		c0, c1, ok := rowRange(start, end, y)
-		if !ok {
-			continue
-		}
-		rows[y], _ = selectRow(rows[y], c0, c1, hi)
-	}
-	return strings.Join(rows, "\n")
-}
-
-// selectedText extracts the plain text under the current selection from the rows
-// the user sees, joining rows with newlines and trimming each row's trailing
-// padding so copied text has no ragged whitespace tail. It returns "" when the
-// selection is empty.
-func (m Model) selectedText() string {
-	if m.sel.empty() {
-		return ""
-	}
-	start, end := m.sel.ordered()
-	rows := strings.Split(m.renderContent(), "\n")
-	var b strings.Builder
-	wrote := false
-	for y := start.y; y <= end.y && y < len(rows); y++ {
-		if y < 0 {
-			continue
-		}
-		c0, c1, ok := rowRange(start, end, y)
-		if !ok {
-			continue
-		}
-		_, text := selectRow(rows[y], c0, c1, lipgloss.Style{})
-		if wrote {
-			b.WriteByte('\n')
-		}
-		b.WriteString(strings.TrimRight(text, " "))
-		wrote = true
-	}
-	return b.String()
-}
-
-// relayout re-sizes the transcript to the rows left after reserving the status
-// bar (one or more rows for an external multiline statusline), the current input
-// editor height, and any open autocomplete popup.
-// It hands the transcript the full width; the transcript itself spends one column
-// on the scrollbar only while its content overflows (see transcript.reflow), so a
-// short conversation uses the whole width and shows no bar, while a scrolling one
-// reserves the gutter — and that decision re-runs on every streamed line, not just
-// on resize. It is called on every resize and after any edit that changes the
-// input height or menu row count.
+// relayout re-sizes the transcript width and available live-height budget after
+// reserving the status bar, composer/menu (or /btw overlay), and any running
+// spinner/sub-agent rows.
 func (m *Model) relayout() {
 	if m.width <= 0 || m.height <= 0 {
 		return
@@ -2080,20 +1937,6 @@ func (m *Model) relayout() {
 	}
 	m.transcript.setSize(m.width, rows)
 	m.input.SetWidth(m.width)
-}
-
-// onScrollbar reports whether the terminal cell (x, y) is the transcript's
-// scrollbar: the rightmost column (relayout reserves m.width-1 for content, so
-// the bar sits at column m.width-1) within the transcript's visible rows, which
-// start at the top of the screen (row 0). It gates click-to-drag so presses in
-// the body or on other chrome are left alone. When the content fits there is no
-// bar (relayout reclaims the column), so it always returns false.
-func (m Model) onScrollbar(x, y int) bool {
-	if m.width <= 0 || !m.transcript.overflowing() {
-		return false
-	}
-	h := m.transcript.viewportHeight()
-	return x == m.width-1 && y >= 0 && y < h
 }
 
 // transcriptHeight returns the fallback number of rows for the transcript before

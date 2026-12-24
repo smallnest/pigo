@@ -248,7 +248,6 @@ func killWorkerCmd(mgr *swarm.Manager, name string) tea.Cmd {
 func (m Model) runSwarmBoardCommand(_ string) (tea.Model, tea.Cmd) {
 	m.input.Clear()
 	m.menu.close()
-	m.sel = selection{}
 	mgr := run.SwarmFromTools(m.opts.Tools)
 	if mgr == nil {
 		m.transcript.addSystem("swarm unavailable: tools are disabled (--no-tools)")

@@ -322,68 +322,38 @@ func TestConfigShowToolCallsTogglesTranscriptVisibility(t *testing.T) {
 	}
 }
 
-func TestConfigEnableSpeculateAndReviewAutoEnablesWorktree(t *testing.T) {
-	// 1. Direct command /config speculate.enabled on promotes workspace.mode to worktree.
+func TestConfigToggleReviewAndSemanticSwitches(t *testing.T) {
 	m := NewModel(Options{})
 	m.configPath = filepath.Join(t.TempDir(), "config.toml")
-	next, _ := m.runSlash("/config speculate.enabled on")
+	next, _ := m.runSlash("/config review.enabled on")
 	m = next.(Model)
 	cfg, err := config.LoadFileConfig(m.configPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Speculate.IsEnabled() || cfg.Workspace.Mode != config.WorkspaceModeWorktree {
-		t.Fatalf("expected speculate=true and workspace.mode=worktree, got %+v / %+v", cfg.Speculate, cfg.Workspace)
-	}
-	if joined := strings.Join(blockTexts(m.transcript), "\n"); !strings.Contains(joined, `workspace.mode = "worktree"`) {
-		t.Fatalf("expected auto-worktree notice in transcript:\n%s", joined)
+	if !cfg.Review.IsEnabled() {
+		t.Fatalf("expected review=true, got %+v", cfg.Review)
 	}
 
-	// 2. Direct command /config review.enabled on also promotes direct -> worktree.
+	next, _ = m.runSlash("/config review.enabled off")
+	m = next.(Model)
+	cfg2, err := config.LoadFileConfig(m.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg2.Review.IsEnabled() {
+		t.Fatalf("expected review=false, got %+v", cfg2.Review)
+	}
+
+	// Verify speculate.enabled is no longer exposed in the picker.
 	m2 := NewModel(Options{})
 	m2.configPath = filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(m2.configPath, []byte("[workspace]\nmode = \"direct\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	next, _ = m2.runSlash("/config review.enabled on")
+	m2 = apply(t, m2, tea.WindowSizeMsg{Width: 100, Height: 30})
+	next, _ = m2.runSlash("/config")
 	m2 = next.(Model)
-	cfg2, err := config.LoadFileConfig(m2.configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !cfg2.Review.IsEnabled() || cfg2.Workspace.Mode != config.WorkspaceModeWorktree {
-		t.Fatalf("expected review=true and workspace.mode=worktree, got %+v / %+v", cfg2.Review, cfg2.Workspace)
-	}
-
-	// 3. Disabling leaves workspace.mode untouched.
-	next, _ = m2.runSlash("/config review.enabled off")
-	m2 = next.(Model)
-	cfg3, err := config.LoadFileConfig(m2.configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg3.Review.IsEnabled() || cfg3.Workspace.Mode != config.WorkspaceModeWorktree {
-		t.Fatalf("disabling review should keep workspace.mode=worktree, got %+v / %+v", cfg3.Review, cfg3.Workspace)
-	}
-
-	// 4. Interactive picker toggle also auto-enables worktree.
-	m3 := NewModel(Options{})
-	m3.configPath = filepath.Join(t.TempDir(), "config.toml")
-	m3 = apply(t, m3, tea.WindowSizeMsg{Width: 100, Height: 30})
-	next, _ = m3.runSlash("/config")
-	m3 = next.(Model)
-	for i, e := range m3.configPicker.entries {
+	for _, e := range m2.configPicker.entries {
 		if e.setting.Key == "speculate.enabled" {
-			m3.configPicker.selected = i
-			break
+			t.Fatal("speculate.enabled must not appear in config picker")
 		}
-	}
-	m3 = apply(t, m3, keyPress("space"))
-	cfg4, err := config.LoadFileConfig(m3.configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !cfg4.Speculate.IsEnabled() || cfg4.Workspace.Mode != config.WorkspaceModeWorktree {
-		t.Fatalf("picker toggle should enable worktree, got %+v / %+v", cfg4.Speculate, cfg4.Workspace)
 	}
 }

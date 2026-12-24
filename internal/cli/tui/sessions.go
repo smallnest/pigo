@@ -38,7 +38,7 @@ func (m Model) resetSessionView(history []agentcore.Message) Model {
 	m.toolCards = make(map[string]*toolCard)
 	m.lastToolCard = nil
 	m.subagents = subagentPanel{}
-	m.sel = selection{}
+	m.pendingClearScreen = true
 	m.recap.timerSeq++
 	m.recap.requestSeq++
 	m.recap.conversationRev++

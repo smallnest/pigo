@@ -218,8 +218,8 @@ func TestModelRendersMultilineExternalStatusLine(t *testing.T) {
 	if !strings.Contains(content, "LINE ONE") || !strings.Contains(content, "LINE TWO") {
 		t.Fatalf("multiline status missing from content:\n%s", content)
 	}
-	if got := strings.Count(m.View().Content, "\n"); got != 9 {
-		t.Fatalf("view newline count = %d, want 9 for 10 rows", got)
+	if got := strings.Count(m.View().Content, "\n") + 1; got != 2+m.input.Height() {
+		t.Fatalf("inline view row count = %d, want %d", got, 2+m.input.Height())
 	}
 	if got := m.transcript.viewportHeight(); got != 10-2-m.input.Height() {
 		t.Fatalf("transcript viewport height = %d, want %d", got, 10-2-m.input.Height())

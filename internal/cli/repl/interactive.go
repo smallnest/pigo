@@ -19,12 +19,12 @@ import (
 	"github.com/smallnest/pigo/internal/cli"
 	"github.com/smallnest/pigo/internal/cli/headless"
 	"github.com/smallnest/pigo/internal/cli/prompts"
-	"github.com/smallnest/pigo/internal/cli/reviewcmd"
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/dream"
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
+	"github.com/smallnest/pigo/internal/review"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
 	"github.com/smallnest/pigo/internal/subagentstatus"
@@ -99,9 +99,8 @@ type Options struct {
 	// (Enabled false) disables the auto-trigger entirely.
 	Dream dream.Config
 
-	// Review holds the optional /review and /speculate session state. Nil when
-	// those features are disabled.
-	Review *reviewcmd.SessionState
+	// DeliveryGate automatically verifies changed Go packages before a run finishes.
+	DeliveryGate *review.DeliveryGate
 }
 
 // Run starts the line-based REPL over a persisted session. It keeps
@@ -248,7 +247,6 @@ func Run(opts Options) error {
 	}
 	trust.RegisterCommand(slash, mgr, cwd)
 	swarm.RegisterCommand(slash, run.SwarmFromTools(opts.Tools))
-	reviewcmd.RegisterCommands(slash, opts.Review)
 
 	// --approve grants the launch directory session trust up front (mirrors pi's
 	// --approve/-a), so the first-launch prompt is skipped and side-effect tools
@@ -306,7 +304,7 @@ func Run(opts Options) error {
 		goal:            agenttool.NewGoalState(),
 		plan:            runtime.NewPlanState(),
 		dreamCfg:        opts.Dream,
-		reviewState:     opts.Review,
+		gate:            opts.DeliveryGate,
 		telemetry:       cli.NewTelemetryHolder(),
 		status:          status,
 	})

@@ -173,41 +173,37 @@ $ pigo
         </div>
       </div>
 
-      <!-- 7. Verifiable review & isolated workspace -->
+      <!-- 7. Automatic delivery gate & isolated workspace -->
       <div class="feature-row">
         <div class="feature-text">
           <div class="feature-icon"><svg viewBox="0 0 24 24"><path d="M9 12l2 2 4-4m6 2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/></svg></div>
-          <span class="tag" data-en="Opt-in · Verified delivery" data-zh="按需开启 · 可信交付"></span>
-          <h2 data-en="Verifiable review &amp; isolated worktrees" data-zh="携证审查与隔离工作区"></h2>
-          <p data-en="Bind <code>go build</code> and uncached <code>go test -json -count=1</code> results to exact candidate snapshots. Any edit marks old evidence <code>STALE</code>, AST checks flag weakened tests and <code>//go:build</code> edits, and <code>--workspace=worktree</code> isolates patches with conflict preflight. <a href='web/features.html#verifiable-review'>Learn more →</a>"
-             data-zh="把 <code>go build</code> 与禁缓存 <code>go test -json -count=1</code> 结果绑定到确切候选快照。任何代码改动都会让旧证据自动变 <code>STALE</code>，AST 扫描自动捕获测试削弱与 <code>//go:build</code> 改动，配合 <code>--workspace=worktree</code> 做冲突预检合入。<a href='web/features.html#verifiable-review'>查看详情 →</a>"></p>
+          <span class="tag" data-en="Opt-in · Verified delivery" data-zh="按需开启 · 自动门禁"></span>
+          <h2 data-en="Silent delivery gate &amp; isolated worktrees" data-zh="自动交付门禁与隔离工作区"></h2>
+          <p data-en="Enable <code>--review</code> to silently run <code>go build</code>, uncached <code>go test -json -count=1</code>, and AST test-weakening checks whenever Go code changes. Failures bounce straight back to the agent to fix before finishing — zero slash commands required. <a href='web/features.html#verifiable-review'>Learn more →</a>"
+             data-zh="开启 <code>--review</code> 后，每次修改 Go 代码准备结束时自动静默执行 <code>go build</code>、禁缓存 <code>go test -json -count=1</code> 与 AST 测试削弱扫描。失败直接打回给 Agent 修复，无需手敲任何命令。<a href='web/features.html#verifiable-review'>查看详情 →</a>"></p>
         </div>
         <div class="feature-media">
-          <pre><code>$ pigo --workspace=worktree --review
-&gt; /review run ./...
-go build ./...               PASS
-go test -json -count=1 ./... PASS
-风险：未发现测试削弱或编译指令变更
-&gt; /review comment 缩小锁粒度</code></pre>
+          <pre><code>$ pigo --review --review-level=standard
+  delivery gate: test_weakened — asking agent to fix (1/2)…
+  ✓ Verified: go build &amp; go test PASS (1 pkg)</code></pre>
         </div>
       </div>
 
-      <!-- 8. Semantic context & speculative search -->
+      <!-- 8. Semantic context -->
       <div class="feature-row reverse">
         <div class="feature-text">
           <div class="feature-icon"><svg viewBox="0 0 24 24"><path d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2Z"/></svg></div>
           <span class="tag" data-en="Opt-in · Go-native" data-zh="按需开启 · Go 原生"></span>
-          <h2 data-en="Semantic context &amp; speculative search" data-zh="任务感知语义内核与投机搜索"></h2>
-          <p data-en="Enable <code>--semantic</code> to give the model native <code>repo_map</code>, <code>symbol_inspect</code>, <code>blast_radius</code>, and syntax-checked <code>semantic_edit</code> tools (with optional <code>gopls</code> fallback to L0). Pair with <code>--speculate</code> for hypothesis-first dual-branch verification with reserved budgets. <a href='web/features.html#semantic-context'>Learn more →</a>"
-             data-zh="开启 <code>--semantic</code> 自动向模型注册 <code>repo_map</code>、<code>symbol_inspect</code>、<code>blast_radius</code> 与语法预检的 <code>semantic_edit</code> 原生工具（无 <code>gopls</code> 自动降级 L0）。配合 <code>--speculate</code> 支持预留验证预算的假设优先双分支验证。<a href='web/features.html#semantic-context'>查看详情 →</a>"></p>
+          <h2 data-en="Task-aware semantic context" data-zh="任务感知语义内核"></h2>
+          <p data-en="Enable <code>--semantic</code> to give the model native <code>repo_map</code>, <code>symbol_inspect</code>, <code>blast_radius</code>, and syntax-checked <code>semantic_edit</code> tools (with optional <code>gopls</code> fallback to L0). <a href='web/features.html#semantic-context'>Learn more →</a>"
+             data-zh="开启 <code>--semantic</code> 自动向模型注册 <code>repo_map</code>、<code>symbol_inspect</code>、<code>blast_radius</code> 与语法预检的 <code>semantic_edit</code> 原生工具（无 <code>gopls</code> 自动降级 L0）。<a href='web/features.html#semantic-context'>查看详情 →</a>"></p>
         </div>
         <div class="feature-media">
-          <pre><code>$ pigo --semantic --workspace=worktree --speculate
+          <pre><code>$ pigo --semantic --workspace=worktree
   repo_map       L0 Go 符号骨架
   symbol_inspect 实现 / 约束 / 相关测试
   blast_radius   L1 影响面与测试排序
-  semantic_edit  按符号路径安全替换
-&gt; /speculate status</code></pre>
+  semantic_edit  按符号路径安全替换</code></pre>
         </div>
       </div>
     </div>

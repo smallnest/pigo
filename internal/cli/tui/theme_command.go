@@ -38,7 +38,6 @@ func (m Model) runThemeCommand(line string) (tea.Model, tea.Cmd) {
 	if args == "" {
 		m.menu.close()
 		m.input.Clear()
-		m.sel = selection{}
 		m.picker = newThemePicker(m.theme.Name)
 		m.relayout()
 		return m, nil

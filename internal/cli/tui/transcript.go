@@ -8,6 +8,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/cli/ui"
@@ -118,6 +119,11 @@ type transcript struct {
 	// auto-scroll correct across height changes (setSize resizes the viewport
 	// before reflow runs, which would make an AtBottom() sample read false).
 	follow bool
+
+	// flushed is the index of the first block in blocks that has not yet been
+	// flushed into native terminal scrollback via tea.Println. Invariant:
+	// 0 <= flushed <= len(blocks).
+	flushed int
 }
 
 // newTranscript builds an empty transcript with the given theme. The viewport
@@ -479,178 +485,127 @@ func (t *transcript) toggleBlock(index int) bool {
 	return true
 }
 
-// scrollToRow positions the viewport so the scrollbar thumb aligns with the
-// given viewport row y (0-based). It is the inverse of the thumb-position math
-// in scrollbar(): pressing or dragging on row y maps that row to the matching
-// scroll offset, so clicking the gutter jumps there and dragging the thumb
-// tracks the cursor. It is a no-op when the content fits (nothing to scroll).
-func (t *transcript) scrollToRow(y int) {
-	h := t.vp.Height()
-	if h <= 0 {
-		return
-	}
-	total := t.vp.TotalLineCount()
-	if total <= h {
-		return
-	}
-	thumb := h * h / total
-	if thumb < 2 {
-		thumb = 2
-	}
-	if thumb > h {
-		thumb = h
-	}
-	span := h - thumb // rows the thumb top can occupy
-	if span <= 0 {
-		return
-	}
-	// Center the grab on the thumb: aim its top at y minus half its body so the
-	// cursor sits roughly mid-thumb, then clamp into the track.
-	top := y - thumb/2
-	if top < 0 {
-		top = 0
-	}
-	if top > span {
-		top = span
-	}
-	maxOff := total - h
-	t.vp.SetYOffset(top * maxOff / span)
-	t.follow = t.vp.AtBottom()
-}
-
-// viewportHeight reports the number of visible transcript rows, so the model can
-// tell whether a mouse Y falls within the scrollable region.
+// viewportHeight reports the number of visible transcript rows reserved by
+// relayout.
 func (t transcript) viewportHeight() int { return t.vp.Height() }
 
 // overflowing reports whether the transcript has more content than fits in the
-// viewport, i.e. there is history to scroll. relayout uses this to reserve the
-// scrollbar column only when scrolling is possible, and view uses it to decide
-// whether to attach the thumb at all.
+// viewport height.
 func (t transcript) overflowing() bool {
 	return t.vp.Height() > 0 && t.vp.TotalLineCount() > t.vp.Height()
 }
 
-// view renders the current visible slice of the transcript. When the content
-// overflows the viewport a one-column vertical scrollbar is drawn down the right
-// edge (FR-10): each viewport row is normalized to exactly the content width
-// before the scrollbar cell is appended, so the bar sits flush against the
-// terminal's right edge and a dangling SGR from Markdown rendering can never
-// bleed into (and hide) the bar column. When everything fits there is nothing to
-// scroll, so no bar is drawn and the viewport uses the full width (relayout
-// releases the reserved column in that case).
+// view renders the current viewport content at full width without any simulated
+// scrollbar column (inline mode delegates scrolling and scrollbar rendering to
+// the terminal emulator).
 func (t transcript) view() string {
-	if !t.overflowing() {
-		return t.vp.View()
-	}
-
-	bar := strings.Split(t.scrollbar(), "\n")
-	body := strings.Split(t.vp.View(), "\n")
-
-	// Fit every body line to exactly t.width columns (ANSI-aware pad/truncate),
-	// terminating any open style so the bar cell renders on a clean slate.
-	fit := lipgloss.NewStyle().Width(t.width).MaxWidth(t.width)
-
-	var b strings.Builder
-	for i := 0; i < len(bar); i++ {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		line := ""
-		if i < len(body) {
-			line = body[i]
-		}
-		if t.width > 0 {
-			b.WriteString(fit.Render(line))
-		}
-		b.WriteString(bar[i])
-	}
-	return b.String()
+	return t.vp.View()
 }
 
-// scrollbar renders the one-column vertical scrollbar the height of the
-// viewport. A proportional thumb marks the visible window and its position marks
-// the scroll offset, so scrolling up through history moves the thumb; the
-// remaining rows draw a thin groove (│). The thumb is drawn as a capsule like
-// the macOS system scrollbar: a lower-half block ▄ caps the top and an upper-half
-// block ▀ caps the bottom (their filled halves sit on the inner edges so the
-// outer ends taper to rounded), with the full block █ filling the body rows
-// between the caps. The thumb is never shorter than three rows, so the capsule
-// always shows a body between its two rounded caps rather than collapsing to a
-// flat blob. When the content fits (no overflow) the capsule fills the full
-// height.
-func (t transcript) scrollbar() string {
-	h := t.vp.Height()
-	if h <= 0 {
+// blockMutable reports whether blocks[index] is still changing (streaming
+// assistant reply, active activity group, or running tool card) and therefore
+// must stay in the live inline tail rather than being flushed to scrollback.
+func (t transcript) blockMutable(index int) bool {
+	blk := t.blocks[index]
+	switch blk.role {
+	case roleAssistant:
+		return index == t.activeAssistant || blk.stream != nil
+	case roleActivity:
+		if index == t.activeActivity {
+			return true
+		}
+		if blk.activity != nil {
+			for _, card := range blk.activity.tools {
+				if card != nil && card.state == cardRunning {
+					return true
+				}
+			}
+		}
+		return false
+	case roleTool:
+		return blk.card != nil && blk.card.state == cardRunning
+	default:
+		return false
+	}
+}
+
+// hasCommitted reports whether at least one unflushed block is finalized and
+// ready to be emitted into native terminal scrollback.
+func (t transcript) hasCommitted() bool {
+	return t.flushed < len(t.blocks) && !t.blockMutable(t.flushed)
+}
+
+// drainCommitted renders and consumes the contiguous prefix of finalized blocks
+// starting at t.flushed, stopping at the first still-mutable block. Empty
+// renders (such as collapsed empty activities) are skipped without emitting
+// blank lines. Lines wider than t.width are hard-wrapped so Bubble Tea's
+// insertAbove line-offset accounting stays exact.
+func (t *transcript) drainCommitted() string {
+	t.width = t.totalWidth
+	var parts []string
+	stop := t.flushed
+	for i := t.flushed; i < len(t.blocks); i++ {
+		if t.blockMutable(i) {
+			break
+		}
+		rendered := t.renderBlockCached(i)
+		stop = i + 1
+		if rendered == "" {
+			continue
+		}
+		parts = append(parts, rendered)
+	}
+	t.flushed = stop
+	if len(parts) == 0 {
 		return ""
 	}
-	total := t.vp.TotalLineCount()
-	thumb := h
-	pos := 0
-	if total > h {
-		thumb = h * h / total
-		// Keep the capsule shape (rounded cap + body + rounded cap) by never
-		// letting the thumb shrink below three rows; clamp down to the viewport
-		// height when it is shorter than that.
-		if thumb < 3 {
-			thumb = 3
+	joined := strings.Join(parts, "\n\n") + "\n"
+	if t.width > 0 {
+		lines := strings.Split(joined, "\n")
+		for i, ln := range lines {
+			if ansi.StringWidth(ln) > t.width {
+				lines[i] = ansi.Hardwrap(ln, t.width, false)
+			}
 		}
-		if thumb > h {
-			thumb = h
-		}
-		maxOff := total - h
-		off := t.vp.YOffset()
-		if off > maxOff {
-			off = maxOff
-		}
-		if maxOff > 0 {
-			pos = off * (h - thumb) / maxOff
-		}
+		joined = strings.Join(lines, "\n")
 	}
-	var b strings.Builder
-	for i := 0; i < h; i++ {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		switch {
-		case i < pos || i >= pos+thumb:
-			b.WriteString(t.theme.ScrollTrack.Render("│"))
-		case thumb >= 2 && i == pos:
-			b.WriteString(t.theme.ScrollThumb.Render("▄"))
-		case thumb >= 2 && i == pos+thumb-1:
-			b.WriteString(t.theme.ScrollThumb.Render("▀"))
-		default:
-			b.WriteString(t.theme.ScrollThumb.Render("█"))
-		}
-	}
-	return b.String()
+	return joined
 }
 
-// reflow re-renders every block to the current width and pushes the joined
-// content into the viewport. When the follow intent is set it snaps to the
-// bottom so new content auto-scrolls; otherwise the offset is preserved so
-// reading history is not interrupted. follow is tracked in update/scrollToRow
-// (user scroll) and addUser (new turn) rather than sampled here, because setSize
-// resizes the viewport before reflow runs and an AtBottom() sample would misread.
-//
-// Width is decided here rather than in setSize so it stays correct as a run
-// streams in new lines (which reach reflow via appendDelta/finalizeTurn, not
-// setSize): the blocks are first laid out at the full width, and only if that
-// overflows the viewport is one column handed back to the scrollbar and the
-// blocks re-laid at totalWidth-1. When the content fits, the transcript keeps
-// the full width and view() draws no bar.
+// liveView renders only unflushed blocks (blocks[t.flushed:]) for the live
+// inline region above the composer/spinner, capping output to the bottom
+// maxRows lines so the inline frame never overflows the terminal height.
+func (t *transcript) liveView(maxRows int) string {
+	t.width = t.totalWidth
+	var parts []string
+	for i := t.flushed; i < len(t.blocks); i++ {
+		rendered := t.renderBlockCached(i)
+		if rendered == "" {
+			continue
+		}
+		parts = append(parts, rendered)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	joined := strings.Join(parts, "\n\n")
+	if maxRows > 0 {
+		lines := strings.Split(joined, "\n")
+		if len(lines) > maxRows {
+			lines = lines[len(lines)-maxRows:]
+			joined = strings.Join(lines, "\n")
+		}
+	}
+	return joined
+}
+
+// reflow re-renders every block to the full available width and pushes the
+// joined content into the viewport. Inline mode relies on the terminal's native
+// scrollback and scrollbar, so no column is withheld.
 func (t *transcript) reflow() {
 	t.width = t.totalWidth
 	t.vp.SetWidth(t.width)
 	t.vp.SetContent(t.renderAll())
-
-	// A narrower width never reduces the line count, so if the full-width layout
-	// already overflows it still overflows at totalWidth-1: reserve the scrollbar
-	// column and re-lay the blocks so the body never sits under the bar.
-	if t.totalWidth > 0 && t.vp.TotalLineCount() > t.vp.Height() {
-		t.width = t.totalWidth - 1
-		t.vp.SetWidth(t.width)
-		t.vp.SetContent(t.renderAll())
-	}
 
 	if t.follow {
 		t.vp.GotoBottom()

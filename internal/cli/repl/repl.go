@@ -30,7 +30,6 @@ import (
 	"github.com/smallnest/pigo/internal/cli/btw"
 	"github.com/smallnest/pigo/internal/cli/goal"
 	"github.com/smallnest/pigo/internal/cli/memstatus"
-	"github.com/smallnest/pigo/internal/cli/reviewcmd"
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/cli/status"
 	"github.com/smallnest/pigo/internal/cli/ui"
@@ -43,6 +42,7 @@ import (
 	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/recap"
+	"github.com/smallnest/pigo/internal/review"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
 	"github.com/smallnest/pigo/internal/subagentstatus"
@@ -121,8 +121,8 @@ type replDeps struct {
 	// dreamCfg holds the resolved [dream] configuration for /dream status and /memory.
 	dreamCfg dream.Config
 
-	// reviewState holds the optional /review and /speculate state.
-	reviewState *reviewcmd.SessionState
+	// gate automatically verifies changed Go packages before a run settles.
+	gate *review.DeliveryGate
 
 	// lastBtw holds the most recent /btw side thread from this process (US-004,
 	// #281), so a bare "/btw" reopens it and shows its history. It is nil until
@@ -589,29 +589,6 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 			continue
 		}
 
-		// Intercept /review and /speculate only when enabled so user prompt
-		// templates with the same name (e.g. review.md) remain unaffected when off.
-		if deps.reviewState != nil && deps.reviewState.Features.ReviewEnabled && (line == "/review" || strings.HasPrefix(line, "/review ")) {
-			runCtx, cancel := context.WithCancel(context.Background())
-			setCancel(cancel)
-			msg, rework := reviewcmd.RunReview(runCtx, deps.reviewState, line)
-			cancel()
-			setCancel(nil)
-			fmt.Fprint(out, msg)
-			if rework == "" {
-				continue
-			}
-			line = rework
-		} else if deps.reviewState != nil && deps.reviewState.Features.SpeculateEnabled && (line == "/speculate" || strings.HasPrefix(line, "/speculate ")) {
-			runCtx, cancel := context.WithCancel(context.Background())
-			setCancel(cancel)
-			msg := reviewcmd.RunSpeculate(runCtx, deps.reviewState, line)
-			cancel()
-			setCancel(nil)
-			fmt.Fprint(out, msg)
-			continue
-		}
-
 		// Resolve slash-commands: an action command runs and prints its message
 		// (no agent run); a prompt command or skill expands to the text we run; a
 		// hybrid (plugin) command runs its side effect, prints its message
@@ -749,6 +726,20 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 			runtime.PlanBeforeToolCall(deps.plan),
 			cfg.Batch.ToolExecutorConfig.BeforeToolCall,
 		)
+	} else if deps.gate != nil {
+		deps.gate.BeginRun(ctx)
+		deps.gate.SetOnNotice(func(msg string) {
+			fmt.Fprintf(out, "\n%s\n", ui.Colorize(ui.Enabled(), ui.Dim, msg))
+		})
+		prevFollowUp := cfg.GetFollowUpMessages
+		cfg.GetFollowUpMessages = func(ctx context.Context, agentCtx *agentcore.AgentContext) []agentcore.AgentMessage {
+			if prevFollowUp != nil {
+				if msgs := prevFollowUp(ctx, agentCtx); len(msgs) > 0 {
+					return msgs
+				}
+			}
+			return deps.gate.FollowUpMessages(ctx, agentCtx)
+		}
 	}
 	stream := runtime.StartRun(ctx, deps.agentCtx, cfg)
 
@@ -879,6 +870,11 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 		deps.status.Done("Response ready")
 		if deps.plan != nil && deps.plan.Active() {
 			fmt.Fprintln(out, ui.Colorize(ui.Enabled(), ui.Dim, "plan mode (read-only) — refine, /plan proceed to execute, /plan goal for autonomous execution, or /plan off to exit"))
+		}
+		if deps.gate != nil {
+			if gateSummary := deps.gate.LastSummary(); gateSummary != "" {
+				fmt.Fprintln(out, ui.Colorize(ui.Enabled(), ui.Dim, gateSummary))
+			}
 		}
 	}
 }

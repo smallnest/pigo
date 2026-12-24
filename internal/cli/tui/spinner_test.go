@@ -106,19 +106,19 @@ func TestSpinnerAdvanceRerollsVerb(t *testing.T) {
 }
 
 // TestModelRunningShowsSpinnerRow verifies that while a run is in flight the
-// spinner occupies its own row above the input and the shell still fills exactly
-// the terminal height (relayout shrinks the transcript by the spinner row).
+// spinner occupies its own row above the input, framed by blank lines, and the
+// compact inline view stays within the terminal height.
 func TestModelRunningShowsSpinnerRow(t *testing.T) {
 	m := apply(t, NewModel(Options{Model: "test-model"}), tea.WindowSizeMsg{Width: 60, Height: 10})
-	// Fill the transcript viewport so its last visible row is non-empty.
-	m.transcript.addUser(strings.Repeat("transcript line\n", 12))
+	// Stream live output so it renders above the spinner in inline mode.
+	m.transcript.appendDelta(strings.Repeat("transcript line\n", 12))
 	m.running = true
 	m.spinner.begin(time.Now(), "medium")
 	m.relayout()
 
 	view := m.renderContent()
-	if got := strings.Count(view, "\n"); got != 9 {
-		t.Errorf("running newline count = %d, want 9 (10 rows)", got)
+	if got := strings.Count(view, "\n") + 1; got > 10 {
+		t.Errorf("running inline row count = %d, want <= 10", got)
 	}
 	if !strings.Contains(stripANSI(view), m.spinner.verb+"…") {
 		t.Errorf("running view should contain the spinner verb, got:\n%s", stripANSI(view))

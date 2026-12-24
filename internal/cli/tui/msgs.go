@@ -31,6 +31,14 @@ type turnEndMsg struct {
 // turnStartMsg begins one collapsible assistant activity group.
 type turnStartMsg struct{}
 
+// flushScrollbackMsg triggers a deferred flush of committed transcript blocks
+// after exiting an AltScreen modal back to inline mode.
+type flushScrollbackMsg struct{}
+
+// gateNoticeMsg surfaces an automatic delivery verification gate bounce-back
+// notice in the TUI transcript.
+type gateNoticeMsg struct{ text string }
+
 // toolStartMsg is emitted before a tool runs. input holds the decoded call
 // arguments when they are a JSON object; it is nil otherwise (the raw Args are
 // an untyped any at the event layer).

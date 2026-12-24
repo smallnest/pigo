@@ -4,10 +4,10 @@ import (
 	"time"
 
 	"github.com/smallnest/pigo/internal/agentcore"
-	"github.com/smallnest/pigo/internal/cli/reviewcmd"
 	"github.com/smallnest/pigo/internal/dream"
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/provider"
+	"github.com/smallnest/pigo/internal/review"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/swarm"
 )
@@ -109,6 +109,6 @@ type Options struct {
 	// consolidation, /dream status, and /memory.
 	Dream dream.Config
 
-	// Review holds the optional /review and /speculate session state.
-	Review *reviewcmd.SessionState
+	// DeliveryGate automatically verifies changed Go packages before a run finishes.
+	DeliveryGate *review.DeliveryGate
 }

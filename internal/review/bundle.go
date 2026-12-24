@@ -21,26 +21,8 @@ type CriterionResult struct {
 	Fresh       bool                    `json:"fresh"` // true iff bound to Bundle.CandidateSnapshotID
 }
 
-// BranchSummary records one hypothesis/branch in a /speculate race report.
-type BranchSummary struct {
-	ID         string              `json:"id"`
-	Hypothesis string              `json:"hypothesis"`
-	Candidate  string              `json:"candidate_snapshot_id,omitempty"`
-	Status     verification.Status `json:"status"`
-	Eliminated string              `json:"eliminated,omitempty"`
-	ProbeNote  string              `json:"probe_note,omitempty"`
-}
-
-// RaceReport summarizes a hypothesis-driven speculative run.
-type RaceReport struct {
-	WinnerID      string          `json:"winner_id,omitempty"`
-	Branches      []BranchSummary `json:"branches"`
-	SharedFacts   []string        `json:"shared_facts,omitempty"`
-	BudgetSummary string          `json:"budget_summary,omitempty"`
-}
-
-// Bundle is the human decision artifact rendered by /review. It never claims
-// pass for stale, missing, model-claimed, or mismatched-version evidence.
+// Bundle is the human decision artifact produced by internal/review. It never
+// claims pass for stale, missing, model-claimed, or mismatched-version evidence.
 type Bundle struct {
 	ID                  string                  `json:"id"`
 	TaskTitle           string                  `json:"task_title"`
@@ -51,7 +33,6 @@ type Bundle struct {
 	Criteria            []CriterionResult       `json:"criteria"`
 	Evidences           []verification.Evidence `json:"evidences"`
 	RiskFlags           []RiskFlag              `json:"risk_flags,omitempty"`
-	Speculation         *RaceReport             `json:"speculation,omitempty"`
 	RemainingRisks      []string                `json:"remaining_risks,omitempty"`
 	EvidenceConsistent  bool                    `json:"evidence_consistent"`
 	ReadyToApply        bool                    `json:"ready_to_apply"`
@@ -67,7 +48,6 @@ type BuildInput struct {
 	Patch               *workspace.PatchSet
 	Plan                *verification.ValidationPlan
 	Evidence            *verification.EvidenceStore
-	Speculation         *RaceReport
 }
 
 // BuildBundle constructs a Bundle enforcing invariants I2, I3, and I4.
@@ -78,7 +58,6 @@ func BuildBundle(in BuildInput) *Bundle {
 		BaseSnapshotID:      in.BaseSnapshotID,
 		CandidateSnapshotID: in.CandidateSnapshotID,
 		CreatedAt:           time.Now().UTC(),
-		Speculation:         in.Speculation,
 		EvidenceConsistent:  true,
 		ReadyToApply:        true,
 	}

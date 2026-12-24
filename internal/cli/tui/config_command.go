@@ -104,15 +104,9 @@ var boolConfigSettings = []boolSetting{
 		Get:         func(c config.FileConfig) bool { return c.Semantic.IsEnabled() },
 	},
 	{
-		Key:         "speculate.enabled",
-		Label:       "Speculative search",
-		Description: "Enable manual /speculate hypothesis search; requires workspace.mode=worktree (next launch)",
-		Get:         func(c config.FileConfig) bool { return c.Speculate.IsEnabled() },
-	},
-	{
 		Key:         "review.enabled",
-		Label:       "Verifiable review",
-		Description: "Enable version-bound evidence collection and /review (next launch)",
+		Label:       "Delivery verification gate",
+		Description: "Auto-verify Go build, tests, and AST risks before finishing edits (next launch)",
 		Get:         func(c config.FileConfig) bool { return c.Review.IsEnabled() },
 	},
 }
@@ -307,39 +301,9 @@ func (m *Model) toggleConfigPicker() {
 		m.configPicker.notice = fmt.Sprintf("save %s: %v", entry.setting.Key, err)
 		return
 	}
-	wtChanged, wtErr := ensureWorktreeForFeature(m.configPicker.path, entry.setting.Key, next)
-	if wtErr != nil {
-		m.configPicker.notice = fmt.Sprintf("save workspace.mode: %v", wtErr)
-		return
-	}
 	entry.value = next
-	if wtChanged {
-		m.configPicker.notice = `also set workspace.mode = "worktree"`
-	} else {
-		m.configPicker.notice = ""
-	}
+	m.configPicker.notice = ""
 	m.applyBoolSettingLive(entry.setting.Key, next)
-}
-
-// ensureWorktreeForFeature persists workspace.mode = "worktree" whenever the
-// user enables speculate.enabled or review.enabled so pigo starts cleanly on
-// the next launch without manual config editing. Disabling leaves workspace.mode
-// untouched.
-func ensureWorktreeForFeature(path, key string, value bool) (bool, error) {
-	if !value || (key != "speculate.enabled" && key != "review.enabled") {
-		return false, nil
-	}
-	cfg, err := config.LoadFileConfig(path)
-	if err != nil {
-		return false, err
-	}
-	if strings.EqualFold(strings.TrimSpace(cfg.Workspace.Mode), config.WorkspaceModeWorktree) {
-		return false, nil
-	}
-	if err := config.UpdateString(path, "workspace.mode", config.WorkspaceModeWorktree); err != nil {
-		return false, err
-	}
-	return true, nil
 }
 
 func (m *Model) applyBoolSettingLive(key string, value bool) {
@@ -613,7 +577,6 @@ func (m Model) runConfigCommand(line string) (tea.Model, tea.Cmd) {
 	if args == "" {
 		m.menu.close()
 		m.input.Clear()
-		m.sel = selection{}
 		m.configPicker = newConfigPicker(m.userConfigPath())
 		m.relayout()
 		return m, nil
@@ -669,17 +632,8 @@ func (m Model) runConfigCommand(line string) (tea.Model, tea.Cmd) {
 		m.relayout()
 		return m, nil
 	}
-	wtChanged, wtErr := ensureWorktreeForFeature(path, setting.Key, value)
-	if wtErr != nil {
-		m.transcript.addSystem(fmt.Sprintf("config save failed (workspace.mode): %v", wtErr))
-		m.relayout()
-		return m, nil
-	}
 	m.applyBoolSettingLive(setting.Key, value)
 	msg := fmt.Sprintf("%s = %t (saved to %s)", setting.Key, value, path)
-	if wtChanged {
-		msg += `; also set workspace.mode = "worktree"`
-	}
 	m.transcript.addSystem(msg)
 	m.relayout()
 	return m, nil

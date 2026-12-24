@@ -136,7 +136,6 @@ func TestTUISessionResumeResetsSessionState(t *testing.T) {
 	m.recap.timerSeq = 7
 	m.recap.requestSeq = 3
 	m.recap.lastAutoRev = 4
-	m.sel = selection{active: true}
 	m.runInterrupted = true
 	m.runTurnError = "boom"
 
@@ -185,8 +184,8 @@ func TestTUISessionResumeResetsSessionState(t *testing.T) {
 	if m.recap.timerSeq != 8 || m.recap.requestSeq != 4 || m.recap.lastAutoRev != -1 {
 		t.Errorf("recap state = %+v, want invalidated sequences and lastAutoRev -1", m.recap)
 	}
-	if m.sel.active || m.runInterrupted || m.runTurnError != "" {
-		t.Errorf("view flags not reset: sel=%v interrupted=%v err=%q", m.sel.active, m.runInterrupted, m.runTurnError)
+	if m.runInterrupted || m.runTurnError != "" {
+		t.Errorf("view flags not reset: interrupted=%v err=%q", m.runInterrupted, m.runTurnError)
 	}
 
 	transcript := strings.Join(blockTexts(m.transcript), "\n")

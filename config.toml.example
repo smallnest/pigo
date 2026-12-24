@@ -167,13 +167,9 @@ no_skills = false
 # [workspace]
 # mode = "direct"
 
-# [speculate] enables manual /speculate dual-branch hypothesis search.
-# Requires workspace.mode = "worktree".
-# [speculate]
-# enabled = false
-# max_branches = 2
-
-# [review] enables version-bound evidence collection and /review.
+# [review] enables the automatic, silent delivery verification gate for Go
+# edits (runs go build, go test -json -count=1, and AST test-weakening checks
+# before a turn finishes; bounces failures back to the agent automatically).
 # level: "minimal" | "standard" | "thorough"
 # [review]
 # enabled = false

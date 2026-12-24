@@ -350,12 +350,17 @@ func (e *replLineEditor) suggestions(input string) []string {
 	}
 
 	if strings.HasPrefix(input, "/") && !strings.ContainsAny(input, " \t") {
-		var commands []string
+		var builtins, others []string
 		for _, cmd := range e.slash.List() {
-			commands = append(commands, "/"+cmd.Name)
+			if cmd.Source == runtime.SourceBuiltin {
+				builtins = append(builtins, "/"+cmd.Name)
+			} else {
+				others = append(others, "/"+cmd.Name)
+			}
 		}
-		sort.Strings(commands)
-		for _, cmd := range commands {
+		sort.Strings(builtins)
+		sort.Strings(others)
+		for _, cmd := range append(builtins, others...) {
 			if strings.HasPrefix(strings.ToLower(cmd), lower) {
 				add(cmd)
 			}

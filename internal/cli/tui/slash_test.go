@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/smallnest/pigo/internal/cli"
 	"github.com/smallnest/pigo/internal/runtime"
 )
 
@@ -211,6 +213,75 @@ func TestSlashExitQuits(t *testing.T) {
 		}
 		if _, isQuit := teaCmd().(tea.QuitMsg); !isQuit {
 			t.Errorf("%s: cmd should be tea.Quit", cmd)
+		}
+	}
+}
+
+// TestSlashMenuRanksBuiltinsBeforeSkills verifies that installed skills cannot
+// crowd built-in commands (like /swarm, /status, /steer, /session) out of the
+// 8-row autocomplete popup when typing a shared prefix such as "/s".
+func TestSlashMenuRanksBuiltinsBeforeSkills(t *testing.T) {
+	m := NewModel(Options{NoPromptTemplates: true})
+	for i := 0; i < 15; i++ {
+		m.slash.AddSkill(runtime.SlashCommand{
+			Name:        fmt.Sprintf("sa-skill-%02d", i),
+			Description: "skill",
+		})
+	}
+	m = typeInto(t, m, "/s").(Model)
+	if !m.menu.active {
+		t.Fatal("expected slash menu active for '/s'")
+	}
+	firstSkillIdx := -1
+	positions := map[string]int{}
+	for i, c := range m.menu.filtered {
+		positions[c.Name] = i
+		if firstSkillIdx < 0 && c.Source == runtime.SourceSkill {
+			firstSkillIdx = i
+		}
+	}
+	if firstSkillIdx < 0 {
+		t.Fatal("expected added skills present in filtered list")
+	}
+	rendered := stripANSI(m.menu.view(80))
+	for _, builtin := range []string{"session", "status", "steer", "swarm"} {
+		pos, ok := positions[builtin]
+		if !ok {
+			t.Fatalf("missing built-in /%s in filtered candidates: %v", builtin, menuNames(m))
+		}
+		if pos >= firstSkillIdx {
+			t.Fatalf("built-in /%s (idx %d) ranked after skill (idx %d): %v", builtin, pos, firstSkillIdx, menuNames(m))
+		}
+		if !strings.Contains(rendered, "/"+builtin) {
+			t.Fatalf("built-in /%s missing from visible popup window:\n%s", builtin, rendered)
+		}
+	}
+}
+
+// TestAllTUIInterceptedCommandsRegistered guards against adding an intercepted
+// slash command in Model.runSlash without registering it as a built-in so it
+// shows up in autocomplete and /help.
+func TestAllTUIInterceptedCommandsRegistered(t *testing.T) {
+	opts := Options{NoPromptTemplates: true}
+	reg := newSlashRegistry(opts, &cli.LiveConfig{Model: "test", ProviderName: "test"})
+	required := []string{
+		"exit", "quit", "theme", "config", "swarm", "memory", "dream",
+		"status", "session", "resume", "rename", "branch", "clear", "recap",
+		"rebuild", "remote-control", "steer", "plan", "goal", "btw",
+	}
+	for _, name := range required {
+		cmd, ok := reg.Lookup(name)
+		if !ok {
+			t.Errorf("intercepted command /%s is not registered in slash registry", name)
+			continue
+		}
+		if cmd.Source != runtime.SourceBuiltin {
+			t.Errorf("command /%s has source %v, want SourceBuiltin", name, cmd.Source)
+		}
+	}
+	for _, removed := range []string{"review", "speculate"} {
+		if _, ok := reg.Lookup(removed); ok {
+			t.Errorf("removed command /%s must not be registered", removed)
 		}
 	}
 }

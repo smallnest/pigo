@@ -1,6 +1,6 @@
 # 可信验证、任务感知语义与可恢复工作区设计方案（v2）
 
-状态：设计草案 v2（已吸收 Codex 架构评审意见）  
+状态：已精简落地（保留 `[semantic]`、`[workspace]` 及 `[review]` 自动静默交付门禁；移除手动 `/review`、`/speculate` 斜杠命令及 `internal/speculate`、`[speculate]` 开关）  
 目标仓库：`github.com/smallnest/pigo`  
 关联模块：
 
@@ -229,7 +229,7 @@ type TestLedger struct {
 4. **取消默认自动运行 `go test -race -count=5`**：Go Race Detector 典型开销为 5～10 倍内存和 2～20 倍时间。改用分级策略：分支筛选跑轻量测试，最终候选按验证计划执行一次 `-race`，只有高风险任务显式增加重复次数；不支持 `-race` 的平台记录为 `unsupported`。
 5. **移出高成本低收益的审查装饰**：定向变异测试、默认意图聚类、PR Mermaid 图与 HTML 导出移出 MVP，进入 P2 数据驱动池。未来启用变异测试时，存活变异体只能描述为“未被当前测试集合检测到，需进一步确认”。
 
-### 2.4 `/review` 决策视图
+### 2.4 可信审查决策视图（`internal/review`）
 
 `internal/review` 只消费 `verification.Evidence` 和 `workspace` 变更摘要，向人类展示哪些承诺已兑现、哪些风险仍未覆盖：
 
@@ -527,7 +527,7 @@ SessionContext
 
 执行约束：
 
-- **默认手动触发**：仅支持 `/speculate`，取消“连续失败 2 次自动投机”。
+- **配置受控触发**：取消“连续失败 2 次自动投机”，也不再提供独立的 `/speculate` 斜杠命令，由 `[speculate]` / `--speculate` 控制并由 `internal/speculate` 引擎调度。
 - **共享任务预算**：替代单一的 `max_turns_per_branch`，并强制为最终验证预留预算：
 
 ```go
@@ -557,11 +557,11 @@ enabled = false       # 关闭时不建索引、不启 LSP、不注册语义工�
 mode = "direct"       # direct | worktree
 
 [speculate]
-enabled = false       # 手动 /speculate 开关；开启时要求 workspace.mode = "worktree"
+enabled = false       # 投机搜索开关；开启时要求 workspace.mode = "worktree"
 max_branches = 2      # 默认 2 个分支
 
 [review]
-enabled = false       # 关闭时不挂载验证证据采集与 /review
+enabled = false       # 关闭时不挂载验证证据采集与审查引擎（无内置 /review 斜杠命令）
 level = "standard"    # minimal | standard | thorough
 ```
 
@@ -572,7 +572,7 @@ level = "standard"    # minimal | standard | thorough
 | `semantic=false`、`speculate=true` | 允许运行；分支裁决使用编译器和独立测试验证器，跳过 LSP 诊断项 |
 | `semantic=false`、`review=true` | 允许运行；证据展示与风险检测正常启用，缺少符号级上下文时回退到文件级 Diff |
 | `workspace.mode="direct"`、`speculate=true` | 启动校验与 `pigo doctor` 报错，拒绝在主工作区并发运行多分支 |
-| `review=false`、`speculate=true` | 内部仍执行验证器完成分支裁决，不持久化用户 `/review` 报告 |
+| `review=false`、`speculate=true` | 内部仍执行验证器完成分支裁决，不持久化审查报告 |
 | `semantic=true` 但本机无 `gopls` | 启动警告并自动降级为 L0（`go/parser`）Outline，不中断会话 |
 | `review.level="standard"` | 运行基础编译与目标测试（无缓存），不默认跑多轮 `-race` |
 | `review.level="thorough"` | 额外执行验证计划要求的 `-race` 和扩展边界检查 |
@@ -608,10 +608,10 @@ level = "standard"    # minimal | standard | thorough
 
 | 阶段 | 核心交付 | 完成标准 |
 | :--- | :--- | :--- |
-| **Phase 1：可信验证与携证审查** | 基线与候选版本标识、`go test -json -count=1` 结构化执行器、回归测试前后对比、证据自动失效、测试削弱风险检测、基础 `/review`（文本与 JSON 输出） | 能明确回答：改了什么、为什么改、原问题是否复现、哪些测试真实执行、结果是否对应最终代码、还有什么未验证 |
+| **Phase 1：可信验证与携证审查** | 基线与候选版本标识、`go test -json -count=1` 结构化执行器、回归测试前后对比、证据自动失效、测试削弱风险检测、`internal/review` 决策包（文本与 JSON 渲染；无内置 `/review` 斜杠命令） | 能明确回答：改了什么、为什么改、原问题是否复现、哪些测试真实执行、结果是否对应最终代码、还有什么未验证 |
 | **Phase 2：轻量语义上下文优化** | `internal/jsonrpc` 拆分 header framing 与通知分发、Go 文件/包 L0 Outline、带 Token 预算的任务上下文查询、单工作区 `gopls` 客户端、批次诊断、版本保护符号编辑、测试优先级建议 | 在真实 Go 跨文件任务中降低探索成本，且 `pending`/`stale` 不被误判为零错误 |
 | **Phase 3：不可变基线工作区与可靠恢复** | 基于 `git worktree` 的冻结基线、dirty/untracked 基线策略、完整 `PatchSet` 与恢复日志、冲突预检、后台任务 `WorkspaceContext` 所有权、修复 `/rewind` 三处既有缺陷、异常退出清理 | 覆盖 `bash` 修改与大文件回滚；取消或崩溃后无孤儿后台进程；不静默覆盖用户修改 |
-| **Phase 4：手动双分支投机搜索** | `/speculate` 命令、竞争根因假设与低成本证伪探针、共享事实、默认 2 分支、共享预算与预留验证预算、独立验证器裁决、分支差异报告与人工批准合入 | 在相同总预算下，双分支策略优于单分支深入分析方案 |
+| **Phase 4：双分支投机搜索** | 竞争根因假设与低成本证伪探针、共享事实、默认 2 分支、共享预算与预留验证预算、独立验证器裁决、分支差异报告与人工批准合入（配置 `[speculate]` / `--speculate` 控制，无独立 `/speculate` 斜杠命令） | 在相同总预算下，双分支策略优于单分支深入分析方案 |
 
 ### 6.3 P2：数据驱动准入池
 

@@ -137,11 +137,14 @@ func TestTUIBtwBottomOverlayUsageAskReplayAndIsolation(t *testing.T) {
 	if s.lastBtw == nil {
 		t.Fatal("expected lastBtw retained for bare /btw replay")
 	}
-	view := m.View().Content
-	if gotLines := strings.Count(view, "\n") + 1; gotLines != 24 {
-		t.Fatalf("expected exact 24 rendered lines, got %d", gotLines)
+	view := m.View()
+	if view.AltScreen {
+		t.Fatal("expected /btw bottom overlay to stay in inline mode (AltScreen=false)")
 	}
-	plain = ansi.Strip(view)
+	if gotLines := strings.Count(view.Content, "\n") + 1; gotLines > 24 || gotLines < 7 {
+		t.Fatalf("expected inline overlay rows in [7,24], got %d", gotLines)
+	}
+	plain = ansi.Strip(view.Content)
 	for _, want := range []string{"/btw what is the answer?", "side answer 42", "c to copy · esc to close"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("expected %q in bottom overlay, got:\n%s", want, plain)
@@ -244,8 +247,8 @@ func TestTUIBtwOverlayScrollsLongAnswerAndStaysWithinHeight(t *testing.T) {
 	m = next.(Model)
 
 	view := m.View().Content
-	if gotLines := strings.Count(view, "\n") + 1; gotLines != 24 {
-		t.Fatalf("expected exact 24 rendered lines, got %d", gotLines)
+	if gotLines := strings.Count(view, "\n") + 1; gotLines > 24 || gotLines < 7 {
+		t.Fatalf("expected inline overlay rows in [7,24], got %d", gotLines)
 	}
 	plain := ansi.Strip(view)
 	if !strings.Contains(plain, "↑/↓ to scroll") {

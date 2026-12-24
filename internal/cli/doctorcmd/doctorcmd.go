@@ -272,20 +272,6 @@ func checkFeatures(rep *report, cfg config.FileConfig) {
 			fix:      fixAction{section: "review", key: "level", value: config.QuoteTOMLString(config.ReviewLevelStandard)},
 		})
 	}
-	if cfg.Speculate.MaxBranches != 0 && cfg.Speculate.MaxBranches < 2 {
-		rep.issues = append(rep.issues, issue{
-			severity: severityError,
-			message:  fmt.Sprintf("invalid speculate.max_branches %d (must be >= 2)", cfg.Speculate.MaxBranches),
-		})
-	}
-	mode := strings.ToLower(strings.TrimSpace(cfg.Workspace.Mode))
-	if cfg.Speculate.IsEnabled() && mode == config.WorkspaceModeDirect {
-		rep.issues = append(rep.issues, issue{
-			severity: severityError,
-			message:  fmt.Sprintf("speculate.enabled=true requires workspace.mode=%q (got %q)", config.WorkspaceModeWorktree, mode),
-			fix:      fixAction{section: "workspace", key: "mode", value: config.QuoteTOMLString(config.WorkspaceModeWorktree)},
-		})
-	}
 	if cfg.Semantic.IsEnabled() {
 		if _, err := exec.LookPath("gopls"); err != nil {
 			rep.issues = append(rep.issues, issue{

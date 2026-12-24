@@ -40,6 +40,9 @@ func TestTranscriptStreamingConcat(t *testing.T) {
 	m = apply(t, m, turnStartMsg{})
 	m = apply(t, m, textDeltaMsg{delta: "Hello "})
 	m = apply(t, m, textDeltaMsg{delta: "world"})
+	if content := stripANSI(m.View().Content); !strings.Contains(content, "Hello world") {
+		t.Errorf("rendered live View missing streamed text before finalize; got:\n%s", content)
+	}
 	m = apply(t, m, turnEndMsg{msg: agentcore.AssistantMessage{
 		Content: agentcore.ContentList{agentcore.NewTextContent("Hello world")},
 	}})
@@ -50,8 +53,11 @@ func TestTranscriptStreamingConcat(t *testing.T) {
 	if got := m.transcript.blocks[0]; got.role != roleAssistant || got.text != "Hello world" {
 		t.Errorf("assistant block = %+v, want role assistant text %q", got, "Hello world")
 	}
-	if content := stripANSI(m.View().Content); !strings.Contains(content, "Hello world") {
-		t.Errorf("rendered View missing streamed text; got:\n%s", content)
+	if m.transcript.flushed != len(m.transcript.blocks) {
+		t.Errorf("flushed = %d, want %d after turn end", m.transcript.flushed, len(m.transcript.blocks))
+	}
+	if rendered := stripANSI(m.transcript.renderAll()); !strings.Contains(rendered, "Hello world") {
+		t.Errorf("rendered transcript missing streamed text; got:\n%s", rendered)
 	}
 	// The turn was finalized, so a fresh delta starts a NEW assistant block.
 	if m.transcript.activeAssistant != -1 {
@@ -103,8 +109,11 @@ func TestTranscriptSurfacesTurnError(t *testing.T) {
 	if !strings.Contains(sys, "error:") || !strings.Contains(sys, "upstream 401: 无效的令牌") {
 		t.Errorf("turn error not surfaced; system block = %q", sys)
 	}
-	if content := stripANSI(m.View().Content); !strings.Contains(content, "upstream 401") {
-		t.Errorf("rendered View missing the surfaced error; got:\n%s", content)
+	if m.transcript.flushed != len(m.transcript.blocks) {
+		t.Errorf("flushed = %d, want %d after turn error", m.transcript.flushed, len(m.transcript.blocks))
+	}
+	if rendered := stripANSI(m.transcript.renderAll()); !strings.Contains(rendered, "upstream 401") {
+		t.Errorf("rendered transcript missing the surfaced error; got:\n%s", rendered)
 	}
 }
 
@@ -432,55 +441,6 @@ func TestTranscriptCtrlOExpandsEveryActivitySummary(t *testing.T) {
 	}
 }
 
-func TestMouseClickTogglesIndividualActivitySummary(t *testing.T) {
-	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 100, Height: 30})
-	m.transcript.startActivity()
-	m.transcript.addToolCard(&toolCard{
-		name:     "bash",
-		response: []respNode{{text: "first detail"}},
-		state:    cardSuccess,
-	})
-	m.transcript.finalizeActivity(time.Second, "first thought")
-	m.transcript.finalizeTurn(agentcore.AssistantMessage{})
-	m.transcript.startActivity()
-	m.transcript.addToolCard(&toolCard{
-		name:     "bash",
-		response: []respNode{{text: "second detail"}},
-		state:    cardSuccess,
-	})
-	m.transcript.finalizeActivity(time.Second, "second thought")
-	m.transcript.finalizeTurn(agentcore.AssistantMessage{})
-	m.transcript.collapseActivities()
-	m.relayout()
-
-	rows := strings.Split(stripANSI(m.renderContent()), "\n")
-	firstSummary := -1
-	for i, row := range rows {
-		if strings.Contains(row, "Thought for 1s, ran 1 shell command") {
-			firstSummary = i
-			break
-		}
-	}
-	if firstSummary < 0 {
-		t.Fatalf("first activity summary not visible:\n%s", strings.Join(rows, "\n"))
-	}
-
-	m = apply(t, m, tea.MouseClickMsg{Button: tea.MouseLeft, X: 3, Y: firstSummary})
-	m = apply(t, m, tea.MouseReleaseMsg{Button: tea.MouseLeft, X: 3, Y: firstSummary})
-	if !m.transcript.blocks[0].activity.expanded {
-		t.Fatal("clicking the first summary should expand its activity")
-	}
-	if m.transcript.blocks[1].activity.expanded {
-		t.Fatal("clicking the first summary should not expand the second activity")
-	}
-
-	m = apply(t, m, tea.MouseClickMsg{Button: tea.MouseLeft, X: 3, Y: firstSummary})
-	m = apply(t, m, tea.MouseReleaseMsg{Button: tea.MouseLeft, X: 3, Y: firstSummary})
-	if m.transcript.blocks[0].activity.expanded {
-		t.Fatal("second click should collapse the first activity")
-	}
-}
-
 func TestTranscriptFinalizesThoughtBeforeAnswer(t *testing.T) {
 	tr := newTranscript(DefaultTheme())
 	tr.setSize(72, 30)
@@ -536,114 +496,89 @@ func TestTranscriptMarkedBlocksHangingIndent(t *testing.T) {
 	}
 }
 
-// TestTranscriptScrollbar verifies the scrollbar policy: the gutter is hidden
-// while the content fits (nothing to scroll) and appears only once the content
-// overflows. When overflowing, a rounded pill thumb (body "█" with half-block
-// caps "▄"/"▀") sits alongside the thin groove "│".
-func TestTranscriptScrollbar(t *testing.T) {
+// TestTranscriptInlineFullWidthNoScrollbar verifies that inline mode keeps full
+// transcript width even when content overflows and never renders simulated
+// scrollbar glyphs.
+func TestTranscriptInlineFullWidthNoScrollbar(t *testing.T) {
 	tr := newTranscript(DefaultTheme())
 	tr.setSize(20, 4) // 4 visible rows
 
-	// Two short lines fit in 4 rows: no scrollbar at all — no thumb, no groove.
-	tr.addUser("one")
-	tr.addUser("two")
-	if tr.overflowing() {
-		t.Fatal("transcript should not overflow while content fits")
-	}
-	fit := stripANSI(tr.view())
-	if strings.ContainsAny(fit, "█▄▀│") {
-		t.Errorf("expected no scrollbar glyphs while content fits; got:\n%q", fit)
-	}
-
-	// Enough lines to exceed 4 rows: now it overflows, thumb shrinks and the
-	// groove appears.
-	for i := 0; i < 10; i++ {
+	for i := 0; i < 12; i++ {
 		tr.addUser("line")
 	}
 	if !tr.overflowing() {
 		t.Fatal("transcript should overflow once content exceeds the viewport")
 	}
+	if tr.width != tr.totalWidth {
+		t.Errorf("width = %d, want full totalWidth %d (no reserved scrollbar column)", tr.width, tr.totalWidth)
+	}
 	view := stripANSI(tr.view())
-	if !strings.Contains(view, "▄") || !strings.Contains(view, "▀") {
-		t.Errorf("expected a rounded pill thumb (▄ top, ▀ bottom) while overflowing; got:\n%q", view)
-	}
-	if !strings.Contains(view, "│") {
-		t.Errorf("expected a groove │ while overflowing; got:\n%q", view)
-	}
-	if strings.Contains(view, "░") {
-		t.Errorf("scrollbar no longer uses the shaded track ░; got:\n%q", view)
+	if strings.ContainsAny(view, "█▄▀┃╻╹│░") {
+		t.Errorf("expected no simulated scrollbar glyphs in inline mode; got:\n%q", view)
 	}
 }
 
-// TestTranscriptScrollToRow checks the click/drag mapping: pressing the top of
-// the gutter scrolls to the top, the bottom scrolls to the bottom, and it is a
-// no-op when the content fits.
-func TestTranscriptScrollToRow(t *testing.T) {
+// TestTranscriptDrainCommittedAndLiveView verifies finalized blocks flush once
+// in order while streaming assistants and running tool cards stay in liveView.
+func TestTranscriptDrainCommittedAndLiveView(t *testing.T) {
 	tr := newTranscript(DefaultTheme())
-	tr.setSize(20, 4)
+	tr.setSize(40, 10)
 
-	// Content fits: dragging must not move a non-scrollable viewport.
-	tr.addUser("only line")
-	tr.scrollToRow(3)
-	if tr.vp.YOffset() != 0 {
-		t.Errorf("scrollToRow on non-overflowing viewport moved offset to %d, want 0", tr.vp.YOffset())
-	}
-
-	for i := 0; i < 20; i++ {
-		tr.addUser("line")
-	}
-	if !tr.overflowing() {
-		t.Fatal("expected overflow after filling the transcript")
+	tr.addBanner("BANNER")
+	tr.addUser("prompt")
+	// Empty activity block should be skipped without leaving stray blank lines.
+	tr.startActivity()
+	tr.finalizeActivity(0, "")
+	if !tr.hasCommitted() {
+		t.Fatal("expected banner and user blocks ready to drain")
 	}
 
-	tr.scrollToRow(0)
-	if !tr.vp.AtTop() {
-		t.Errorf("dragging to row 0 should scroll to the top; YOffset=%d", tr.vp.YOffset())
+	// Start a streaming assistant block; drain must stop before it.
+	tr.appendDelta("partial reply")
+	chunk := stripANSI(tr.drainCommitted())
+	if !strings.Contains(chunk, "BANNER") || !strings.Contains(chunk, "prompt") {
+		t.Fatalf("expected committed banner and prompt in chunk, got:\n%q", chunk)
+	}
+	if strings.Contains(chunk, "partial reply") {
+		t.Fatalf("streaming assistant must not drain before finalize:\n%q", chunk)
+	}
+	if !strings.HasSuffix(chunk, "\n") {
+		t.Fatalf("expected trailing newline separator on drained chunk, got %q", chunk)
+	}
+	if tr.drainCommitted() != "" {
+		t.Fatal("second drain should be empty when only streaming block remains")
 	}
 
-	tr.scrollToRow(tr.viewportHeight() - 1)
-	if !tr.vp.AtBottom() {
-		t.Errorf("dragging to the last row should scroll to the bottom; YOffset=%d", tr.vp.YOffset())
+	// Live view shows only unflushed blocks, capped to maxRows tail lines.
+	tr.appendDelta("\nline2\nline3\nline4")
+	live := stripANSI(tr.liveView(2))
+	if strings.Count(live, "\n")+1 != 2 {
+		t.Fatalf("liveView(2) line count = %d, want 2:\n%q", strings.Count(live, "\n")+1, live)
 	}
-}
-
-// TestModelScrollbarDrag drives the model with mouse press/motion/release on the
-// scrollbar column and asserts the drag state toggles and the viewport scrolls.
-func TestModelScrollbarDrag(t *testing.T) {
-	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 30, Height: 8})
-	for i := 0; i < 40; i++ {
-		m.transcript.addUser("line")
-	}
-	if !m.transcript.overflowing() {
-		t.Fatal("expected the transcript to overflow")
+	if !strings.Contains(live, "line4") {
+		t.Fatalf("expected tail line4 in liveView(2):\n%q", live)
 	}
 
-	col := m.width - 1
-	// Press at the top of the gutter: drag begins and the view jumps to the top.
-	m = apply(t, m, tea.MouseClickMsg{X: col, Y: 0, Button: tea.MouseLeft})
-	if !m.draggingScrollbar {
-		t.Fatal("left press on the scrollbar column should start dragging")
+	// Running tool card stays mutable until finished.
+	card := &toolCard{id: "c1", name: "bash", state: cardRunning}
+	tr.finalizeTurn(agentcore.AssistantMessage{
+		RoleField: agentcore.RoleAssistant,
+		Content:   agentcore.ContentList{agentcore.NewTextContent("done text")},
+	})
+	tr.addToolCard(card)
+	afterTurn := stripANSI(tr.drainCommitted())
+	if !strings.Contains(afterTurn, "done text") {
+		t.Fatalf("expected finalized assistant reply drained:\n%q", afterTurn)
 	}
-	if !m.transcript.vp.AtTop() {
-		t.Errorf("press at row 0 should scroll to top; YOffset=%d", m.transcript.vp.YOffset())
+	if tr.hasCommitted() {
+		t.Fatal("running tool card should stay unflushed")
 	}
-
-	// Motion to the bottom row while held drags the thumb down.
-	m = apply(t, m, tea.MouseMotionMsg{X: col, Y: m.transcript.viewportHeight() - 1, Button: tea.MouseLeft})
-	if !m.transcript.vp.AtBottom() {
-		t.Errorf("motion to the last row while dragging should scroll to bottom; YOffset=%d", m.transcript.vp.YOffset())
+	card.state = cardSuccess
+	if !tr.hasCommitted() {
+		t.Fatal("completed tool card should become ready to drain")
 	}
-
-	// Release ends the drag.
-	m = apply(t, m, tea.MouseReleaseMsg{X: col, Y: 3, Button: tea.MouseLeft})
-	if m.draggingScrollbar {
-		t.Error("release should end the scrollbar drag")
-	}
-
-	// A press away from the gutter column must not start a drag.
-	m = apply(t, m, tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
-	if m.draggingScrollbar {
-		t.Error("press off the scrollbar column should not start dragging")
+	if got := stripANSI(tr.drainCommitted()); !strings.Contains(got, "bash") {
+		t.Fatalf("expected completed tool card drained:\n%q", got)
 	}
 }
 

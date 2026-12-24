@@ -152,6 +152,17 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 	}
 
 	runCfg := run.NewConfig(p.Model, env.ProviderName, thinking, env.Provider, creds, run.ToolRegistry(env.Tools), run.TodoReminders(env.Tools), env.Schedule)
+	if env.DeliveryGate != nil {
+		prevFollowUp := runCfg.GetFollowUpMessages
+		runCfg.GetFollowUpMessages = func(ctx context.Context, agentCtx *agentcore.AgentContext) []agentcore.AgentMessage {
+			if prevFollowUp != nil {
+				if msgs := prevFollowUp(ctx, agentCtx); len(msgs) > 0 {
+					return msgs
+				}
+			}
+			return env.DeliveryGate.FollowUpMessages(ctx, agentCtx)
+		}
+	}
 	runCfg.SessionID = hs.header.ID
 	runCfg.Subagents = tracker
 	// Route auto-compaction checkpoints to the shared memory root so a rebuild can

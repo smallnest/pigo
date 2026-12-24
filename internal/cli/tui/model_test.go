@@ -9,7 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/smallnest/pigo/internal/cli/ui"
+	"github.com/smallnest/pigo/internal/agentcore"
 )
 
 // TestModelQuitKeys verifies the root model returns tea.Quit on the standard
@@ -31,19 +31,23 @@ func TestModelQuitKeys(t *testing.T) {
 	}
 }
 
-// TestModelViewShell verifies the empty shell renders on the alt-screen and,
-// once a size is known, occupies the full terminal height (empty transcript rows
-// + status bar + input line), with the real status bar (#386) painting its
-// fields.
+// TestModelViewShell verifies the empty shell renders in inline (primary-screen)
+// mode with compact height (input + status bar) and MouseModeNone so the
+// terminal provides native scrollback, scrollbar, and text selection.
 func TestModelViewShell(t *testing.T) {
 	m := NewModel(Options{Model: "test-model"})
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 60, Height: 10})
-	view := next.View()
-	if !view.AltScreen {
-		t.Error("View should request the alt-screen")
+	m = next.(Model)
+	view := m.View()
+	if view.AltScreen {
+		t.Error("View should default to inline mode (AltScreen=false)")
 	}
-	if got := strings.Count(view.Content, "\n"); got != 9 {
-		t.Errorf("newline count = %d, want 9 (10 rows)", got)
+	if view.MouseMode != tea.MouseModeNone {
+		t.Errorf("View.MouseMode = %v, want MouseModeNone", view.MouseMode)
+	}
+	wantRows := m.input.Height() + m.statusLineHeight()
+	if got := strings.Count(view.Content, "\n") + 1; got != wantRows {
+		t.Errorf("inline row count = %d, want %d", got, wantRows)
 	}
 	if !strings.Contains(view.Content, "test-model") {
 		t.Errorf("status bar model field missing from view: %q", view.Content)
@@ -106,68 +110,87 @@ func TestModelNewlineKeys(t *testing.T) {
 	}
 }
 
-// TestModelSelectionCopy drives a mouse selection over a transcript line and
-// asserts Ctrl+C copies the selected text (over OSC52) and clears the selection.
-func TestModelSelectionCopy(t *testing.T) {
-	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 40, Height: 12})
-	m.transcript.addUser("hello world")
-
-	// Locate the rendered screen cell where the text begins so the test does not
-	// hard-code the transcript's bottom-stick row.
-	rows := strings.Split(m.renderContent(), "\n")
-	y, x := -1, -1
-	for i, r := range rows {
-		plain := stripANSI(r)
-		if idx := strings.Index(plain, "hello world"); idx >= 0 {
-			y = i
-			x = ui.Width(plain[:idx])
-			break
-		}
-	}
-	if y < 0 {
-		t.Fatal("rendered screen did not contain the transcript text")
-	}
-
-	// Select exactly "hello world" (11 display cells) on that row.
-	m.sel = selection{active: true, anchor: point{x, y}, cursor: point{x + 11, y}}
-	next, cmd := m.Update(keyPress("ctrl+c"))
+// TestModelInlineFlushesCommittedBlocksToScrollback verifies inline mode
+// flushes finalized blocks (banner, user turn, finalized assistant turn) via
+// tea.Println while keeping streaming deltas in the live View().
+func TestModelInlineFlushesCommittedBlocksToScrollback(t *testing.T) {
+	m := NewModel(Options{})
+	m.transcript.addBanner("BANNER LINE")
+	next, cmd := m.Update(tea.WindowSizeMsg{Width: 60, Height: 12})
+	m = next.(Model)
 	if cmd == nil {
-		t.Fatal("ctrl+c with a selection should emit a clipboard command")
+		t.Fatal("expected WindowSizeMsg to flush committed banner to scrollback")
 	}
-	if got := fmt.Sprintf("%s", cmd()); got != "hello world" {
-		t.Errorf("copied %q, want %q", got, "hello world")
+	if m.transcript.flushed != 1 {
+		t.Fatalf("flushed = %d, want 1 after banner", m.transcript.flushed)
 	}
-	if !next.(Model).sel.empty() {
-		t.Error("selection should be cleared after Ctrl+C copies it")
+	if strings.Contains(stripANSI(m.View().Content), "BANNER LINE") {
+		t.Fatal("flushed banner should not remain in live inline View")
+	}
+
+	m.transcript.addUser("hello inline")
+	next, cmd = m.Update(nil)
+	m = next.(Model)
+	if cmd == nil {
+		t.Fatal("expected committed user block to emit a print command")
+	}
+	if m.transcript.flushed != 2 {
+		t.Fatalf("flushed = %d, want 2 after user block", m.transcript.flushed)
+	}
+
+	// Streaming assistant deltas stay in the live View without advancing flushed.
+	next, _ = m.Update(textDeltaMsg{delta: "streaming chunk"})
+	m = next.(Model)
+	if m.transcript.flushed != 2 {
+		t.Fatalf("streaming assistant should not flush early: flushed = %d", m.transcript.flushed)
+	}
+	if !strings.Contains(stripANSI(m.View().Content), "streaming chunk") {
+		t.Fatalf("expected streaming chunk in live View:\n%s", stripANSI(m.View().Content))
+	}
+
+	// Finalizing the turn flushes the assistant block and clears it from live View.
+	next, cmd = m.Update(turnEndMsg{msg: agentcore.AssistantMessage{
+		RoleField: agentcore.RoleAssistant,
+		Content:   agentcore.ContentList{agentcore.NewTextContent("final inline answer")},
+	}})
+	m = next.(Model)
+	if cmd == nil {
+		t.Fatal("expected finalized assistant turn to emit a print command")
+	}
+	if m.transcript.flushed != len(m.transcript.blocks) {
+		t.Fatalf("flushed = %d, want %d after turn end", m.transcript.flushed, len(m.transcript.blocks))
+	}
+	if strings.Contains(stripANSI(m.View().Content), "final inline answer") {
+		t.Fatal("flushed assistant answer should not remain in live inline View")
 	}
 }
 
-func TestModelDragSelectionCopiesOnRelease(t *testing.T) {
-	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 40, Height: 12})
-	m.transcript.addUser("hello world")
-
-	rows := strings.Split(m.renderContent(), "\n")
-	y, x := -1, -1
-	for i, row := range rows {
-		plain := stripANSI(row)
-		if idx := strings.Index(plain, "hello world"); idx >= 0 {
-			y = i
-			x = ui.Width(plain[:idx])
-			break
-		}
+// TestModelModalUsesAltScreenAndRestoresInline verifies full-screen modals like
+// /theme switch to AltScreen while open and restore inline mode on close,
+// deferring scrollback flushes until after AltScreen exits.
+func TestModelModalUsesAltScreenAndRestoresInline(t *testing.T) {
+	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 60, Height: 16})
+	if m.View().AltScreen {
+		t.Fatal("expected inline mode before opening modal")
 	}
-	if y < 0 {
-		t.Fatal("rendered screen did not contain the transcript text")
+	next, _ := m.runSlash("/theme")
+	m = next.(Model)
+	if !m.picker.active || !m.View().AltScreen {
+		t.Fatal("expected /theme modal to enter AltScreen")
 	}
 
-	m = apply(t, m, tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: y})
-	m = apply(t, m, tea.MouseMotionMsg{Button: tea.MouseLeft, X: x + 11, Y: y})
-	_, cmd := m.Update(tea.MouseReleaseMsg{Button: tea.MouseLeft, X: x + 11, Y: y})
+	// Closing the modal via Esc restores inline mode and defers any pending flush.
+	m.transcript.addSystem("notice while modal open")
+	next, cmd := m.Update(keyPress("esc"))
+	m = next.(Model)
+	if m.picker.active || m.View().AltScreen {
+		t.Fatal("closing /theme modal should restore inline mode (AltScreen=false)")
+	}
 	if cmd == nil {
-		t.Fatal("releasing a drag selection should emit a clipboard command")
+		t.Fatal("closing modal with pending committed block should schedule deferred flush")
 	}
-	if got := fmt.Sprintf("%s", cmd()); got != "hello world" {
-		t.Errorf("copied %q, want %q", got, "hello world")
+	if m.transcript.hasCommitted() != true {
+		t.Fatal("committed block should wait for deferred flush after exiting AltScreen")
 	}
 }
 
@@ -447,9 +470,9 @@ func TestModelSubagentPanelHeightReservation(t *testing.T) {
 	if got := m.transcript.viewportHeight(); got != base-2 {
 		t.Errorf("transcript height with 2 panel rows = %d, want %d (base %d - 2)", got, base-2, base)
 	}
-	// Every rendered frame stays exactly Height rows tall regardless of the panel.
-	if got := strings.Count(m.View().Content, "\n"); got != 19 {
-		t.Errorf("newline count = %d, want 19 (20 rows)", got)
+	// Every rendered inline frame stays within Height rows regardless of the panel.
+	if got := strings.Count(m.View().Content, "\n") + 1; got > 20 {
+		t.Errorf("inline row count = %d, want <= 20", got)
 	}
 }
 
