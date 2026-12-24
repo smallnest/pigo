@@ -292,10 +292,9 @@ func (p subagentPanel) expandedLines(row *subagentRow, width int) []string {
 	return wrapped
 }
 
-// wrapToWidth breaks s into segments no wider than width display columns, cutting
-// on the column boundary (there is no word-aware wrapping here — sub-agent output
-// is arbitrary text/code). An empty line yields one empty segment so blank lines
-// in the output are preserved.
+// wrapToWidth breaks s into segments no wider than width display columns using
+// the shared ANSI- and grapheme-safe WrapToWidth primitive. An empty line yields
+// one empty segment so blank lines in the output are preserved.
 func wrapToWidth(s string, width int) []string {
 	if width <= 0 {
 		return []string{s}
@@ -303,17 +302,7 @@ func wrapToWidth(s string, width int) []string {
 	if s == "" {
 		return []string{""}
 	}
-	var segs []string
-	for s != "" {
-		seg := TruncateToWidth(s, width)
-		if seg == "" { // guard against no forward progress on odd-width runes
-			segs = append(segs, s)
-			break
-		}
-		segs = append(segs, seg)
-		s = s[len(seg):]
-	}
-	return segs
+	return strings.Split(WrapToWidth(s, width), "\n")
 }
 
 // render builds one status line for a row: "{cursor}⏺ {desc} · {activity}
@@ -323,18 +312,21 @@ func wrapToWidth(s string, width int) []string {
 // to stand out; otherwise the glyph + head take the spinner color and the
 // parenthetical stats are dim, mirroring the spinner line.
 func (r subagentRow) render(theme Theme, now time.Time, selected bool) string {
+	desc := singleLine(r.desc)
+	model := singleLine(r.model)
+	activity := singleLine(r.activity)
 	var head strings.Builder
 	head.WriteString("⏺")
-	if r.desc != "" {
-		fmt.Fprintf(&head, " %s", r.desc)
+	if desc != "" {
+		fmt.Fprintf(&head, " %s", desc)
 	}
-	if r.model != "" {
-		fmt.Fprintf(&head, " [%s]", r.model)
+	if model != "" {
+		fmt.Fprintf(&head, " [%s]", model)
 	}
-	if r.desc != "" || r.model != "" {
+	if desc != "" || model != "" {
 		head.WriteString(" ·")
 	}
-	fmt.Fprintf(&head, " %s", r.activity)
+	fmt.Fprintf(&head, " %s", activity)
 
 	stats := formatElapsed(now.Sub(r.start))
 	if r.tokens > 0 {

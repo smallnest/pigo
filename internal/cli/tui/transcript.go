@@ -572,9 +572,22 @@ func (t *transcript) drainCommitted() string {
 	return joined
 }
 
+// hasLiveContent reports whether any unflushed block renders non-empty content
+// in the live inline region.
+func (t *transcript) hasLiveContent() bool {
+	t.width = t.totalWidth
+	for i := t.flushed; i < len(t.blocks); i++ {
+		if t.renderBlockCached(i) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // liveView renders only unflushed blocks (blocks[t.flushed:]) for the live
-// inline region above the composer/spinner, capping output to the bottom
-// maxRows lines so the inline frame never overflows the terminal height.
+// inline region above the composer/spinner, hard-wrapping over-wide lines and
+// capping output to the bottom maxRows lines so the inline frame never
+// overflows the terminal height.
 func (t *transcript) liveView(maxRows int) string {
 	t.width = t.totalWidth
 	var parts []string
@@ -589,6 +602,15 @@ func (t *transcript) liveView(maxRows int) string {
 		return ""
 	}
 	joined := strings.Join(parts, "\n\n")
+	if t.width > 0 {
+		lines := strings.Split(joined, "\n")
+		for i, ln := range lines {
+			if ansi.StringWidth(ln) > t.width {
+				lines[i] = ansi.Hardwrap(ln, t.width, false)
+			}
+		}
+		joined = strings.Join(lines, "\n")
+	}
 	if maxRows > 0 {
 		lines := strings.Split(joined, "\n")
 		if len(lines) > maxRows {

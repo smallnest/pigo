@@ -86,8 +86,8 @@ func (p btwPanel) copyableText() string {
 
 func (p btwPanel) buildBodyLines(theme Theme, width int) []string {
 	bodyWidth := width - 6
-	if bodyWidth < 12 {
-		bodyWidth = 12
+	if bodyWidth < 1 {
+		bodyWidth = 1
 	}
 	const indent = "    "
 
@@ -183,13 +183,14 @@ func (p btwPanel) layout(theme Theme, width, maxHeight int) (rendered string, he
 		Foreground(lipgloss.Color(theme.colors.user)).
 		Render("/btw")
 	header := "  " + btwLabel
-	if p.question != "" {
+	if q := singleLine(p.question); q != "" {
 		qLimit := width - 8
 		if qLimit < 4 {
 			qLimit = 4
 		}
-		header += " " + theme.System.Render(ansi.Truncate(p.question, qLimit, "…"))
+		header += " " + theme.System.Render(ansi.Truncate(q, qLimit, "…"))
 	}
+	header = TruncateToWidth(header, width)
 
 	var hints []string
 	if p.copyableText() != "" {
@@ -203,7 +204,7 @@ func (p btwPanel) layout(theme Theme, width, maxHeight int) (rendered string, he
 		hints = append(hints, theme.System.Render("↑/↓ to scroll"))
 	}
 	hints = append(hints, theme.System.Render("esc to close"))
-	footer := "  " + strings.Join(hints, theme.System.Render(" · "))
+	footer := TruncateToWidth("  "+strings.Join(hints, theme.System.Render(" · ")), width)
 
 	lines := make([]string, 0, chromeLines+visibleBody)
 	lines = append(lines, rule, header, "")

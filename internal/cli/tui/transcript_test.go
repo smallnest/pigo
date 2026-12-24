@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/cli/ui"
@@ -614,5 +615,22 @@ func TestTranscriptActivityPartsSeparatedByBlankLines(t *testing.T) {
 	}
 	if !(summary < thought && thought < first && first < second) {
 		t.Errorf("unexpected ordering summary=%d thought=%d first=%d second=%d", summary, thought, first, second)
+	}
+}
+
+func TestTranscriptLiveViewHardWrapsAndCapsRows(t *testing.T) {
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(12, 10)
+	tr.appendDelta("这是非常长的一段中文测试内容abcdefghijklmnopqrstuvwxyz1234567890")
+
+	live := tr.liveView(3)
+	lines := strings.Split(live, "\n")
+	if len(lines) > 3 {
+		t.Fatalf("liveView(3) returned %d lines, want <= 3:\n%q", len(lines), live)
+	}
+	for i, ln := range lines {
+		if w := ansi.StringWidth(ln); w > 12 {
+			t.Errorf("line %d width = %d (>12): %q", i, w, ln)
+		}
 	}
 }

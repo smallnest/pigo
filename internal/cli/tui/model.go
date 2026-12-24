@@ -174,6 +174,18 @@ type Model struct {
 	// pendingClearScreen requests a primary-screen clear before flushing the next
 	// session's banner and history after /clear, /resume, or /branch.
 	pendingClearScreen bool
+	// pendingPrint buffers committed scrollback chunks until Bubble Tea has
+	// flushed the erased live inline frame.
+	pendingPrint []string
+	// printDeferred is true while a flushScrollbackMsg timer is in flight.
+	printDeferred bool
+	// liveWasVisible tracks whether the previous inline frame rendered live
+	// unflushed transcript content.
+	liveWasVisible bool
+	// lastFrameHeight records the previous inline frame row count so shrinking
+	// transitions (slash menu close, multi-line submit, spinner stop) defer
+	// tea.Println until Bubble Tea's flush ticker erases the taller frame.
+	lastFrameHeight int
 
 	// spinner is the animated "working" indicator (verb + elapsed/token/effort
 	// stats) shown on the row above the input while a run is in flight.
@@ -333,14 +345,68 @@ func batchCmds(a, b tea.Cmd) tea.Cmd {
 	}
 }
 
+const scrollbackDeferDelay = 35 * time.Millisecond
+
+func deferScrollbackCmd() tea.Cmd {
+	return tea.Tick(scrollbackDeferDelay, func(time.Time) tea.Msg {
+		return flushScrollbackMsg{}
+	})
+}
+
+func splitScrollbackChunks(chunk string, maxLines int) []string {
+	lines := strings.Split(chunk, "\n")
+	if maxLines <= 0 || len(lines) <= maxLines {
+		return []string{chunk}
+	}
+	var out []string
+	for i := 0; i < len(lines); {
+		end := i + maxLines
+		if end > len(lines) {
+			end = len(lines)
+		}
+		if len(lines)-end == 1 && lines[end] == "" && end-i > 1 {
+			end--
+		}
+		part := strings.Join(lines[i:end], "\n")
+		if part == "" {
+			part = " "
+		}
+		out = append(out, part)
+		i = end
+	}
+	return out
+}
+
+func (m Model) maxScrollbackChunkLines() int {
+	if m.height <= 0 {
+		return 0
+	}
+	frameH := strings.Count(m.renderContent(), "\n") + 1
+	if m.lastFrameHeight > frameH {
+		frameH = m.lastFrameHeight
+	}
+	avail := m.height - frameH - 1
+	if avail < 1 {
+		return 1
+	}
+	return avail
+}
+
 func (m *Model) flushScrollbackCmd() tea.Cmd {
 	var seq []tea.Cmd
 	if m.pendingClearScreen {
 		m.pendingClearScreen = false
 		seq = append(seq, func() tea.Msg { return tea.ClearScreen() })
 	}
-	if chunk := m.transcript.drainCommitted(); chunk != "" {
-		seq = append(seq, tea.Println(chunk))
+	if len(m.pendingPrint) > 0 {
+		chunks := m.pendingPrint
+		m.pendingPrint = nil
+		maxLines := m.maxScrollbackChunkLines()
+		for _, chunk := range chunks {
+			for _, part := range splitScrollbackChunks(chunk, maxLines) {
+				seq = append(seq, tea.Println(part))
+			}
+		}
 	}
 	switch len(seq) {
 	case 0:
@@ -353,20 +419,49 @@ func (m *Model) flushScrollbackCmd() tea.Cmd {
 }
 
 // Update implements tea.Model. It delegates message handling to update and, in
-// inline mode, flushes newly finalized transcript blocks into native terminal
-// scrollback via tea.Println.
+// inline mode, buffers finalized transcript blocks and flushes them into native
+// terminal scrollback via tea.Println after any prior live region or taller
+// inline frame is erased.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	wasModal := m.modalActive()
+	hadLive := m.liveWasVisible
+	prevFrameH := m.lastFrameHeight
+	_, isFlush := msg.(flushScrollbackMsg)
 	next, cmd := m.update(msg)
 	nm, ok := next.(Model)
-	if !ok || nm.quitting || nm.width <= 0 || nm.modalActive() {
+	if !ok || nm.width <= 0 || nm.modalActive() {
 		return next, cmd
 	}
-	if wasModal && (nm.transcript.hasCommitted() || nm.pendingClearScreen) {
-		deferCmd := tea.Tick(35*time.Millisecond, func(time.Time) tea.Msg {
-			return flushScrollbackMsg{}
-		})
-		return nm, batchCmds(cmd, deferCmd)
+	if nm.quitting {
+		if chunk := nm.transcript.drainCommitted(); chunk != "" {
+			nm.pendingPrint = append(nm.pendingPrint, chunk)
+		}
+		if len(nm.pendingPrint) > 0 {
+			return nm, tea.Sequence(nm.flushScrollbackCmd(), cmd)
+		}
+		return nm, cmd
+	}
+	if wasModal && (nm.transcript.hasCommitted() || len(nm.pendingPrint) > 0 || nm.pendingClearScreen) {
+		nm.printDeferred = true
+		nm.lastFrameHeight = 0
+		return nm, batchCmds(cmd, deferScrollbackCmd())
+	}
+	if chunk := nm.transcript.drainCommitted(); chunk != "" {
+		nm.pendingPrint = append(nm.pendingPrint, chunk)
+	}
+	nm.liveWasVisible = nm.transcript.hasLiveContent()
+	newFrameH := strings.Count(nm.renderContent(), "\n") + 1
+	nm.lastFrameHeight = newFrameH
+	if len(nm.pendingPrint) == 0 && !nm.pendingClearScreen {
+		return nm, cmd
+	}
+	shrank := prevFrameH > 0 && newFrameH < prevFrameH
+	if (hadLive || shrank) && !isFlush && !nm.printDeferred {
+		nm.printDeferred = true
+		return nm, batchCmds(cmd, deferScrollbackCmd())
+	}
+	if nm.printDeferred {
+		return nm, cmd
 	}
 	return nm, batchCmds(nm.flushScrollbackCmd(), cmd)
 }
@@ -374,6 +469,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case flushScrollbackMsg:
+		m.printDeferred = false
 		return m, nil
 
 	case gateNoticeMsg:
@@ -432,7 +528,13 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// bubbletea, avoiding glamour's own OSC query leak.
 		m.terminalDark = msg.IsDark()
 		if m.theme.Name == "auto" {
+			prevDark := m.theme.Dark
 			m.applyTheme(ResolveTheme("auto", m.terminalDark))
+			if m.theme.Dark != prevDark && m.transcript.flushed == 1 &&
+				len(m.transcript.blocks) == 1 && m.transcript.blocks[0].role == roleBanner {
+				m.transcript.flushed = 0
+				m.pendingClearScreen = true
+			}
 			return m, nil
 		}
 		SetMarkdownDark(m.theme.Dark)
@@ -937,7 +1039,15 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.interruptOrQuit()
 	case "ctrl+o":
 		// Expand all collapsed activity summaries and details, or collapse them all.
-		m.transcript.toggleCollapsibles()
+		if m.transcript.toggleCollapsibles() {
+			m.relayout()
+			if m.transcript.flushed > 0 {
+				m.pendingClearScreen = true
+				m.transcript.flushed = 0
+				m.pendingPrint = nil
+				m.printDeferred = false
+			}
+		}
 		return m, nil
 	case "ctrl+d":
 		// Ctrl+D quits only when idle; mid-run it is ignored so a run is never
@@ -1886,9 +1996,13 @@ func (m Model) renderContent() string {
 		runningH = strings.Count(runningBlock, "\n")
 	}
 
-	maxLive := height - statusH - bottomH - runningH
-	if maxLive > 0 && !m.running && maxLive > 1 {
-		maxLive-- // reserve one blank separator line above bottom chrome
+	reserve := 1
+	if !m.running {
+		reserve = 2 // extra blank separator line above bottom chrome
+	}
+	maxLive := height - statusH - bottomH - runningH - reserve
+	if maxLive < 0 {
+		maxLive = 0
 	}
 	live := ""
 	if maxLive > 0 {
@@ -1919,6 +2033,7 @@ func (m *Model) relayout() {
 	if m.width <= 0 || m.height <= 0 {
 		return
 	}
+	m.input.SetWidth(m.width)
 	rows := m.height - m.statusLineHeight()
 	if m.btw.active {
 		rows -= m.btw.panelHeight(m.theme, m.width, m.btwMaxHeight())
@@ -1936,7 +2051,6 @@ func (m *Model) relayout() {
 		rows = 0
 	}
 	m.transcript.setSize(m.width, rows)
-	m.input.SetWidth(m.width)
 }
 
 // transcriptHeight returns the fallback number of rows for the transcript before

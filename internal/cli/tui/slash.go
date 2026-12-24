@@ -200,26 +200,34 @@ func (mn slashMenu) current() (runtime.SlashCommand, bool) {
 // truncated to the width so it never wraps. Returns "" when inactive so the
 // model omits the overlay entirely (and its row) while idle.
 func (mn slashMenu) view(width int) string {
-	if !mn.active || len(mn.filtered) == 0 {
+	if width <= 0 || !mn.active || len(mn.filtered) == 0 {
 		return ""
 	}
 	start, end := mn.window()
+	narrow := width <= 2
 	rowWidth := width - 2 // reserve the caret / indent column
-	if rowWidth < 1 {
+	if narrow {
 		rowWidth = width
 	}
 	var b strings.Builder
 	for i := start; i < end; i++ {
 		c := mn.filtered[i]
-		line := "/" + c.Name
-		if c.Description != "" {
-			line += "  " + c.Description
+		line := "/" + singleLine(c.Name)
+		if desc := singleLine(c.Description); desc != "" {
+			line += "  " + desc
 		}
 		line = TruncateToWidth(line, rowWidth)
+		prefix := "  "
 		if i == mn.selected {
-			b.WriteString(mn.theme.Accent.Render("› " + line))
+			prefix = "› "
+		}
+		if narrow {
+			prefix = ""
+		}
+		if i == mn.selected {
+			b.WriteString(mn.theme.Accent.Render(prefix + line))
 		} else {
-			b.WriteString(mn.theme.System.Render("  " + line))
+			b.WriteString(mn.theme.System.Render(prefix + line))
 		}
 		if i < end-1 {
 			b.WriteByte('\n')

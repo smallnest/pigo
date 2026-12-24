@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/smallnest/pigo/internal/cli"
+	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/runtime"
 )
 
@@ -255,6 +256,31 @@ func TestSlashMenuRanksBuiltinsBeforeSkills(t *testing.T) {
 		if !strings.Contains(rendered, "/"+builtin) {
 			t.Fatalf("built-in /%s missing from visible popup window:\n%s", builtin, rendered)
 		}
+	}
+}
+
+func TestSlashMenuMultilineDescriptionAndNarrowWidths(t *testing.T) {
+	reg := runtime.NewSlashRegistry()
+	reg.AddBuiltin(runtime.SlashCommand{
+		Name:        "demo",
+		Description: "first line\nsecond line\tmore",
+		Action:      func(string) string { return "" },
+	})
+	mn := newSlashMenu(DefaultTheme())
+	mn.refresh("/d", reg)
+
+	full := mn.view(80)
+	if strings.Count(full, "\n") != 0 {
+		t.Fatalf("multiline description inflated menu rows:\n%q", full)
+	}
+	for _, width := range []int{2, 12} {
+		out := mn.view(width)
+		if w := ui.Width(out); w > width {
+			t.Errorf("menu width at %d = %d (>%d): %q", width, w, width, stripANSI(out))
+		}
+	}
+	if got := mn.view(0); got != "" {
+		t.Fatalf("menu view(0) = %q, want empty", got)
 	}
 }
 

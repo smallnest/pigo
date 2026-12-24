@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/smallnest/pigo/internal/agentcore"
 )
@@ -261,6 +262,8 @@ func keyPress(s string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: 'y', Mod: tea.ModCtrl}
 	case "ctrl+t":
 		return tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl}
+	case "ctrl+o":
+		return tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl}
 	case "up":
 		return tea.KeyPressMsg{Code: tea.KeyUp}
 	case "down":
@@ -627,5 +630,224 @@ func TestModelPromptHistoryDedupsAndStashesDraft(t *testing.T) {
 	m = apply(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	if got := m.input.Value(); got != "draft" {
 		t.Errorf("↓ should restore the stashed draft %q, got %q", "draft", got)
+	}
+}
+
+// TestModelStreamingTurnDefersPrintlnUntilLiveCleared verifies that committing
+// a streamed assistant turn defers tea.Println until after Bubble Tea's flush
+// ticker erases the unrendered live streaming lines, keeps subsequent chunks
+// ordered in FIFO order, and never livelocks if a new stream starts before the
+// deferred flush fires.
+func TestModelStreamingTurnDefersPrintlnUntilLiveCleared(t *testing.T) {
+	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 60, Height: 16})
+	m.running = true
+
+	// Stream raw Markdown into the live region.
+	next, _ := m.Update(textDeltaMsg{delta: "**北京实时天气**"})
+	m = next.(Model)
+	if !m.liveWasVisible {
+		t.Fatal("expected liveWasVisible=true after streaming delta")
+	}
+
+	// Finalizing the turn drains the rendered block into pendingPrint, clears the
+	// live view immediately, and defers tea.Println via flushScrollbackMsg.
+	next, cmd := m.Update(turnEndMsg{msg: agentcore.AssistantMessage{
+		RoleField: agentcore.RoleAssistant,
+		Content:   agentcore.ContentList{agentcore.NewTextContent("**北京实时天气**")},
+	}})
+	m = next.(Model)
+	if m.transcript.flushed != len(m.transcript.blocks) {
+		t.Fatalf("flushed = %d, want %d after turn end", m.transcript.flushed, len(m.transcript.blocks))
+	}
+	if strings.Contains(stripANSI(m.View().Content), "北京实时天气") {
+		t.Fatalf("expected live view cleared after turn end:\n%s", stripANSI(m.View().Content))
+	}
+	if !m.printDeferred {
+		t.Fatal("expected printDeferred=true when transitioning from live streaming text to scrollback")
+	}
+	if len(m.pendingPrint) != 1 || !strings.Contains(stripANSI(m.pendingPrint[0]), "北京实时天气") {
+		t.Fatalf("unexpected pendingPrint after turn end: %#v", m.pendingPrint)
+	}
+	if cmd == nil {
+		t.Fatal("expected deferred flush timer cmd")
+	}
+
+	// A runEndMsg arriving while deferred appends in FIFO order without flushing early.
+	next, _ = m.Update(runEndMsg{})
+	m = next.(Model)
+	if !m.printDeferred {
+		t.Fatal("expected printDeferred to remain true while timer is in flight")
+	}
+	if len(m.pendingPrint) < 1 || !strings.Contains(stripANSI(m.pendingPrint[0]), "北京实时天气") {
+		t.Fatalf("expected first pendingPrint chunk to remain the assistant turn: %#v", m.pendingPrint)
+	}
+
+	// Even if a new streaming turn starts before the timer fires, flushScrollbackMsg
+	// must flush without re-deferring/livelocking.
+	m.liveWasVisible = true
+	next, flushCmd := m.Update(flushScrollbackMsg{})
+	m = next.(Model)
+	if m.printDeferred {
+		t.Fatal("flushScrollbackMsg must not re-defer and livelock")
+	}
+	if len(m.pendingPrint) != 0 {
+		t.Fatalf("expected pendingPrint drained on flushScrollbackMsg, got %d chunks", len(m.pendingPrint))
+	}
+	if flushCmd == nil {
+		t.Fatal("expected flushScrollbackMsg to emit tea.Println cmd")
+	}
+}
+
+func TestSplitScrollbackChunks(t *testing.T) {
+	// Fits in a single chunk.
+	if got := splitScrollbackChunks("a\nb\n", 5); len(got) != 1 || got[0] != "a\nb\n" {
+		t.Fatalf("single chunk = %#v", got)
+	}
+
+	// Keeps trailing blank line attached instead of emitting an empty chunk.
+	got := splitScrollbackChunks("l1\nl2\nl3\nl4\n", 2)
+	if len(got) != 3 {
+		t.Fatalf("got %d chunks (%#v), want 3", len(got), got)
+	}
+	for i, ch := range got {
+		if ch == "" {
+			t.Fatalf("chunk %d must not be empty", i)
+		}
+		if lines := strings.Count(ch, "\n") + 1; lines > 2 {
+			t.Fatalf("chunk %d has %d lines (>2): %#v", i, lines, ch)
+		}
+	}
+	if got[2] != "l4\n" {
+		t.Fatalf("expected trailing newline attached to last chunk, got %#v", got[2])
+	}
+
+	// maxLines=1 substitutes space for a solitary blank line so insertAbove emits it.
+	gotOne := splitScrollbackChunks("a\n\nb", 1)
+	if len(gotOne) != 3 || gotOne[0] != "a" || gotOne[1] != " " || gotOne[2] != "b" {
+		t.Fatalf("maxLines=1 chunks = %#v", gotOne)
+	}
+}
+
+func TestModelFrameShrinkDefersPrintlnForSlashMenuAndMultilineInput(t *testing.T) {
+	t.Run("slash menu close defers println", func(t *testing.T) {
+		m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 80, Height: 20})
+		m = typeInto(t, m, "/he").(Model)
+		if !m.menu.active {
+			t.Fatal("expected slash menu active")
+		}
+		tallFrame := m.lastFrameHeight
+		next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = next.(Model)
+		if m.menu.active {
+			t.Fatal("expected slash menu closed on enter")
+		}
+		if m.lastFrameHeight >= tallFrame {
+			t.Fatalf("expected frame height to shrink: before=%d after=%d", tallFrame, m.lastFrameHeight)
+		}
+		if !m.printDeferred {
+			t.Fatal("expected printDeferred=true after frame shrank on slash menu close")
+		}
+		if cmd == nil {
+			t.Fatal("expected deferred flush timer cmd")
+		}
+		next, flushCmd := m.Update(flushScrollbackMsg{})
+		m = next.(Model)
+		if m.printDeferred || len(m.pendingPrint) != 0 || flushCmd == nil {
+			t.Fatalf("expected deferred output flushed on flushScrollbackMsg (deferred=%v pending=%d cmdNil=%v)",
+				m.printDeferred, len(m.pendingPrint), flushCmd == nil)
+		}
+	})
+
+	t.Run("multiline input submit defers println", func(t *testing.T) {
+		m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 80, Height: 20})
+		m.input.SetValue("line1\nline2\nline3")
+		next, _ := m.Update(nil)
+		m = next.(Model)
+		tallFrame := m.lastFrameHeight
+		next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = next.(Model)
+		if m.lastFrameHeight >= tallFrame {
+			t.Fatalf("expected frame height to shrink after multiline submit: before=%d after=%d", tallFrame, m.lastFrameHeight)
+		}
+		if !m.printDeferred || cmd == nil {
+			t.Fatal("expected deferred println after multiline input shrank")
+		}
+		next, flushCmd := m.Update(flushScrollbackMsg{})
+		m = next.(Model)
+		if m.printDeferred || len(m.pendingPrint) != 0 || flushCmd == nil {
+			t.Fatal("expected deferred multiline prompt flushed")
+		}
+	})
+}
+
+func TestModelQuickQuitFlushesPendingPrint(t *testing.T) {
+	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 80, Height: 20})
+	m.pendingPrint = []string{"pending final line\n"}
+	m.printDeferred = true
+	next, cmd := m.Update(keyPress("ctrl+c"))
+	m = next.(Model)
+	if !m.quitting {
+		t.Fatal("expected quitting=true")
+	}
+	if len(m.pendingPrint) != 0 {
+		t.Fatalf("expected pendingPrint flushed on quit, got %d", len(m.pendingPrint))
+	}
+	if cmd == nil {
+		t.Fatal("expected sequence cmd flushing pendingPrint before quit")
+	}
+}
+
+func TestModelCtrlORedrawsFlushedCollapsible(t *testing.T) {
+	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 80, Height: 20})
+	m.transcript.startActivity()
+	m.transcript.addToolCard(&toolCard{
+		name:     "bash",
+		input:    map[string]any{"command": "ls"},
+		response: []respNode{{text: "a.go"}},
+		state:    cardSuccess,
+	})
+	m.transcript.finalizeActivity(time.Second, "thinking")
+	m.transcript.finalizeTurn(agentcore.AssistantMessage{})
+	next, _ := m.Update(nil)
+	m = next.(Model)
+	if m.transcript.flushed == 0 {
+		t.Fatal("expected completed activity flushed")
+	}
+	m.pendingClearScreen = false
+	next, cmd := m.Update(keyPress("ctrl+o"))
+	m = next.(Model)
+	if cmd == nil {
+		t.Fatal("expected clear+reprint cmd after ctrl+o on flushed activity")
+	}
+	if m.printDeferred {
+		next, flushCmd := m.Update(flushScrollbackMsg{})
+		m = next.(Model)
+		if flushCmd == nil {
+			t.Fatal("expected deferred flush cmd after ctrl+o")
+		}
+	}
+	if m.transcript.flushed != len(m.transcript.blocks) {
+		t.Fatalf("expected re-flushed after ctrl+o, flushed=%d blocks=%d", m.transcript.flushed, len(m.transcript.blocks))
+	}
+}
+
+func TestModelBackgroundColorMsgRepaintsFlushedBanner(t *testing.T) {
+	m := NewModel(Options{Theme: "auto"})
+	m.transcript.addBanner("STARTUP BANNER")
+	m = apply(t, m, tea.WindowSizeMsg{Width: 80, Height: 20})
+	if m.transcript.flushed != 1 {
+		t.Fatalf("expected banner flushed, got %d", m.transcript.flushed)
+	}
+	// Flip dark -> light via BackgroundColorMsg (white background).
+	next, cmd := m.Update(tea.BackgroundColorMsg{Color: lipgloss.Color("#ffffff")})
+	m = next.(Model)
+	if m.theme.Dark {
+		t.Fatal("expected auto theme to switch to light palette")
+	}
+	if cmd == nil {
+		t.Fatal("expected clear+reprint cmd after auto theme flipped on flushed banner")
+	}
+	if m.transcript.flushed != 1 {
+		t.Fatalf("expected banner re-flushed after theme flip, got %d", m.transcript.flushed)
 	}
 }

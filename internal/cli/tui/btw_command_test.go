@@ -276,3 +276,21 @@ func TestTUIBtwOverlayScrollsLongAnswerAndStaysWithinHeight(t *testing.T) {
 		t.Fatalf("scroll after pgup = %d, want 0", m.btw.scroll)
 	}
 }
+
+func TestTUIBtwNarrowTerminalAndMultilineQuestion(t *testing.T) {
+	var p btwPanel
+	p.openStatic("first line\nsecond line question", "a very long answer line that wraps cleanly", "", "")
+	rendered, height, _, _ := p.layout(DefaultTheme(), 16, 10)
+	lines := strings.Split(rendered, "\n")
+	if len(lines) != height {
+		t.Fatalf("line count = %d, layout height = %d", len(lines), height)
+	}
+	if height > 10 {
+		t.Fatalf("height = %d exceeds maxHeight 10", height)
+	}
+	for i, ln := range lines {
+		if w := ansi.StringWidth(ln); w > 16 {
+			t.Errorf("line %d width = %d (>16): %q", i, w, ansi.Strip(ln))
+		}
+	}
+}

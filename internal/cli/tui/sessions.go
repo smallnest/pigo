@@ -39,6 +39,10 @@ func (m Model) resetSessionView(history []agentcore.Message) Model {
 	m.lastToolCard = nil
 	m.subagents = subagentPanel{}
 	m.pendingClearScreen = true
+	m.pendingPrint = nil
+	m.printDeferred = false
+	m.liveWasVisible = false
+	m.lastFrameHeight = 0
 	m.recap.timerSeq++
 	m.recap.requestSeq++
 	m.recap.conversationRev++

@@ -115,6 +115,43 @@ func TestTruncateToWidthNonPositive(t *testing.T) {
 	}
 }
 
+func TestTruncateToWidthANSISafe(t *testing.T) {
+	th := DefaultTheme()
+	styled := th.Spinner.Render("✻ Working on a very long styled task description")
+	got := TruncateToWidth(styled, 12)
+	if w := ui.Width(got); w > 12 {
+		t.Fatalf("ANSI truncated width = %d (>12): %q", w, got)
+	}
+	if !strings.HasSuffix(got, ansiReset) {
+		t.Fatalf("ANSI truncated string must reset styling at end: %q", got)
+	}
+	if !strings.Contains(stripANSI(got), ellipsis) {
+		t.Fatalf("expected ellipsis in ANSI truncated text: %q", stripANSI(got))
+	}
+	if narrow := TruncateToWidth(styled, 1); ui.Width(narrow) > 1 {
+		t.Fatalf("width=1 ANSI truncated width = %d (>1): %q", ui.Width(narrow), narrow)
+	}
+}
+
+func TestWrapToWidthNormalizesAndHandlesANSI(t *testing.T) {
+	got := WrapToWidth("a\r\nb\tc", 20)
+	if strings.Contains(got, "\r") || strings.Contains(got, "\t") {
+		t.Fatalf("WrapToWidth should strip CR and expand tabs, got %q", got)
+	}
+	if got != "a\nb    c" {
+		t.Fatalf("WrapToWidth normalized = %q, want %q", got, "a\nb    c")
+	}
+
+	th := DefaultTheme()
+	styled := th.Accent.Render("hello world styled line")
+	wrapped := WrapToWidth(styled, 10)
+	for i, ln := range strings.Split(wrapped, "\n") {
+		if w := ui.Width(ln); w > 10 {
+			t.Errorf("wrapped ANSI line %d width = %d (>10): %q", i, w, ln)
+		}
+	}
+}
+
 // isValidBoundary reports whether s contains no invalid UTF-8, which would be
 // the tell-tale of a cut inside a multibyte rune.
 func isValidBoundary(s string) bool {

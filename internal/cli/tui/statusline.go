@@ -339,6 +339,7 @@ func (b *limitedBuffer) String() string { return b.buf.String() }
 func cleanStatusLineOutput(out string) []string {
 	out = strings.ReplaceAll(out, "\r\n", "\n")
 	out = strings.ReplaceAll(out, "\r", "\n")
+	out = strings.ReplaceAll(out, "\t", "    ")
 	var lines []string
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimRight(line, " \t")

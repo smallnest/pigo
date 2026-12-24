@@ -300,3 +300,25 @@ func TestSubagentPanelModelTag(t *testing.T) {
 		t.Errorf("expected model tag in panel line, got %q", line)
 	}
 }
+
+func TestSubagentWrapToWidthNoPanicAndNoEllipsis(t *testing.T) {
+	segs := wrapToWidth("abc", 2)
+	if strings.Join(segs, "") != "abc" {
+		t.Fatalf("wrapToWidth(\"abc\", 2) altered content: %#v", segs)
+	}
+	cjk := wrapToWidth("你好世界abc", 4)
+	if strings.Contains(strings.Join(cjk, ""), ellipsis) {
+		t.Fatalf("wrapToWidth must not insert ellipsis: %#v", cjk)
+	}
+	if strings.Join(cjk, "") != "你好世界abc" {
+		t.Fatalf("wrapToWidth CJK altered content: %#v", cjk)
+	}
+
+	now := time.Now()
+	var p subagentPanel
+	p.updateWithModel("w1", "line1\nline2", "m\n1", "run\ning", 10, now)
+	view := p.view(DefaultTheme(), 80, now)
+	if strings.Count(view, "\n") != 0 {
+		t.Fatalf("expected single status line for multiline metadata, got:\n%q", view)
+	}
+}

@@ -150,6 +150,9 @@ func (c toolCard) renderHeader(theme Theme, width int) []string {
 	if arg := c.primaryArg(); arg != "" {
 		raw = c.name + "(" + arg + ")"
 	}
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	raw = strings.ReplaceAll(raw, "\r", "")
+	raw = strings.ReplaceAll(raw, "\t", "    ")
 	raw = strings.TrimRight(raw, "\n")
 
 	budget := 0
@@ -308,6 +311,7 @@ func parseToolResult(result string) []respNode {
 		if i := strings.LastIndexByte(ln, '\r'); i >= 0 {
 			ln = ln[i+1:]
 		}
+		ln = strings.ReplaceAll(ln, "\t", "    ")
 		if strings.TrimSpace(ln) == "" {
 			continue
 		}
