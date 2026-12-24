@@ -11,6 +11,46 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.23] - 2026-12-24
+
+### Added
+- **Task-aware Go semantic context (`[semantic]` / `--semantic`)**: opt-in
+  `repo_map`, `symbol_inspect`, `blast_radius`, and syntax/version-checked
+  `semantic_edit` tools backed by L0 `go/parser`, L1 `go/types`, and lazy
+  single-workspace `gopls` (`Content-Length` JSON-RPC framing in
+  `internal/jsonrpc`), automatically falling back to L0 when `gopls` is absent.
+- **Silent automatic delivery verification gate (`[review]` / `--review`)**:
+  runs `go build`, uncached `go test -json -count=1` (plus `-race` on
+  `thorough`), and deterministic AST risk scanning (`test_weakened`,
+  `//go:build`/`//go:embed`, exported API & concurrency checks) whenever Go
+  files change in a run; automatically bounces build/test/test-weakening
+  failures back to the agent (up to 2 retries) and prints a concise verified
+  summary at run end with zero slash commands required.
+- **Immutable Git baseline workspace & hardened recovery (`[workspace]` /
+  `--workspace=worktree`)**: `internal/workspace` baseline snapshots, isolated
+  candidate worktrees, complete `PatchSet` diffs, conflict-checked journaled
+  patch application, `MutationService` optimistic SHA-256 checks,
+  `BashJobStore.KillAndWait` process-group cleanup, and hardened `/rewind`.
+- **Claude Code-style TUI `/btw` bottom overlay**: works both idle and mid-run
+  without polluting the main transcript or persisted session, supports `c` to
+  copy, `↑`/`↓`/`PgUp`/`PgDn` scrolling, bare `/btw` replay, and closes only on
+  `Esc` (without interrupting an active run).
+
+### Changed
+- **Inline primary-screen TUI mode**: switched TUI from `AltScreen` + custom
+  character-cell scrollbar to primary-screen inline rendering
+  (`AltScreen: false`, `MouseModeNone`), flushing committed turns to native
+  terminal scrollback via `tea.Println` so the terminal renders its native
+  scrollbar, inertial scrolling, and text selection (full-screen modals
+  `/theme`, `/config`, `/swarm` still declaratively use `AltScreen`).
+- **Built-in slash commands ranked before skills**: TUI `/` autocomplete, REPL
+  Tab completion, and `/help` now rank built-in commands ahead of installed
+  skills, and registered previously missing `/memory` and `/rebuild` built-ins
+  with a regression test.
+- Updated bilingual docs (`docs/index.html`, `docs/web/features.html`,
+  `docs/web/configuration.html`, `docs/web/slash-commands.html`) and
+  `pigo doctor` feature validation.
+
 ## [0.5.22] - 2026-12-23
 
 ### Added
