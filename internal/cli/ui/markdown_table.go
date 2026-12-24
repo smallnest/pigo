@@ -51,7 +51,7 @@ func RenderMarkdownDocument(src string, width int, dark bool, render func(string
 		}
 	}
 	if !hasTable {
-		return render(src)
+		return renderProseWithTildeGuard(src, render)
 	}
 	parts := make([]string, 0, len(segments))
 	for _, seg := range segments {
@@ -64,7 +64,7 @@ func RenderMarkdownDocument(src string, width int, dark bool, render func(string
 		if strings.TrimSpace(seg.text) == "" {
 			continue
 		}
-		out, err := render(seg.text)
+		out, err := renderProseWithTildeGuard(seg.text, render)
 		if err != nil {
 			return "", err
 		}
@@ -73,6 +73,211 @@ func RenderMarkdownDocument(src string, width int, dark bool, render func(string
 		}
 	}
 	return "\n" + strings.Join(parts, "\n\n") + "\n", nil
+}
+
+func renderProseWithTildeGuard(text string, render func(string) (string, error)) (string, error) {
+	masked, placeholder := maskSingleTildes(text)
+	out, err := render(masked)
+	if err != nil {
+		return "", err
+	}
+	if placeholder != "" {
+		out = strings.ReplaceAll(out, placeholder, "~")
+	}
+	return out, nil
+}
+
+func pickTildePlaceholder(src string) string {
+	for r := rune(0xE07E); r <= 0xE0FF; r++ {
+		s := string(r)
+		if !strings.Contains(src, s) {
+			return s
+		}
+	}
+	return ""
+}
+
+// maskSingleTildes replaces standalone single '~' characters outside fenced
+// code blocks, inline code spans, bare URLs, and link destinations with a
+// 1-column PUA placeholder rune so goldmark's GFM single-tilde strikethrough
+// extension does not turn numeric ranges (2~3°C, 1~2 级) or Unix paths (~/foo)
+// into accidental <del> spans. Callers restore the placeholder to "~" after
+// rendering; genuine double-tilde ~~strikethrough~~ and \~ are preserved.
+func maskSingleTildes(src string) (string, string) {
+	if !strings.ContainsRune(src, '~') {
+		return src, ""
+	}
+	placeholder := pickTildePlaceholder(src)
+	if placeholder == "" {
+		return src, ""
+	}
+	lines := strings.Split(src, "\n")
+	var out strings.Builder
+	var prose []string
+	changed := false
+	flushProse := func() {
+		if len(prose) == 0 {
+			return
+		}
+		masked, didChange := maskSingleTildesProse(strings.Join(prose, "\n"), placeholder)
+		if didChange {
+			changed = true
+		}
+		out.WriteString(masked)
+		prose = prose[:0]
+	}
+
+	inFence := false
+	var fenceChar byte
+	fenceLen := 0
+	wrote := false
+	writeLine := func(s string) {
+		if wrote {
+			out.WriteByte('\n')
+		}
+		out.WriteString(s)
+		wrote = true
+	}
+
+	for _, line := range lines {
+		if inFence {
+			writeLine(line)
+			if isClosingFence(line, fenceChar, fenceLen) {
+				inFence = false
+			}
+			continue
+		}
+		if ch, n, ok := fenceLine(line); ok {
+			if len(prose) > 0 {
+				if wrote {
+					out.WriteByte('\n')
+				}
+				flushProse()
+				wrote = true
+			}
+			inFence = true
+			fenceChar = ch
+			fenceLen = n
+			writeLine(line)
+			continue
+		}
+		prose = append(prose, line)
+	}
+	if len(prose) > 0 {
+		if wrote {
+			out.WriteByte('\n')
+		}
+		flushProse()
+	}
+	if !changed {
+		return src, ""
+	}
+	return out.String(), placeholder
+}
+
+func maskSingleTildesProse(s, placeholder string) (string, bool) {
+	if !strings.ContainsRune(s, '~') {
+		return s, false
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	changed := false
+	for i := 0; i < len(s); {
+		ch := s[i]
+		if ch == '\\' {
+			if i+1 < len(s) {
+				b.WriteString(s[i : i+2])
+				i += 2
+			} else {
+				b.WriteByte(ch)
+				i++
+			}
+			continue
+		}
+		if ch == '`' {
+			k := 0
+			for i+k < len(s) && s[i+k] == '`' {
+				k++
+			}
+			if end := findClosingBackticks(s, i+k, k); end >= 0 {
+				b.WriteString(s[i : end+k])
+				i = end + k
+			} else {
+				b.WriteString(s[i : i+k])
+				i += k
+			}
+			continue
+		}
+		if ch == ']' && i+1 < len(s) && s[i+1] == '(' {
+			b.WriteString("](")
+			i += 2
+			depth := 1
+			for i < len(s) && depth > 0 && s[i] != '\n' {
+				c := s[i]
+				if c == '\\' && i+1 < len(s) {
+					b.WriteString(s[i : i+2])
+					i += 2
+					continue
+				}
+				if c == '(' {
+					depth++
+				} else if c == ')' {
+					depth--
+				}
+				b.WriteByte(c)
+				i++
+			}
+			continue
+		}
+		if ch == 'h' && (strings.HasPrefix(s[i:], "https://") || strings.HasPrefix(s[i:], "http://")) {
+			start := i
+			for i < len(s) {
+				c := s[i]
+				if c == ' ' || c == '\t' || c == '\n' || c == '\r' ||
+					c == ')' || c == '>' || c == ']' || c == '"' || c == '\'' {
+					break
+				}
+				i++
+			}
+			b.WriteString(s[start:i])
+			continue
+		}
+		if ch == '~' {
+			n := 0
+			for i+n < len(s) && s[i+n] == '~' {
+				n++
+			}
+			if n == 1 {
+				b.WriteString(placeholder)
+				changed = true
+			} else {
+				b.WriteString(s[i : i+n])
+			}
+			i += n
+			continue
+		}
+		b.WriteByte(ch)
+		i++
+	}
+	return b.String(), changed
+}
+
+func findClosingBackticks(s string, from, width int) int {
+	for i := from; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		n := 0
+		for i+n < len(s) && s[i+n] == '`' {
+			n++
+		}
+		if n == width {
+			return i
+		}
+		i += n
+	}
+	return -1
 }
 
 // splitMarkdownTables splits src into prose and top-level GFM table segments.
@@ -343,10 +548,14 @@ func inlineTableCell(dark bool, cell string) string {
 		}
 		inlineTableRenderers[dark] = r
 	}
-	out, err := r.Render(cell)
+	masked, placeholder := maskSingleTildes(cell)
+	out, err := r.Render(masked)
 	inlineTableMu.Unlock()
 	if err != nil {
 		return cell
+	}
+	if placeholder != "" {
+		out = strings.ReplaceAll(out, placeholder, "~")
 	}
 	return strings.TrimRight(out, "\n")
 }

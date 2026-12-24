@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/glamour"
 )
 
 var testANSI = regexp.MustCompile("\x1b\\[[0-9;]*m")
@@ -120,5 +122,124 @@ func TestRenderMarkdownDocumentWrapsTableToWidth(t *testing.T) {
 	}
 	if !wrapped {
 		t.Errorf("expected long cell content to be wrapped into the table:\n%s", plain)
+	}
+}
+
+func TestMaskSingleTildes(t *testing.T) {
+	cases := []struct {
+		name       string
+		in         string
+		wantMasked string
+		wantActive bool
+	}{
+		{
+			name:       "numeric ranges and paths masked",
+			in:         "最高 2~3℃，最低 -4~-6℃，风力 1~2 级，路径 ~/a 和 ~/b",
+			wantMasked: "最高 2\uE07E3℃，最低 -4\uE07E-6℃，风力 1\uE07E2 级，路径 \uE07E/a 和 \uE07E/b",
+			wantActive: true,
+		},
+		{
+			name:       "double tilde strikethrough preserved",
+			in:         "保留 ~~已删除~~ 与 2~3℃",
+			wantMasked: "保留 ~~已删除~~ 与 2\uE07E3℃",
+			wantActive: true,
+		},
+		{
+			name:       "only double tilde leaves input untouched",
+			in:         "保留 ~~已删除~~",
+			wantMasked: "保留 ~~已删除~~",
+			wantActive: false,
+		},
+		{
+			name:       "already escaped tilde untouched",
+			in:         `already \~ escaped and 2~3`,
+			wantMasked: "already \\~ escaped and 2\uE07E3",
+			wantActive: true,
+		},
+		{
+			name:       "fenced code blocks untouched",
+			in:         "```\n2~3\n```\n~~~\n4~5\n~~~\n6~7",
+			wantMasked: "```\n2~3\n```\n~~~\n4~5\n~~~\n6\uE07E7",
+			wantActive: true,
+		},
+		{
+			name:       "inline code spans untouched",
+			in:         "代码 `2~3` 和 ``a~b`` 以及正文 4~5",
+			wantMasked: "代码 `2~3` 和 ``a~b`` 以及正文 4\uE07E5",
+			wantActive: true,
+		},
+		{
+			name:       "urls and markdown link destinations untouched",
+			in:         "见 https://example.com/~user 和 [home](https://example.com/~alice) 和 [dir](~/foo) 范围 1~2",
+			wantMasked: "见 https://example.com/~user 和 [home](https://example.com/~alice) 和 [dir](~/foo) 范围 1\uE07E2",
+			wantActive: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			masked, placeholder := maskSingleTildes(tc.in)
+			if tc.wantActive && placeholder == "" {
+				t.Fatalf("expected non-empty placeholder for %q", tc.in)
+			}
+			if !tc.wantActive && placeholder != "" {
+				t.Fatalf("expected empty placeholder for %q, got %q", tc.in, placeholder)
+			}
+			if masked != tc.wantMasked {
+				t.Errorf("maskSingleTildes(%q)\n got: %q\nwant: %q", tc.in, masked, tc.wantMasked)
+			}
+			if placeholder != "" {
+				if got := strings.ReplaceAll(masked, placeholder, "~"); got != tc.in {
+					t.Errorf("round-trip mismatch:\n got: %q\nwant: %q", got, tc.in)
+				}
+			}
+		})
+	}
+}
+
+func TestRenderMarkdownDocumentSingleTildeNoStrikethrough(t *testing.T) {
+	src := strings.Join([]string{
+		"| 项目 | 范围 |",
+		"| --- | --- |",
+		"| 温度 | 2~3℃ / -4~-6℃ |",
+		"",
+		"今日全天：最高气温约 2~3℃，最低气温 -4~-6℃，风力很弱（西北风、东北风，1~2 级），无降水。",
+		"未来两天：西北阵风可达 5~6 级。",
+		"",
+		"真正删除：~~已删除~~ 链接：https://example.com/~user",
+	}, "\n")
+
+	for _, wrap := range []int{0, 60} {
+		r, err := glamour.NewTermRenderer(
+			glamour.WithStyles(MarkdownStyle(false)),
+			glamour.WithWordWrap(wrap),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := RenderMarkdownDocument(src, wrap, false, r.Render)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain := stripTestANSI(out)
+		for _, want := range []string{"2~3℃", "-4~-6℃", "1~2 级", "5~6 级", "https://example.com/~user"} {
+			if !strings.Contains(plain, want) {
+				t.Errorf("wrap=%d rendered text missing %q:\n%s", wrap, want, plain)
+			}
+		}
+		if strings.Contains(plain, `\~`) || strings.ContainsRune(plain, '\uE07E') {
+			t.Errorf("wrap=%d rendered output leaked placeholder or backslash-tilde:\n%s", wrap, plain)
+		}
+		for _, line := range strings.Split(out, "\n") {
+			if strings.Contains(line, "最高气温") || strings.Contains(line, "未来两天") {
+				if strings.Contains(line, "\x1b[9m") || strings.Contains(line, ";9m") {
+					t.Errorf("wrap=%d forecast line unexpectedly has strikethrough ANSI: %q", wrap, line)
+				}
+			}
+			if strings.Contains(line, "已删除") {
+				if !strings.Contains(line, "\x1b[9m") && !strings.Contains(line, ";9m") {
+					t.Errorf("wrap=%d double-tilde strikethrough lost ANSI styling: %q", wrap, line)
+				}
+			}
+		}
 	}
 }
