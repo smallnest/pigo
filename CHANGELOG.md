@@ -11,6 +11,26 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.24] - 2026-12-24
+
+### Fixed
+- **Inline TUI scrollback & rendering stability**: deferred and chunked
+  `tea.Println` scrollback flushes whenever live output or inline frame height
+  shrinks to eliminate duplicate unrendered/rendered Markdown and chrome leaks;
+  made `TruncateToWidth` / `WrapToWidth` ANSI-safe; fixed `subagentPanel`
+  slice-bounds panic and narrow-width/single-line bounds across TUI panels;
+  flushed buffered scrollback on quit, redrew flushed collapsibles on `Ctrl+O`,
+  repainted startup banner on theme flip, and updated composer width before
+  measuring height in `relayout`.
+- **Single-tilde numeric range rendering**: prevented GFM single-tilde `~...~`
+  parsing from turning numeric ranges (e.g. `2~3℃`, `-4~-6℃`, `1~2 级`) into
+  strikethrough while preserving `~~strikethrough~~`, code spans/blocks, and
+  URLs.
+- **Markdown table cell inline-only rendering**: prevented cells starting with
+  block-level Markdown syntax (such as `#`, `##`, `-`, `1.`, `>`, `---`) from
+  rendering as headers/blocks or producing blank borderless rows under table
+  headers.
+
 ## [0.5.23] - 2026-12-24
 
 ### Added
@@ -510,7 +530,10 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.21...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.24...HEAD
+[0.5.24]: https://github.com/smallnest/pigo/compare/v0.5.23...v0.5.24
+[0.5.23]: https://github.com/smallnest/pigo/compare/v0.5.22...v0.5.23
+[0.5.22]: https://github.com/smallnest/pigo/compare/v0.5.21...v0.5.22
 [0.5.21]: https://github.com/smallnest/pigo/compare/v0.5.20...v0.5.21
 [0.5.20]: https://github.com/smallnest/pigo/compare/v0.5.19...v0.5.20
 [0.5.19]: https://github.com/smallnest/pigo/compare/v0.5.18...v0.5.19
