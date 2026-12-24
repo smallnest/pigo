@@ -243,3 +243,66 @@ func TestRenderMarkdownDocumentSingleTildeNoStrikethrough(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderMarkdownTableBlockStarterCells(t *testing.T) {
+	src := strings.Join([]string{
+		"| # | 结论 | 严重度 |",
+		"| --- | --- | --- |",
+		"| P0-1 | 降级为代码坏味道 | 整洁性 |",
+		"| ## | - item | 1. |",
+		"| > quote | --- | **bold** _italic_ `code` ~~del~~ |",
+	}, "\n")
+
+	out, err := RenderMarkdownDocument(src, 120, false, fakeRender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "48;5;63") {
+		t.Fatalf("header '#' must not render as purple H1 block: %q", out)
+	}
+
+	plain := stripTestANSI(out)
+	rowLines := 0
+	for _, ln := range strings.Split(plain, "\n") {
+		trimmed := strings.TrimSpace(ln)
+		if trimmed == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(trimmed, "┌"):
+			if !strings.HasSuffix(trimmed, "┐") {
+				t.Errorf("broken top border: %q", trimmed)
+			}
+		case strings.HasPrefix(trimmed, "├"):
+			if !strings.HasSuffix(trimmed, "┤") {
+				t.Errorf("broken divider border: %q", trimmed)
+			}
+		case strings.HasPrefix(trimmed, "└"):
+			if !strings.HasSuffix(trimmed, "┘") {
+				t.Errorf("broken bottom border: %q", trimmed)
+			}
+		case strings.HasPrefix(trimmed, "│"):
+			rowLines++
+			if !strings.HasSuffix(trimmed, "│") {
+				t.Errorf("broken row border: %q", trimmed)
+			}
+		default:
+			t.Errorf("unexpected borderless line in table (e.g. blank gap under header): %q\nfull:\n%s", trimmed, plain)
+		}
+	}
+	// 1 header row + 3 body rows = 4 row lines (no extra blank row under header).
+	if rowLines != 4 {
+		t.Errorf("row line count = %d, want 4:\n%s", rowLines, plain)
+	}
+	for _, want := range []string{"│ # ", "##", "- item", "1.", "> quote", "---", "bold", "italic", "code", "del"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("table missing %q:\n%s", want, plain)
+		}
+	}
+	if !strings.Contains(out, ";1mbold") && !strings.Contains(out, "\x1b[1mbold") {
+		t.Errorf("inline **bold** lost ANSI styling: %q", out)
+	}
+	if !strings.Contains(out, ";9mdel") && !strings.Contains(out, "\x1b[9mdel") {
+		t.Errorf("inline ~~del~~ lost ANSI styling: %q", out)
+	}
+}

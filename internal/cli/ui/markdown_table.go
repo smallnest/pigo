@@ -7,6 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/table"
 	"github.com/charmbracelet/glamour"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // GFM tables are rendered by pigo rather than glamour: glamour v1's table
@@ -524,10 +525,68 @@ var (
 	inlineTableRenderers = map[bool]*glamour.TermRenderer{}
 )
 
+func pickCellSentinel(src string) string {
+	for r := rune(0xE000); r <= 0xE07D; r++ {
+		s := string(r)
+		if !strings.Contains(src, s) {
+			return s
+		}
+	}
+	return ""
+}
+
+// stripSentinelAndSpace removes the PUA inline-guard sentinel and the single
+// synthetic space after it, skipping any ANSI CSI sequences emitted between
+// them by glamour.
+func stripSentinelAndSpace(rendered, sentinel string) string {
+	idx := strings.Index(rendered, sentinel)
+	if idx < 0 {
+		return rendered
+	}
+	without := rendered[:idx] + rendered[idx+len(sentinel):]
+	pos := idx
+	for pos < len(without) {
+		if without[pos] == '\x1b' && pos+1 < len(without) && without[pos+1] == '[' {
+			j := pos + 2
+			for j < len(without) && (without[j] < 0x40 || without[j] > 0x7E) {
+				j++
+			}
+			if j < len(without) {
+				pos = j + 1
+				continue
+			}
+			break
+		}
+		if without[pos] == ' ' {
+			return without[:pos] + without[pos+1:]
+		}
+		break
+	}
+	return without
+}
+
+// trimBlankANSILines trims leading and trailing lines that contain only
+// whitespace and/or ANSI escape sequences.
+func trimBlankANSILines(s string) string {
+	lines := strings.Split(s, "\n")
+	start := 0
+	for start < len(lines) && strings.TrimSpace(ansi.Strip(lines[start])) == "" {
+		start++
+	}
+	end := len(lines)
+	for end > start && strings.TrimSpace(ansi.Strip(lines[end-1])) == "" {
+		end--
+	}
+	return strings.Join(lines[start:end], "\n")
+}
+
 // inlineTableCell renders one cell's inline Markdown with no document margin
-// or block spacing so it can be dropped into a table cell.
+// or block spacing so it can be dropped into a table cell. A PUA sentinel
+// prefix keeps goldmark from parsing block-level starters (#, ##, -, 1., >,
+// ---, fences) inside a cell as headings/lists/quotes/rules.
 func inlineTableCell(dark bool, cell string) string {
-	if strings.TrimSpace(cell) == "" {
+	trimmed := strings.TrimSpace(cell)
+	if trimmed == "" {
 		return ""
 	}
 	inlineTableMu.Lock()
@@ -544,26 +603,34 @@ func inlineTableCell(dark bool, cell string) string {
 		)
 		if err != nil {
 			inlineTableMu.Unlock()
-			return cell
+			return trimmed
 		}
 		inlineTableRenderers[dark] = r
 	}
-	masked, placeholder := maskSingleTildes(cell)
-	out, err := r.Render(masked)
+	masked, tildePlaceholder := maskSingleTildes(trimmed)
+	sentinel := pickCellSentinel(masked)
+	input := masked
+	if sentinel != "" {
+		input = sentinel + " " + masked
+	}
+	out, err := r.Render(input)
 	inlineTableMu.Unlock()
 	if err != nil {
-		return cell
+		return trimmed
 	}
-	if placeholder != "" {
-		out = strings.ReplaceAll(out, placeholder, "~")
+	if sentinel != "" {
+		out = stripSentinelAndSpace(out, sentinel)
 	}
-	return strings.TrimRight(out, "\n")
+	if tildePlaceholder != "" {
+		out = strings.ReplaceAll(out, tildePlaceholder, "~")
+	}
+	return trimBlankANSILines(out)
 }
 
 func renderMarkdownTable(tbl markdownTable, width int, dark bool) string {
 	headers := make([]string, len(tbl.headers))
 	for i, cell := range tbl.headers {
-		headers[i] = inlineTableCell(dark, cell)
+		headers[i] = strings.ReplaceAll(inlineTableCell(dark, cell), "\n", " ")
 	}
 	rows := make([][]string, len(tbl.rows))
 	for i, row := range tbl.rows {
