@@ -40,6 +40,11 @@ type Config struct {
 	APIKey          string
 	MaxOutputTokens int
 	ServiceTier     string
+	// Style holds historical samples of the user's own writing — their durable
+	// user/feedback memories and their past prompts (see CollectStyle). When
+	// non-empty the predictor is told to mirror the user's tone; when empty the
+	// request is byte-identical to the memory-less prompt.
+	Style []string
 }
 
 const systemPrompt = `You predict the user's most likely next prompt in a coding-assistant conversation.
@@ -48,6 +53,17 @@ Return only the predicted next user prompt, without quotes, labels, explanation,
 Write in the same language as the conversation. Make it concise and directly usable as the user's next message.`
 
 const instruction = `Predict the user's next message. Return only that message.`
+
+// stylePromptSection is appended to the system prompt only when historical
+// samples of the user's own writing were supplied (Config.Style). It scopes the
+// samples to tone only: they steer HOW the prediction is written, never WHAT it
+// says.
+const stylePromptSection = `
+
+The developer's own historical writing is given between <user_style> tags: their
+recorded preferences and prompts they typed before. Mirror HOW they write —
+language, wording, brevity, level of detail, punctuation, tone. Do not copy or
+restate its content, and do not mention it in your answer.`
 
 // Generate produces a predicted next user prompt from msgs without modifying msgs.
 func Generate(ctx context.Context, cfg Config, msgs []agentcore.Message) (string, error) {
@@ -71,13 +87,19 @@ func Generate(ctx context.Context, cfg Config, msgs []agentcore.Message) (string
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	prompt := systemPrompt
+	userContent := "<conversation>\n" + transcript + "\n</conversation>\n\n" + instruction
+	if style := buildStyleBlock(cfg.Style); style != "" {
+		prompt += stylePromptSection
+		userContent = "<user_style>\n" + style + "\n</user_style>\n\n" + userContent
+	}
 	stream, err := provider.StreamFnFromProvider(cfg.Provider)(streamCtx, cfg.Model, provider.LlmContext{
-		SystemPrompt: systemPrompt,
+		SystemPrompt: prompt,
 		Messages: agentcore.MessageList{
 			agentcore.UserMessage{
 				RoleField: agentcore.RoleUser,
 				Content: agentcore.ContentList{agentcore.NewTextContent(
-					"<conversation>\n" + transcript + "\n</conversation>\n\n" + instruction,
+					userContent,
 				)},
 			},
 		},

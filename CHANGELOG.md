@@ -11,6 +11,17 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+### Added
+- **Next-prompt prediction mirrors the user's own tone from historical memory**:
+  before predicting, pigo now reads the user's durable `user` / `feedback`
+  memories relevant to the current topic plus the prompts they actually typed in
+  recent sessions of the same project, then feeds a deduped, character-budgeted
+  `<user_style>` block to the isolated prediction request and instructs the model
+  to mirror how the user writes (language, wording, brevity, punctuation, tone)
+  without changing what it predicts. Every source is optional and fail-open — a
+  disabled memory store, unreadable session or failing search degrades to the
+  previous plain prediction, and the lookup never bumps memory recall counts.
+
 ## [0.5.27] - 2026-12-25
 
 ### Added

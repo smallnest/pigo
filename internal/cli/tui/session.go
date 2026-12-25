@@ -577,15 +577,22 @@ func (s *runSession) recapCmd(turns int, auto bool, reqSeq int) tea.Cmd {
 	}
 }
 
-// predictPromptCmd snapshots the live request settings and conversation, then
-// runs one isolated next-prompt prediction off the UI goroutine.
+// predictPromptCmd snapshots the live request settings, conversation and
+// historical-memory sources, then runs one isolated next-prompt prediction off
+// the UI goroutine. The user's historical memory (durable user/feedback entries
+// plus their own past prompts in this project) is collected inside the command
+// so the prediction mirrors their tone; every source is optional and fail-open,
+// so a missing memory store or session store just yields the plain prediction.
 func (s *runSession) predictPromptCmd(seq int) tea.Cmd {
 	live := *s.live
 	msgs := append(agentcore.MessageList(nil), s.agentCtx.Messages...)
+	store, cwd, sessionID, mem := s.store, s.cwd, s.header.ID, s.memstore
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), predict.RequestTimeout)
 		defer cancel()
-		text, err := predict.Generate(ctx, cli.BuildPredictConfig(ctx, &live, s.creds), msgs)
+		cfg := cli.BuildPredictConfig(ctx, &live, s.creds)
+		cfg.Style = predict.CollectStyle(ctx, cli.PredictStyleSources(mem, store, cwd, sessionID), msgs)
+		text, err := predict.Generate(ctx, cfg, msgs)
 		return predictionDoneMsg{text: text, err: err, seq: seq}
 	}
 }
