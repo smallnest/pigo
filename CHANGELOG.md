@@ -11,6 +11,8 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.28] - 2026-12-25
+
 ### Added
 - **Next-prompt prediction mirrors the user's own tone from historical memory**:
   before predicting, pigo now reads the user's durable `user` / `feedback`
@@ -592,7 +594,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.27...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.28...HEAD
+[0.5.28]: https://github.com/smallnest/pigo/compare/v0.5.27...v0.5.28
 [0.5.27]: https://github.com/smallnest/pigo/compare/v0.5.26...v0.5.27
 [0.5.26]: https://github.com/smallnest/pigo/compare/v0.5.25...v0.5.26
 [0.5.25]: https://github.com/smallnest/pigo/compare/v0.5.24...v0.5.25
