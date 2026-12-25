@@ -11,6 +11,17 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.25] - 2026-12-25
+
+### Fixed
+- **Slash command alias renamed to `/effort`**: corrected the reasoning-effort
+  alias from `/effect` to `/effort` (still an alias of `/think`), including the
+  CLI docs.
+
+### Documentation
+- Added impermanence-inspired interactive animations to the documentation web
+  pages.
+
 ## [0.5.24] - 2026-12-24
 
 ### Fixed
@@ -530,7 +541,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.24...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.25...HEAD
+[0.5.25]: https://github.com/smallnest/pigo/compare/v0.5.24...v0.5.25
 [0.5.24]: https://github.com/smallnest/pigo/compare/v0.5.23...v0.5.24
 [0.5.23]: https://github.com/smallnest/pigo/compare/v0.5.22...v0.5.23
 [0.5.22]: https://github.com/smallnest/pigo/compare/v0.5.21...v0.5.22
