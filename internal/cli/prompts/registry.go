@@ -310,7 +310,7 @@ func RegisterLiveCommands(reg *runtime.SlashRegistry, live *cli.LiveConfig, cred
 		},
 	})
 	// thinkAction views or switches the reasoning-effort level. It backs both
-	// /think and its alias /effect, so the two commands share identical behavior.
+	// /think and its alias /effort, so the two commands share identical behavior.
 	thinkAction := func(args string) string {
 		lvl := strings.TrimSpace(args)
 		if lvl == "" {
@@ -334,7 +334,7 @@ func RegisterLiveCommands(reg *runtime.SlashRegistry, live *cli.LiveConfig, cred
 		Action:       thinkAction,
 	})
 	reg.AddBuiltin(runtime.SlashCommand{
-		Name:         "effect",
+		Name:         "effort",
 		ArgumentHint: "[off|minimal|low|medium|high|xhigh|max]",
 		Description:  "alias of /think: view or switch the reasoning-effort level",
 		Action:       thinkAction,

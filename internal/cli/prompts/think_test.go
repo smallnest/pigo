@@ -59,16 +59,16 @@ func TestThinkCommandRejectsInvalid(t *testing.T) {
 	}
 }
 
-// TestEffectAliasesThink verifies /effect behaves identically to /think: it
-// switches the live thinking level and a bare /effect reports the current level.
-func TestEffectAliasesThink(t *testing.T) {
+// TestEffortAliasesThink verifies /effort behaves identically to /think: it
+// switches the live thinking level and a bare /effort reports the current level.
+func TestEffortAliasesThink(t *testing.T) {
 	live := &cli.LiveConfig{Model: "test", ProviderName: "test", ThinkingLevel: agentcore.ThinkingMedium}
 	reg := runtime.NewSlashRegistry()
 	RegisterLiveCommands(reg, live, nil)
 
-	out, err := reg.ResolveOutcome("/effect high")
+	out, err := reg.ResolveOutcome("/effort high")
 	if err != nil {
-		t.Fatalf("ResolveOutcome /effect high: %v", err)
+		t.Fatalf("ResolveOutcome /effort high: %v", err)
 	}
 	if live.ThinkingLevel != agentcore.ThinkingHigh {
 		t.Errorf("ThinkingLevel = %q, want high", live.ThinkingLevel)
@@ -77,11 +77,11 @@ func TestEffectAliasesThink(t *testing.T) {
 		t.Errorf("message = %q, want it to mention high", out.Message)
 	}
 
-	out, err = reg.ResolveOutcome("/effect")
+	out, err = reg.ResolveOutcome("/effort")
 	if err != nil {
-		t.Fatalf("ResolveOutcome /effect: %v", err)
+		t.Fatalf("ResolveOutcome /effort: %v", err)
 	}
 	if !strings.Contains(out.Message, "high") {
-		t.Errorf("bare /effect message = %q, want current level high", out.Message)
+		t.Errorf("bare /effort message = %q, want current level high", out.Message)
 	}
 }
