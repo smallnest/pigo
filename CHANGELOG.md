@@ -11,6 +11,38 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.27] - 2026-12-25
+
+### Added
+- **Model-backed hooks (`prompt` / `agent`)**: alongside `command` hooks, a hook
+  may now be `type = "prompt"` (one isolated, tool-free model completion over the
+  hook instruction plus the event JSON) or `type = "agent"` (a sub-agent that may
+  use the session's tools before deciding). Both answer with the same JSON
+  decision protocol as command hooks (`decision` / `reason` / `additionalContext`
+  / `updatedInput`), tolerating fenced or prose-wrapped replies; model or parse
+  failures stay fail-open (warn and skip, never block). Evaluations run under the
+  hook's timeout and re-read live session model state, so a mid-session `/model`
+  switch applies to the next evaluation.
+- **`[hooks]` in `config.toml`**: lifecycle hooks can now be declared in the
+  global `config.toml` `[hooks]` table using the same `event → [{matcher, hooks}]`
+  shape as `config.json`. Layers append-merge in firing order — global
+  `config.json` < global `config.toml` < project `.pigo/config.json` (project
+  hooks remain trust-gated).
+- **`/hooks` slash command** (REPL and TUI): lists the hooks that actually apply
+  in the current session — event, matcher, type, command or prompt summary,
+  timeout and source file — and supports filtering by event name or free text.
+
+### Changed
+- Hook resolution now goes through a shared `ResolveHookLayers` / `MergeHookLayers`
+  seam used by both the runtime and `/hooks`, and the model evaluator is wired
+  into the REPL, TUI, headless and process-isolated sub-agent (`subagent_rpc`)
+  drivers.
+
+### Documentation
+- README Hooks section documents the hook types, `config.toml` `[hooks]` syntax,
+  layered resolution and `/hooks`; `config.toml.example` gains a commented
+  `[hooks]` example.
+
 ## [0.5.26] - 2026-12-25
 
 ### Fixed
@@ -549,7 +581,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.26...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.27...HEAD
+[0.5.27]: https://github.com/smallnest/pigo/compare/v0.5.26...v0.5.27
 [0.5.26]: https://github.com/smallnest/pigo/compare/v0.5.25...v0.5.26
 [0.5.25]: https://github.com/smallnest/pigo/compare/v0.5.24...v0.5.25
 [0.5.24]: https://github.com/smallnest/pigo/compare/v0.5.23...v0.5.24
