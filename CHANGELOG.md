@@ -11,6 +11,14 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.26] - 2026-12-25
+
+### Fixed
+- **`/effort` thinking level now persists**: switching the reasoning-effort
+  level with `/effort` (or its alias `/think`) now writes `thinking_level` to
+  `config.toml`, so the choice survives the next launch; comments, ordering,
+  and unrelated keys are preserved and the command reports the saved path.
+
 ## [0.5.25] - 2026-12-25
 
 ### Fixed
@@ -541,7 +549,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.25...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.26...HEAD
+[0.5.26]: https://github.com/smallnest/pigo/compare/v0.5.25...v0.5.26
 [0.5.25]: https://github.com/smallnest/pigo/compare/v0.5.24...v0.5.25
 [0.5.24]: https://github.com/smallnest/pigo/compare/v0.5.23...v0.5.24
 [0.5.23]: https://github.com/smallnest/pigo/compare/v0.5.22...v0.5.23
