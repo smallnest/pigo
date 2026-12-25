@@ -250,6 +250,7 @@ func NewModel(opts Options) Model {
 		BaseURL:       opts.BaseURL,
 		Protocol:      opts.Protocol,
 		ThinkingLevel: opts.ThinkingLevel,
+		ConfigPath:    defaultConfigPath(),
 		ContextWindow: func() int {
 			if opts.ContextWindow > 0 {
 				return opts.ContextWindow

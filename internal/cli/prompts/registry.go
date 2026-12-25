@@ -21,6 +21,7 @@ import (
 
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/cli"
+	"github.com/smallnest/pigo/internal/cli/config"
 	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/provider"
@@ -325,7 +326,17 @@ func RegisterLiveCommands(reg *runtime.SlashRegistry, live *cli.LiveConfig, cred
 			return fmt.Sprintf("think: invalid level %q (want off|minimal|low|medium|high|xhigh|max)", lvl)
 		}
 		live.ThinkingLevel = v
-		return fmt.Sprintf("think level set to %s (applies to the next turn)", v)
+		notice := fmt.Sprintf("think level set to %s (applies to the next turn)", v)
+		// Persist the level to config.toml's top-level thinking_level so the next
+		// launch keeps it. An empty ConfigPath (embedders, tests) skips writing.
+		if live.ConfigPath != "" {
+			if err := config.UpdateString(live.ConfigPath, "thinking_level", string(v)); err != nil {
+				notice += fmt.Sprintf(" (not saved: %v)", err)
+			} else {
+				notice += fmt.Sprintf(" (saved to %s)", live.ConfigPath)
+			}
+		}
+		return notice
 	}
 	reg.AddBuiltin(runtime.SlashCommand{
 		Name:         "think",

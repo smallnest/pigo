@@ -240,6 +240,7 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		BaseURL:       opts.BaseURL,
 		Protocol:      opts.Protocol,
 		ThinkingLevel: opts.ThinkingLevel,
+		ConfigPath:    defaultConfigPath(),
 		ContextWindow: func() int {
 			if opts.ContextWindow > 0 {
 				return opts.ContextWindow

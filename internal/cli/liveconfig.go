@@ -33,6 +33,10 @@ type LiveConfig struct {
 	// ThinkingLevel is the reasoning-effort level applied to each turn. It is
 	// seeded from the resolved config chain and read on every prompt.
 	ThinkingLevel agentcore.ThinkingLevel
+	// ConfigPath is the user config.toml path that live-state commands (/think,
+	// /effort) persist their changes to. Empty disables persistence (embedders,
+	// tests, and headless runs that never expose slash commands).
+	ConfigPath string
 	// ContextWindow is the model's total context-token budget, used to gate
 	// automatic compaction. When 0 the window is unknown and auto-compaction is
 	// disabled; the REPL seeds it with a conservative default so long sessions
