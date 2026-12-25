@@ -33,12 +33,12 @@ import (
 	"github.com/smallnest/pigo/internal/compaction"
 	"github.com/smallnest/pigo/internal/hooks"
 	"github.com/smallnest/pigo/internal/memory"
-	"github.com/smallnest/pigo/internal/review"
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/predict"
 	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/recap"
+	"github.com/smallnest/pigo/internal/review"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
 	"github.com/smallnest/pigo/internal/subagentstatus"
@@ -304,6 +304,7 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 	// registered here rather than in newSlashRegistry. A nil mgr is a no-op.
 	s.syncIdleMessages()
 	trust.RegisterCommand(s.slash, mgr, cwd)
+	run.RegisterHooksCommand(s.slash, cwd, mgr != nil && mgr.IsTrusted(cwd))
 
 	// Wire hooks uniformly with every other driver (#425): resolve the trust-gated
 	// hook set, build the dispatcher, dispatch SessionStart once, and compose the
@@ -324,6 +325,7 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		s.onEvent = baseOnEvent
 	} else if d := run.BuildDispatcher(set, s.hookDeps); d != nil {
 		s.dispatcher = d
+		run.InstallModelEvaluator(d, cli.HookModelSettings(s.live, s.creds, s.reg, cwd))
 		if s.reminders == nil {
 			s.reminders = runtime.NewReminderRegistry()
 		}

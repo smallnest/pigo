@@ -116,8 +116,19 @@ func handleSubAgentRequest(ctx context.Context, enc *json.Encoder, req *jsonrpc.
 	// warning rather than failing the child run.
 	if set, herr := run.ResolveHookSet(cwd, run.Trusted(cwd)); herr != nil {
 		fmt.Fprintf(os.Stderr, "pigo: hooks disabled: %v\n", herr)
-	} else {
-		run.InstallHooks(&runCfg, set, run.HookDeps{ProjectDir: cwd, WarnLog: os.Stderr})
+	} else if d := run.InstallHooks(&runCfg, set, run.HookDeps{ProjectDir: cwd, WarnLog: os.Stderr}); d != nil {
+		// Model-backed hooks (prompt/agent) evaluate on the child's model.
+		run.InstallModelEvaluator(d, func() run.HookModelSettings {
+			return run.HookModelSettings{
+				Model:        model,
+				ProviderName: providerName,
+				Provider:     prov,
+				GetAPIKey:    creds.GetAPIKey,
+				ProjectDir:   cwd,
+				Tools:        tools,
+				Registry:     reg,
+			}
+		})
 	}
 	text, err := runtime.RunSubAgentOnce(ctx, params.SystemPrompt, params.Prompt, tools, runCfg)
 	if err != nil {

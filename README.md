@@ -623,7 +623,7 @@ Review the PR at $1. Focus on:
 
 ## Hooks
 
-Hooks 让你在 Agent 生命周期的关键节点运行**自定义 shell 命令**，无需写 Go 或编译插件即可拦截、注入或观察 Agent 行为（对标 Claude Code 的 hooks）。命令以你**当前用户身份**执行，通过 stdin 收到一份 JSON、通过退出码与 stdout JSON 影响 Agent。
+Hooks 让你在 Agent 生命周期的关键节点运行**自定义 shell 命令**或让**模型来做判断**，无需写 Go 或编译插件即可拦截、注入或观察 Agent 行为（对标 Claude Code 的 hooks）。`command` 类型以你**当前用户身份**执行命令，通过 stdin 收到一份 JSON、通过退出码与 stdout JSON 影响 Agent；`prompt` / `agent` 类型把同样的事件 JSON 交给模型（可选使用工具）并解析其 JSON 决定。
 
 ### Hook 点一览（9 个）
 
@@ -689,6 +689,27 @@ hook 通过**退出码**给出决定：
 
 多个 hook 命中同一事件时：任一阻断即阻断；`additionalContext` 按顺序累加；`updatedInput` 以最后一个为准。每个 hook 默认 60s 超时（`timeout` 字段可覆盖），超时按失败处理。
 
+### Hook 类型
+
+| 类型 | 执行方式 | 需要的字段 |
+|------|---------|-----------|
+| `command`（默认） | 以当前用户身份执行 shell 命令，按上面的退出码 + stdout JSON 协议 | `command` |
+| `prompt` | 用当前会话模型做一次**无工具**的隔离补全，把事件 JSON 交给模型，解析其回答中的 JSON 决定 | `prompt`（给模型的指令） |
+| `agent` | 起一个**子 Agent**（可用当前会话的工具）调查后再给决定，同样解析 JSON | `prompt`（给子 Agent 的指令） |
+
+`prompt` / `agent` 的模型回答必须是一个 JSON 对象，字段与上面的输出 JSON 相同（`decision` / `reason` / `additionalContext` / `updatedInput`）。模型输出被 ```json 代码块或多余文字包裹也能解析；无法解析或模型调用失败按**失败处理（fail-open）**——记录警告并跳过，不会阻断 Agent。模型使用当前会话的 live 模型，`/model` 切换对下一次 hook 评估立即生效。
+
+```jsonc
+// ~/.pigo/config.json —— prompt 型 hook：让模型判断这条用户请求是否越界
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "prompt", "prompt": "如果用户要求删除整个仓库或泄露密钥，返回 {\"decision\":\"block\",\"reason\":\"...\"}；否则 {\"decision\":\"approve\"}", "timeout": 30 }] }
+    ]
+  }
+}
+```
+
 ### Matcher 规则
 
 `matcher` 仅对带工具名的事件（Pre/PostToolUse）生效，语义对标 Claude Code：
@@ -702,9 +723,10 @@ hook 通过**退出码**给出决定：
 
 ### 分层配置
 
-hook 配置写在 `config.json` 的 `hooks` 字段，按 `event → [{matcher, hooks}]` 组织。多层配置**按事件追加合并**（默认 < 全局 < 项目 < 环境），优先级低的先执行：
+hook 配置既可写在 `config.json` 的 `hooks` 字段，也可写在 `config.toml` 的 `[hooks]` 表，结构都是 `event → [{matcher, hooks}]`。多层配置**按事件追加合并**（全局 `config.json` < 全局 `config.toml` < 项目 `config.json`），优先级低的先执行：
 
-- **全局**：`$PIGO_HOME/config.json`（默认 `~/.pigo/config.json`），对所有项目生效。
+- **全局 `config.json`**：`$PIGO_HOME/config.json`（默认 `~/.pigo/config.json`），对所有项目生效。
+- **全局 `config.toml`**：`$XDG_CONFIG_HOME/pigo/config.toml`（默认 `~/.config/pigo/config.toml`）里的 `[hooks]`，是你自己的用户级文件，始终生效。
 - **项目**：`./.pigo/config.json`，**仅当项目被信任时加载**（见下方安全须知）。
 
 ```jsonc
@@ -716,6 +738,15 @@ hook 配置写在 `config.json` 的 `hooks` 字段，按 `event → [{matcher, h
     ]
   }
 }
+```
+
+```toml
+# ~/.config/pigo/config.toml —— 等价的 TOML 写法
+[hooks]
+[[hooks.UserPromptSubmit]]
+[[hooks.UserPromptSubmit.hooks]]
+type = "command"
+command = "~/.pigo/hooks/inject-branch.sh"
 ```
 
 ```jsonc
@@ -732,7 +763,19 @@ hook 配置写在 `config.json` 的 `hooks` 字段，按 `event → [{matcher, h
 }
 ```
 
-单个 hook 条目字段：`type`（当前为 `"command"`，可省略）、`command`（要执行的 shell 命令）、`timeout`（秒，默认 60，非正数忽略）。
+单个 hook 条目字段：`type`（`"command"`（可省略）/ `"prompt"` / `"agent"`）、`command`（`command` 类型的 shell 命令）、`prompt`（`prompt` / `agent` 类型给模型的指令）、`timeout`（秒，默认 60，非正数忽略）。
+
+### 查看当前生效的 hooks
+
+交互模式下用 `/hooks` 列出当前会话实际生效的 hook（含 matcher、类型、命令/指令摘要、超时与来源文件），以及过滤：
+
+```
+/hooks              # 列出全部生效 hook
+/hooks PreToolUse   # 只看某个事件
+/hooks gofmt        # 按事件名 / 命令 / prompt / 来源等文本过滤
+```
+
+项目层 hook 仅在受信任目录里出现；`/hooks` 与运行时使用同一套解析逻辑，所以看到的就是会真正执行的。
 
 ### 可运行示例
 

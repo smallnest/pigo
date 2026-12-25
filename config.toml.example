@@ -157,6 +157,32 @@ no_skills = false
 # coder = "claude-sonnet-4-6 @high"
 # reviewer = "company-gateway:internal-coder"
 
+# [hooks] configures lifecycle hooks (PreToolUse, PostToolUse, UserPromptSubmit,
+# Stop, SubagentStop, SessionStart, SessionEnd, PreCompact, Notification).
+# Each event holds an array of matcher groups; a group has an optional
+# `matcher` (tool-name pattern; empty/"*" matches all) and a `hooks` array.
+# A hook is one of:
+#   type = "command"  + command = "..."   shell command, exit 2 = block
+#   type = "prompt"   + prompt  = "..."   one isolated model completion
+#   type = "agent"    + prompt  = "..."   a sub-agent that may use tools
+# `timeout` (seconds, default 60) bounds each hook. Hooks from this file are
+# append-merged after ~/.pigo/config.json and before project hooks
+# (./.pigo/config.json, trusted directories only). See internal/hooks.
+# [hooks]
+# [[hooks.PreToolUse]]
+# matcher = "bash"
+# [[hooks.PreToolUse.hooks]]
+# type = "command"
+# command = "~/.pigo/hooks/block-rm-rf.sh"
+# timeout = 10
+#
+# [[hooks.PostToolUse]]
+# matcher = "write|edit"
+# [[hooks.PostToolUse.hooks]]
+# type = "prompt"
+# prompt = "Review the edited file for secrets and answer with {\"decision\":\"block\",\"reason\":\"...\"} if it leaks one."
+# timeout = 30
+
 # --- Optional v2 subsystems (all off by default; changes apply next launch) ---
 
 # [semantic] enables task-aware Go outline/inspect/blast_radius/semantic_edit tools.

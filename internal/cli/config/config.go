@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/smallnest/pigo/internal/hooks"
 )
 
 // FileConfig is the on-disk shape of config.toml. Every field is optional; an
@@ -93,6 +95,12 @@ type FileConfig struct {
 	StatusLine StatusLineConfig `toml:"status_line"`
 	// Swarm configures the /swarm multi-agent coordinator and worker LLM aliases.
 	Swarm SwarmConfig `toml:"swarm"`
+	// Hooks is the [hooks] TOML table: lifecycle hooks keyed by event type, the
+	// same shape as the config.json `hooks` field (append-merged, never
+	// overridden). Global config.toml hooks always apply; project-layer hooks
+	// stay in .pigo/config.json behind the trust gate, so a checked-out repo
+	// cannot run commands from an untrusted directory. See internal/hooks.
+	Hooks hooks.HookSet `toml:"hooks"`
 	// Semantic, Workspace, and Review configure the optional v2 verification,
 	// semantic context, and recoverable workspace subsystems.
 	// All default to disabled/direct for zero overhead when unset.

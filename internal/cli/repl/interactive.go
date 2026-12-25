@@ -57,10 +57,10 @@ type Options struct {
 	// ThinkingLevel is the resolved reasoning-effort level (US-023): it seeds the
 	// live run config so every REPL turn requests it, until a control command
 	// changes it.
-	ThinkingLevel   agentcore.ThinkingLevel
-	ContextWindow   int
-	MaxOutputTokens int
-	ServiceTier     string
+	ThinkingLevel    agentcore.ThinkingLevel
+	ContextWindow    int
+	MaxOutputTokens  int
+	ServiceTier      string
 	Tools            []agentcore.AgentTool
 	SysPrompt        string
 	SubagentResolver *swarm.LLMResolver
@@ -248,6 +248,7 @@ func Run(opts Options) error {
 		fmt.Fprintf(os.Stderr, "pigo: slash-commands: %v\n", err)
 	}
 	trust.RegisterCommand(slash, mgr, cwd)
+	run.RegisterHooksCommand(slash, cwd, mgr != nil && mgr.IsTrusted(cwd))
 	swarm.RegisterCommand(slash, run.SwarmFromTools(opts.Tools))
 
 	// --approve grants the launch directory session trust up front (mirrors pi's

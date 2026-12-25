@@ -24,6 +24,9 @@ type Dispatcher struct {
 	set     HookSet
 	runner  *Runner
 	warnLog io.Writer
+	// evaluator runs model-backed hooks (prompt/agent). Nil means no model is
+	// available, so such hooks are skipped with a warning (fail-open).
+	evaluator Evaluator
 }
 
 // NewDispatcher builds a dispatcher over the given hook set. It returns nil when
@@ -41,6 +44,18 @@ func NewDispatcher(set HookSet, projectDir string, warnLog io.Writer) *Dispatche
 	}
 }
 
+// SetEvaluator installs the Evaluator used for prompt/agent hooks. It is
+// called once at setup (before any Dispatch) by the cli layer, which owns the
+// provider/runtime knowledge the hooks package deliberately does not import. A
+// nil evaluator (the default) leaves model-backed hooks disabled (skipped with
+// a warning).
+func (d *Dispatcher) SetEvaluator(e Evaluator) {
+	if d == nil {
+		return
+	}
+	d.evaluator = e
+}
+
 // Dispatch runs every hook matching (eventType, toolName) in order and returns
 // the merged decision. On a nil dispatcher or no matched hooks it returns the
 // zero HookDecision. A hook that fails to run is warned about and skipped
@@ -53,7 +68,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, eventType, toolName string, i
 	}
 	matched := d.set.MatchHooks(eventType, toolName, d.warnLog)
 	for _, h := range matched {
-		out, err := d.runner.Run(ctx, h, input)
+		out, err := d.runOne(ctx, eventType, h, input)
 		if err != nil {
 			warnf(d.warnLog, "pigo: hooks: %s: %v\n", eventType, err)
 			continue // fail-open
@@ -73,6 +88,21 @@ func (d *Dispatcher) Dispatch(ctx context.Context, eventType, toolName string, i
 		}
 	}
 	return dec
+}
+
+// runOne executes a single matched hook, routing command hooks to the shell
+// Runner and model-backed (prompt/agent) hooks to the installed Evaluator. A
+// model-backed hook with no Evaluator installed is a warning-worthy skip, not a
+// block (fail-open).
+func (d *Dispatcher) runOne(ctx context.Context, eventType string, h HookConfig, input HookInput) (HookOutput, error) {
+	if dispatchesModelBacked(h) {
+		if d.evaluator == nil {
+			warnf(d.warnLog, "pigo: hooks: %s: %s hook skipped: no model evaluator configured\n", eventType, h.EffectiveType())
+			return HookOutput{}, nil
+		}
+		return d.evaluator.Evaluate(ctx, h, input)
+	}
+	return d.runner.Run(ctx, h, input)
 }
 
 // joinNonEmpty joins a and b with sep, dropping empty operands so the result

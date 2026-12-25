@@ -283,6 +283,7 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 		fmt.Fprintf(out, "pigo: hooks disabled: %v\n", err)
 	} else if d := run.BuildDispatcher(set, deps.hookDeps); d != nil {
 		deps.dispatcher = d
+		run.InstallModelEvaluator(d, cli.HookModelSettings(deps.live, deps.creds, deps.reg, deps.cwd))
 		if deps.reminders == nil {
 			deps.reminders = runtime.NewReminderRegistry()
 		}

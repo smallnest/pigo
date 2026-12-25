@@ -736,31 +736,11 @@ func ResolveThinkingLevel(cliLevel string) (agentcore.ThinkingLevel, error) {
 // surfaced to the caller. The returned set is empty (len 0) when no layer
 // defines hooks, which InstallHooks treats as "no hooks" (FR-18).
 func ResolveHookSet(cwd string, trusted bool) (hooks.HookSet, error) {
-	def := runtime.DefaultConfigLayer()
-	layers := []*runtime.ConfigLayer{&def}
-
-	if dir := ConfigDir(); dir != "" {
-		global, err := runtime.LoadConfigLayer(filepath.Join(dir, "config.json"))
-		if err != nil {
-			return nil, err
-		}
-		layers = append(layers, global)
-	}
-	if trusted {
-		project, err := runtime.LoadConfigLayer(filepath.Join(cwd, ".pigo", "config.json"))
-		if err != nil {
-			return nil, err
-		}
-		layers = append(layers, project)
-	}
-	env := runtime.EnvConfigLayer(os.Getenv)
-	layers = append(layers, &env)
-
-	cfg, err := runtime.ResolveConfig(layers...)
+	layers, err := ResolveHookLayers(cwd, trusted)
 	if err != nil {
 		return nil, err
 	}
-	return cfg.Hooks, nil
+	return MergeHookLayers(layers), nil
 }
 
 // Trusted reports whether cwd is a trusted directory per the shared trust store

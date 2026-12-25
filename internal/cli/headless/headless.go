@@ -204,6 +204,22 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 		baseOnEvent = n.Handle
 	}
 	d, onEvent := run.InstallDriverHooks(ctx, &runCfg, set, hookDeps, source, baseOnEvent)
+	// Model-backed hooks (type "prompt"/"agent") evaluate against the same live
+	// model the headless run uses. InstallModelEvaluator is a no-op for a nil
+	// dispatcher, so the no-hooks path stays unwired.
+	run.InstallModelEvaluator(d, func() run.HookModelSettings {
+		return run.HookModelSettings{
+			Model:           p.Model,
+			ProviderName:    env.ProviderName,
+			Provider:        env.Provider,
+			GetAPIKey:       creds.GetAPIKey,
+			MaxOutputTokens: p.MaxOutputTokens,
+			ServiceTier:     p.ServiceTier,
+			ProjectDir:      env.Cwd,
+			Tools:           env.Tools,
+			Registry:        run.ToolRegistry(env.Tools),
+		}
+	})
 	// UserPromptSubmit runs before the prompt is handed to the loop: a block aborts
 	// the headless run non-zero; additionalContext is injected into this run only.
 	if d != nil {
