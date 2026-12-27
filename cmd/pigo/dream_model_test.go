@@ -73,6 +73,8 @@ func TestResolveDreamConsolidator_Precedence(t *testing.T) {
 	})
 
 	t.Run("invalid dream.model returns error", func(t *testing.T) {
+		t.Setenv("OPENROUTER_API_KEY", "")
+		t.Setenv("OPENAI_API_KEY", "")
 		opts := cliOptions{
 			model:    "gpt-4o-mini",
 			provider: "openai",
