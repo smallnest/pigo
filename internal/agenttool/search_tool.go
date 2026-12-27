@@ -310,8 +310,7 @@ type grepToolArgs struct {
 
 func (t *GrepTool) Name() string { return "grep" }
 func (t *GrepTool) Description() string {
-	return "Search file contents by regular expression under the workspace, " +
-		"optionally filtering files by glob. Skips .gitignore'd paths."
+	return "Regex search across workspace files (skips .gitignore)."
 }
 func (t *GrepTool) ExecutionMode() agentcore.ToolExecutionMode {
 	return agentcore.ToolExecutionParallel
@@ -320,9 +319,9 @@ func (t *GrepTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "pattern": {"type": "string", "description": "Regular expression to search for."},
-    "path":    {"type": "string", "description": "Subdirectory to scope the search to (relative to the workspace root)."},
-    "glob":    {"type": "string", "description": "Filter files by base-name glob, e.g. *.go."}
+    "pattern": {"type": "string", "description": "Regex pattern."},
+    "path":    {"type": "string", "description": "Subdirectory."},
+    "glob":    {"type": "string", "description": "Base-name glob, e.g. *.go."}
   },
   "required": ["pattern"],
   "additionalProperties": false
@@ -465,7 +464,7 @@ type findToolArgs struct {
 
 func (t *FindTool) Name() string { return "find" }
 func (t *FindTool) Description() string {
-	return "Find files by base-name glob under the workspace. Skips .gitignore'd paths."
+	return "Find workspace files by base-name glob (skips .gitignore)."
 }
 func (t *FindTool) ExecutionMode() agentcore.ToolExecutionMode {
 	return agentcore.ToolExecutionParallel
@@ -474,8 +473,8 @@ func (t *FindTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "glob": {"type": "string", "description": "Base-name glob to match, e.g. *.go."},
-    "path": {"type": "string", "description": "Subdirectory to scope the search to (relative to the workspace root)."}
+    "glob": {"type": "string", "description": "Base-name glob, e.g. *.go."},
+    "path": {"type": "string", "description": "Subdirectory."}
   },
   "required": ["glob"],
   "additionalProperties": false

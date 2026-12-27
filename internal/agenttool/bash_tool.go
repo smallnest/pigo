@@ -97,13 +97,7 @@ func (t *BashTool) Name() string { return "bash" }
 
 // Description implements AgentTool.
 func (t *BashTool) Description() string {
-	return "Run a shell command, streaming stdout/stderr. Supports a timeout " +
-		"and cancellation. A non-zero exit code is reported as an error. " +
-		"Set run_in_background=true for long-running commands (dev servers, " +
-		"watchers): it returns immediately with a bash_id you drain with " +
-		"bash_output and stop with kill_bash. " +
-		"On Windows the command runs under bash if available (Git Bash/WSL), " +
-		"else PowerShell, else cmd — prefer portable commands."
+	return "Run a shell command (streams stdout/stderr; non-zero exit is an error). Set run_in_background=true for long jobs (use bash_output/kill_bash)."
 }
 
 // Schema implements AgentTool.
@@ -111,9 +105,9 @@ func (t *BashTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "command":    {"type": "string", "description": "Shell command line to run."},
-    "timeout_ms": {"type": "integer", "description": "Timeout in milliseconds (capped at 10 minutes). Ignored in background unless set.", "minimum": 0},
-    "run_in_background": {"type": "boolean", "description": "Run detached and return immediately with a bash_id; drain output with bash_output, stop with kill_bash."}
+    "command":    {"type": "string", "description": "Shell command."},
+    "timeout_ms": {"type": "integer", "description": "Timeout ms (max 10m).", "minimum": 0},
+    "run_in_background": {"type": "boolean", "description": "Detach and return bash_id."}
   },
   "required": ["command"],
   "additionalProperties": false

@@ -211,6 +211,7 @@ type cliOptions struct {
 	// the tool-registration layer in run.SetupEnv, strictly before the
 	// BeforeToolCall confirmation gate, so --approve waives confirmation prompts
 	// but can never widen the boundary.
+	toolProfile     string
 	allowedTools    []string
 	disallowedTools []string
 	// features holds the resolved [semantic]/[workspace]/[review] switches
@@ -376,6 +377,7 @@ func main() {
 	flag.StringVar(&opts.githubWebhookRepo, "github-webhook-repo", "", "restrict review to this repository (owner/name); empty accepts any repo")
 	flag.StringVarP(&opts.outputFmt, "output-format", "o", "text", "output format: text | stream-json")
 	flag.BoolVarP(&opts.noTools, "no-tools", "n", false, "disable the built-in file/shell tools")
+	flag.StringVar(&opts.toolProfile, "tool-profile", "", "tool preset: full | coding | minimal | bash-only (overrides config.toml; --allowed-tools overrides the preset allowlist and --disallowed-tools always applies)")
 	flag.StringArrayVar(&opts.allowedTools, "allowed-tools", nil, "restrict the model to these tools (repeatable, comma-separated, case-insensitive); empty means no restriction and --disallowed-tools wins on conflict")
 	flag.StringArrayVar(&opts.disallowedTools, "disallowed-tools", nil, "remove these tools from the model's set (repeatable, comma-separated, case-insensitive); takes precedence over --allowed-tools")
 	flag.BoolVarP(&opts.listSessions, "list-sessions", "l", false, "list stored interactive sessions and exit")
@@ -537,7 +539,10 @@ func applyFileConfig(opts *cliOptions, cfg config.FileConfig, changed func(strin
 	// --allowed-tools does not clear a file-level disallowed_tools, and because
 	// deny wins on conflict a file deny survives a CLI allow — re-admitting a
 	// file-denied tool requires overriding --disallowed-tools on the CLI.
-	if len(cfg.AllowedTools) > 0 && !changed("allowed-tools") {
+	if cfg.ToolProfile != "" && !changed("tool-profile") {
+		opts.toolProfile = cfg.ToolProfile
+	}
+	if len(cfg.AllowedTools) > 0 && !changed("allowed-tools") && !changed("tool-profile") {
 		opts.allowedTools = cfg.AllowedTools
 	}
 	if len(cfg.DisallowedTools) > 0 && !changed("disallowed-tools") {
@@ -985,7 +990,12 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 			fmt.Fprintln(errOut, "pigo: no prompt (use -p \"...\" or positional args)")
 			return 2
 		}
-		env, err := run.SetupEnvWithFeatures(opts.model, opts.baseURL, opts.protocol, opts.provider, opts.apiKey, opts.noTools, opts.noSkills, opts.systemPrompt, opts.appendSystemPrompt, opts.memory.Memory.Enabled, run.NewToolPolicy(opts.allowedTools, opts.disallowedTools), "", opts.features)
+		policy, err := resolveEffectiveToolPolicy(opts)
+		if err != nil {
+			fmt.Fprintf(errOut, "pigo: %v\n", err)
+			return 2
+		}
+		env, err := run.SetupEnvWithFeatures(opts.model, opts.baseURL, opts.protocol, opts.provider, opts.apiKey, opts.noTools, opts.noSkills, opts.systemPrompt, opts.appendSystemPrompt, opts.memory.Memory.Enabled, policy, "", opts.features)
 		if err != nil {
 			fmt.Fprintf(errOut, "pigo: %v\n", err)
 			return setupExitCode(err)
@@ -1090,7 +1100,12 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 		return 2
 	}
 
-	env, err := run.SetupEnvWithFeatures(opts.model, opts.baseURL, opts.protocol, opts.provider, opts.apiKey, opts.noTools, opts.noSkills, opts.systemPrompt, opts.appendSystemPrompt, opts.memory.Memory.Enabled, run.NewToolPolicy(opts.allowedTools, opts.disallowedTools), "", opts.features)
+	policy, err := resolveEffectiveToolPolicy(opts)
+	if err != nil {
+		fmt.Fprintf(errOut, "pigo: %v\n", err)
+		return 2
+	}
+	env, err := run.SetupEnvWithFeatures(opts.model, opts.baseURL, opts.protocol, opts.provider, opts.apiKey, opts.noTools, opts.noSkills, opts.systemPrompt, opts.appendSystemPrompt, opts.memory.Memory.Enabled, policy, "", opts.features)
 	if err != nil {
 		fmt.Fprintf(errOut, "pigo: %v\n", err)
 		return setupExitCode(err)
@@ -1124,12 +1139,28 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 	}, out, errOut)
 }
 
+// resolveEffectiveToolPolicy combines --tool-profile / tool_profile with
+// --allowed-tools / --disallowed-tools. An explicit allowedTools list overrides
+// the profile allowlist; disallowedTools always applies on top (fail-closed).
+func resolveEffectiveToolPolicy(opts cliOptions) (run.ToolPolicy, error) {
+	profileAllow, err := run.ResolveToolProfile(opts.toolProfile)
+	if err != nil {
+		return run.ToolPolicy{}, err
+	}
+	allow := profileAllow
+	if len(opts.allowedTools) > 0 {
+		allow = opts.allowedTools
+	}
+	return run.NewToolPolicy(allow, opts.disallowedTools), nil
+}
+
 // setupExitCode maps a run.SetupEnv failure to a process exit code. A bad tool
-// policy is a usage error (2), matching --cwd and --output-format; everything
-// else — provider resolution, prompt assembly — is a runtime failure (1).
+// policy or profile is a usage error (2), matching --cwd and --output-format;
+// everything else — provider resolution, prompt assembly — is a runtime failure (1).
 func setupExitCode(err error) int {
 	var policyErr *run.ToolPolicyError
-	if errors.As(err, &policyErr) {
+	var profileErr *run.ToolProfileError
+	if errors.As(err, &policyErr) || errors.As(err, &profileErr) {
 		return 2
 	}
 	return 1
@@ -1153,7 +1184,12 @@ func runGitHubReview(ctx context.Context, opts cliOptions, errOut io.Writer) int
 		fmt.Fprintf(errOut, "pigo: --github-review requires a webhook secret in $%s\n", opts.githubWebhookSecretEnv)
 		return 2
 	}
-	env, err := run.SetupEnvWithFeatures(opts.model, opts.baseURL, opts.protocol, opts.provider, opts.apiKey, opts.noTools, opts.noSkills, opts.systemPrompt, opts.appendSystemPrompt, opts.memory.Memory.Enabled, run.NewToolPolicy(opts.allowedTools, opts.disallowedTools), "", opts.features)
+	policy, err := resolveEffectiveToolPolicy(opts)
+	if err != nil {
+		fmt.Fprintf(errOut, "pigo: %v\n", err)
+		return 2
+	}
+	env, err := run.SetupEnvWithFeatures(opts.model, opts.baseURL, opts.protocol, opts.provider, opts.apiKey, opts.noTools, opts.noSkills, opts.systemPrompt, opts.appendSystemPrompt, opts.memory.Memory.Enabled, policy, "", opts.features)
 	if err != nil {
 		fmt.Fprintf(errOut, "pigo: %v\n", err)
 		return setupExitCode(err)

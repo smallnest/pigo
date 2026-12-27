@@ -61,10 +61,7 @@ func (t *WebFetchTool) Name() string { return "webfetch" }
 
 // Description implements AgentTool.
 func (t *WebFetchTool) Description() string {
-	return "Fetch a URL and return its main text content as simplified Markdown. " +
-		"HTTP URLs are upgraded to HTTPS. Cross-origin redirects are not followed; " +
-		"the redirect target is returned so you can fetch it explicitly. Use the " +
-		"optional prompt to note what you are looking for on the page."
+	return "Fetch a URL as Markdown (upgrades HTTP to HTTPS; blocks cross-origin redirects)."
 }
 
 // Schema implements AgentTool.
@@ -72,8 +69,8 @@ func (t *WebFetchTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "url":    {"type": "string", "description": "The URL to fetch. http:// is upgraded to https://."},
-    "prompt": {"type": "string", "description": "Optional: what to extract or look for on the page."}
+    "url":    {"type": "string", "description": "URL to fetch."},
+    "prompt": {"type": "string", "description": "Optional extraction focus."}
   },
   "required": ["url"],
   "additionalProperties": false

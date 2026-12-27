@@ -670,8 +670,38 @@ func TestApplyFileConfigToolPolicy(t *testing.T) {
 	t.Run("absent config leaves the boundary open", func(t *testing.T) {
 		var opts cliOptions
 		applyFileConfig(&opts, config.FileConfig{}, changedSet())
-		if opts.allowedTools != nil || opts.disallowedTools != nil {
-			t.Errorf("empty config must not constrain tools, got %v / %v", opts.allowedTools, opts.disallowedTools)
+		if opts.allowedTools != nil || opts.disallowedTools != nil || opts.toolProfile != "" {
+			t.Errorf("empty config must not constrain tools, got %q / %v / %v", opts.toolProfile, opts.allowedTools, opts.disallowedTools)
+		}
+	})
+
+	t.Run("tool_profile config and CLI precedence", func(t *testing.T) {
+		var opts cliOptions
+		cfg := config.FileConfig{ToolProfile: "coding", AllowedTools: []string{"read"}}
+		applyFileConfig(&opts, cfg, changedSet())
+		if opts.toolProfile != "coding" || len(opts.allowedTools) != 1 {
+			t.Fatalf("expected file tool_profile and allowed_tools, got %q / %v", opts.toolProfile, opts.allowedTools)
+		}
+		// CLI --tool-profile overrides file allowed_tools.
+		opts = cliOptions{toolProfile: "bash-only"}
+		applyFileConfig(&opts, cfg, changedSet("tool-profile"))
+		if opts.toolProfile != "bash-only" || len(opts.allowedTools) != 0 {
+			t.Fatalf("CLI --tool-profile must override file allowed_tools, got %q / %v", opts.toolProfile, opts.allowedTools)
+		}
+		pol, err := resolveEffectiveToolPolicy(opts)
+		if err != nil || strings.Join(pol.Allow, ",") != "bash" {
+			t.Fatalf("effective policy = %+v, err=%v; want allow=[bash]", pol, err)
+		}
+		// CLI --allowed-tools overrides profile allowlist; disallowed_tools still applies.
+		opts.allowedTools = []string{"read", "bash"}
+		opts.disallowedTools = []string{"bash"}
+		pol, err = resolveEffectiveToolPolicy(opts)
+		if err != nil || strings.Join(pol.Allow, ",") != "read,bash" || strings.Join(pol.Deny, ",") != "bash" {
+			t.Fatalf("effective policy = %+v, err=%v", pol, err)
+		}
+		// Invalid profile fails cleanly.
+		if _, err := resolveEffectiveToolPolicy(cliOptions{toolProfile: "nope"}); err == nil {
+			t.Fatal("expected error for invalid tool profile")
 		}
 	})
 }
@@ -682,6 +712,9 @@ func TestApplyFileConfigToolPolicy(t *testing.T) {
 func TestSetupExitCode(t *testing.T) {
 	if got := setupExitCode(&run.ToolPolicyError{UnknownAllowed: []string{"raed"}}); got != 2 {
 		t.Errorf("setupExitCode(ToolPolicyError) = %d, want 2 (usage error)", got)
+	}
+	if got := setupExitCode(&run.ToolProfileError{Profile: "nope", Valid: run.ValidToolProfiles()}); got != 2 {
+		t.Errorf("setupExitCode(ToolProfileError) = %d, want 2 (usage error)", got)
 	}
 	if got := setupExitCode(errors.New("provider boom")); got != 1 {
 		t.Errorf("setupExitCode(generic) = %d, want 1", got)

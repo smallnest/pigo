@@ -68,8 +68,7 @@ func (t *ReadTool) Name() string { return "read" }
 
 // Description implements AgentTool.
 func (t *ReadTool) Description() string {
-	return "Read a text file's contents by path, with optional line offset/limit. " +
-		"Output is line-numbered; very large files are truncated."
+	return "Read a text file with line numbers (optional offset/limit)."
 }
 
 // Schema implements AgentTool.
@@ -77,9 +76,9 @@ func (t *ReadTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "path":   {"type": "string", "description": "File path to read, relative to the workspace root."},
-    "offset": {"type": "integer", "description": "1-based line number to start from.", "minimum": 0},
-    "limit":  {"type": "integer", "description": "Maximum number of lines to return.", "minimum": 0}
+    "path":   {"type": "string", "description": "File path."},
+    "offset": {"type": "integer", "description": "1-based start line.", "minimum": 0},
+    "limit":  {"type": "integer", "description": "Max lines.", "minimum": 0}
   },
   "required": ["path"],
   "additionalProperties": false

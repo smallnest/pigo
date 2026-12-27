@@ -61,15 +61,25 @@ type PromptConfig struct {
 	// filtered out by FormatSkillsForPrompt. Empty means no skills block.
 	Skills []*Skill
 	// ReadToolAvailable signals whether the read tool is in the current tool set.
-	// Skills are advertised only when it is true, since the model needs the read
-	// tool to load a skill's body; otherwise the block is omitted entirely.
+	// Skills are advertised when either ReadToolAvailable or BashToolAvailable is
+	// true (preferring read when both are available).
 	ReadToolAvailable bool
+	// BashToolAvailable signals whether the bash tool is in the current tool set.
+	// When ReadToolAvailable is false and BashToolAvailable is true, skills are
+	// still advertised with bash loading instructions.
+	BashToolAvailable bool
+	// EnabledTools, when non-nil (including an empty slice), lets
+	// BuildSystemPrompt prune todo/task/swarm guidance from the default base
+	// instruction to match the active tool set. nil preserves DefaultBaseInstruction.
+	EnabledTools []string
 }
+
+const coreBaseInstruction = "You are pigo, a helpful coding agent. " +
+	"Use the available tools to inspect files and accomplish the user's request precisely and concisely."
 
 // DefaultBaseInstruction is the leading system-prompt text used when
 // PromptConfig.BaseInstruction is empty.
-const DefaultBaseInstruction = "You are pigo, a helpful coding agent. " +
-	"Use the available tools to inspect files and accomplish the user's request precisely and concisely.\n\n" +
+const DefaultBaseInstruction = coreBaseInstruction + "\n\n" +
 	todoGuide + "\n\n" +
 	taskGuide + "\n\n" +
 	swarmGuide
@@ -112,7 +122,7 @@ const swarmGuide = "When the user invokes /swarm or asks for multi-worker or mul
 func BuildSystemPrompt(cfg PromptConfig) (string, error) {
 	base := cfg.BaseInstruction
 	if base == "" {
-		base = DefaultBaseInstruction
+		base = defaultBaseForTools(cfg.EnabledTools)
 	}
 	wd := cfg.WorkingDir
 	if wd == "" {
@@ -161,15 +171,39 @@ func BuildSystemPrompt(cfg PromptConfig) (string, error) {
 		b.WriteString(extra)
 	}
 
-	// Advertise model-invocable skills last (progressive disclosure), but only
-	// when the read tool is available — the model needs it to load a skill's
-	// body. FormatSkillsForPrompt returns "" when no visible skill remains, so
-	// this leaves a skill-free prompt byte-for-byte unchanged.
+	// Advertise model-invocable skills last (progressive disclosure) when either
+	// read or bash is available to load a skill's body on demand.
 	if cfg.ReadToolAvailable {
 		b.WriteString(FormatSkillsForPrompt(cfg.Skills))
+	} else if cfg.BashToolAvailable {
+		b.WriteString(FormatSkillsForPromptWithLoader(cfg.Skills, "bash"))
 	}
 
 	return b.String(), nil
+}
+
+// defaultBaseForTools builds the default base instruction filtered to guides
+// whose corresponding tool is present in enabled. When enabled is nil, the full
+// DefaultBaseInstruction is returned unchanged for backward compatibility.
+func defaultBaseForTools(enabled []string) string {
+	if enabled == nil {
+		return DefaultBaseInstruction
+	}
+	set := make(map[string]struct{}, len(enabled))
+	for _, n := range enabled {
+		set[strings.ToLower(strings.TrimSpace(n))] = struct{}{}
+	}
+	parts := []string{coreBaseInstruction}
+	if _, ok := set["todo"]; ok {
+		parts = append(parts, todoGuide)
+	}
+	if _, ok := set["task"]; ok {
+		parts = append(parts, taskGuide)
+	}
+	if _, ok := set["swarm"]; ok {
+		parts = append(parts, swarmGuide)
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // agentsDirChain returns the directories whose AGENTS.md should be injected, in

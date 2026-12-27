@@ -181,3 +181,30 @@ level = "bogus"
 		t.Fatalf("expected fixed defaults, got %q", data)
 	}
 }
+
+func TestDoctorValidatesToolProfile(t *testing.T) {
+	path := writeDoctorConfig(t, `
+connection = "deepseek"
+tool_profile = "bogus"
+
+[connections.deepseek]
+provider = "deepseek"
+model = "deepseek-chat"
+`, 0o600)
+
+	code, out, _ := runDoctor(t, "--path", path)
+	if code != 1 || !strings.Contains(out, "invalid tool_profile") {
+		t.Fatalf("expected invalid tool_profile error, code=%d out=%q", code, out)
+	}
+	code, out, errOut := runDoctor(t, "--path", path, "--fix")
+	if code != 0 {
+		t.Fatalf("fix code=%d out=%q err=%q", code, out, errOut)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "tool_profile") {
+		t.Fatalf("expected invalid tool_profile removed, got %q", data)
+	}
+}

@@ -139,9 +139,9 @@ func TestChildToolSetInheritsPolicy(t *testing.T) {
 }
 
 // TestSetupEnvSkillsGatedOnFilteredReadTool covers the ordering dependency: the
-// <available_skills> block is advertised only when `read` survives the policy,
-// because the model needs read to load a skill body. Filtering must therefore
-// happen before the system prompt is built.
+// <available_skills> block is advertised when either `read` or `bash` survives
+// the policy (preferring read, falling back to bash instructions), and omitted
+// only when neither is available.
 func TestSetupEnvSkillsGatedOnFilteredReadTool(t *testing.T) {
 	t.Setenv("OPENROUTER_API_KEY", "test-key")
 	t.Setenv("PIGO_HOME", t.TempDir())
@@ -153,16 +153,49 @@ func TestSetupEnvSkillsGatedOnFilteredReadTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SetupEnv (unconstrained): %v", err)
 	}
-	if !strings.Contains(withRead.SysPrompt, "<available_skills>") {
-		t.Fatal("unconstrained run must advertise skills; the fixture or gate is wrong")
+	if !strings.Contains(withRead.SysPrompt, "<available_skills>") || !strings.Contains(withRead.SysPrompt, "Use the read tool to load a skill's file") {
+		t.Fatal("unconstrained run must advertise skills with read tool instructions")
 	}
 
-	withoutRead, err := SetupEnv("openrouter/free", "", "", "", "", false, false, "", nil, false, NewToolPolicy(nil, []string{"read"}), "")
+	bashOnly, err := SetupEnv("openrouter/free", "", "", "", "", false, false, "", nil, false, NewToolPolicy([]string{"bash"}, nil), "")
 	if err != nil {
-		t.Fatalf("SetupEnv (read denied): %v", err)
+		t.Fatalf("SetupEnv (bash only): %v", err)
 	}
-	if strings.Contains(withoutRead.SysPrompt, "available_skills") {
-		t.Error("denying read must suppress <available_skills>: the model could not load a skill body")
+	if !strings.Contains(bashOnly.SysPrompt, "<available_skills>") || !strings.Contains(bashOnly.SysPrompt, "Use the bash tool") {
+		t.Errorf("bash-only run must still advertise skills with bash instructions, got:\n%s", bashOnly.SysPrompt)
+	}
+
+	neither, err := SetupEnv("openrouter/free", "", "", "", "", false, false, "", nil, false, NewToolPolicy(nil, []string{"read", "bash"}), "")
+	if err != nil {
+		t.Fatalf("SetupEnv (read and bash denied): %v", err)
+	}
+	if strings.Contains(neither.SysPrompt, "available_skills") {
+		t.Error("denying both read and bash must suppress <available_skills>")
+	}
+}
+
+func TestSetupEnvPrunesDisabledToolGuides(t *testing.T) {
+	t.Setenv("OPENROUTER_API_KEY", "test-key")
+	t.Setenv("PIGO_HOME", t.TempDir())
+
+	full, err := SetupEnv("openrouter/free", "", "", "", "", false, true, "", nil, false, ToolPolicy{}, "")
+	if err != nil {
+		t.Fatalf("SetupEnv (full): %v", err)
+	}
+	for _, want := range []string{"use the todo tool", "with the task tool", "use the swarm tool"} {
+		if !strings.Contains(full.SysPrompt, want) {
+			t.Errorf("unconstrained prompt missing %q", want)
+		}
+	}
+
+	bashOnly, err := SetupEnv("openrouter/free", "", "", "", "", false, true, "", nil, false, NewToolPolicy([]string{"bash"}, nil), "")
+	if err != nil {
+		t.Fatalf("SetupEnv (bash only): %v", err)
+	}
+	for _, unwanted := range []string{"use the todo tool", "with the task tool", "use the swarm tool"} {
+		if strings.Contains(bashOnly.SysPrompt, unwanted) {
+			t.Errorf("bash-only prompt must prune %q, got:\n%s", unwanted, bashOnly.SysPrompt)
+		}
 	}
 }
 

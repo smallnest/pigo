@@ -96,6 +96,15 @@ no_tools = false
 # wins: a file-level disallowed_tools is NOT lifted by a CLI --allowed-tools —
 # to re-admit a tool the file denied, override --disallowed-tools on the CLI.
 # Parameter-level forms such as Bash(git log:*) are not supported yet.
+# Preset tool sets to cut per-turn schema token overhead:
+#   "full"      (default) — all builtin + runtime tools
+#   "coding"              — read, write, edit, grep, find, bash, bash_output, kill_bash, todo
+#   "minimal"             — read, write, edit, bash (alias: "four-tools")
+#   "bash-only"           — bash only (alias: "bash")
+# CLI --tool-profile overrides this (and a file-level allowed_tools).
+# allowed_tools overrides the preset allowlist; disallowed_tools always applies.
+# tool_profile = "coding"
+
 # allowed_tools = ["read", "grep"]
 # disallowed_tools = ["bash", "bash_output", "kill_bash"]
 

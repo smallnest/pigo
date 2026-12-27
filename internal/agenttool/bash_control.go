@@ -32,10 +32,7 @@ func (t *BashOutputTool) Name() string { return "bash_output" }
 
 // Description implements AgentTool.
 func (t *BashOutputTool) Description() string {
-	return "Read new output from a background command started with bash " +
-		"run_in_background=true, addressed by its bash_id. Returns output " +
-		"accumulated since the last read plus the command's status (running or " +
-		"exited, with exit code). Call repeatedly to stream a long job's output."
+	return "Read new output and status from a background bash job."
 }
 
 // Schema implements AgentTool.
@@ -43,7 +40,7 @@ func (t *BashOutputTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "bash_id": {"type": "string", "description": "The bash_id returned by a background bash call."}
+    "bash_id": {"type": "string", "description": "Background job id."}
   },
   "required": ["bash_id"],
   "additionalProperties": false
@@ -108,9 +105,7 @@ func (t *BashKillTool) Name() string { return "kill_bash" }
 
 // Description implements AgentTool.
 func (t *BashKillTool) Description() string {
-	return "Terminate a background command started with bash " +
-		"run_in_background=true, addressed by its bash_id. The command's " +
-		"process is killed; already-exited jobs report that they were not running."
+	return "Stop a background bash job by bash_id."
 }
 
 // Schema implements AgentTool.
@@ -118,7 +113,7 @@ func (t *BashKillTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "bash_id": {"type": "string", "description": "The bash_id returned by a background bash call."}
+    "bash_id": {"type": "string", "description": "Background job id."}
   },
   "required": ["bash_id"],
   "additionalProperties": false

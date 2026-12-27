@@ -52,12 +52,7 @@ func (t *MemorySearchTool) Name() string { return "memory_search" }
 
 // Description implements AgentTool.
 func (t *MemorySearchTool) Description() string {
-	return "Search the persistent memory library by relevance (BM25 full-text) " +
-		"and return ranked snippets from previously saved notes, checkpoints, and " +
-		"references. Use it to recall context from earlier sessions before " +
-		"answering or acting. Optional filters: scope (global|projects|sessions|cc), " +
-		"type (user|feedback|project|reference|checkpoint|progress|notes|free), and " +
-		"limit (default 10, max 50). Results are ordered most-relevant first."
+	return "BM25 search over persistent memory notes, checkpoints, and references."
 }
 
 // Schema implements AgentTool.
@@ -65,10 +60,10 @@ func (t *MemorySearchTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "query": {"type": "string", "description": "Free-text query; tokenized and matched against memory bodies (BM25)."},
-    "scope": {"type": "string", "description": "Optional scope filter: global, projects, sessions, or cc."},
-    "type":  {"type": "string", "description": "Optional type filter: user, feedback, project, reference, checkpoint, progress, notes, or free."},
-    "limit": {"type": "integer", "description": "Max results to return (default 10, capped at 50)."}
+    "query": {"type": "string", "description": "Search query."},
+    "scope": {"type": "string", "description": "global|projects|sessions|cc"},
+    "type":  {"type": "string", "description": "user|feedback|project|reference|checkpoint|progress|notes|free"},
+    "limit": {"type": "integer", "description": "Max results (default 10, max 50)."}
   },
   "required": ["query"],
   "additionalProperties": false

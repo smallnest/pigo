@@ -10,10 +10,7 @@ import (
 	"github.com/smallnest/pigo/internal/agentcore"
 )
 
-const swarmToolDescription = "Coordinate a multi-agent swarm where each worker can run on a different LLM/provider/connection and optionally in its own isolated git worktree. " +
-	"Actions: add (spawn worker(s), optionally with models/tasks/n fan-out), send (follow-up to a waiting worker), " +
-	"status (roster), models (list available LLMs/aliases/connections), model (switch a waiting worker, group, or all to another LLM), " +
-	"wait (await background workers), kill (stop worker(s)), title (name the swarm), board (read shared board)."
+const swarmToolDescription = "Coordinate a multi-agent swarm (actions: add, send, status, models, model, wait, kill, title, board). Workers may use different LLMs and isolated git worktrees."
 
 var swarmToolSchema = json.RawMessage(`{
   "type": "object",
@@ -21,66 +18,66 @@ var swarmToolSchema = json.RawMessage(`{
     "action": {
       "type": "string",
       "enum": ["add", "send", "status", "models", "model", "wait", "kill", "title", "board"],
-      "description": "Swarm action to perform."
+      "description": "Swarm action."
     },
     "name": {
       "type": "string",
-      "description": "Worker name (lowercase a-z/0-9/-/_ up to 24 chars), group base name, or 'all'."
+      "description": "Worker name, group base, or 'all'."
     },
     "brief": {
       "type": "string",
-      "description": "Self-contained assignment for action='add'."
+      "description": "Assignment for add."
     },
     "message": {
       "type": "string",
-      "description": "Follow-up message for action='send'."
+      "description": "Message for send."
     },
     "model": {
       "type": "string",
-      "description": "LLM override: model id, [swarm.models] alias, connection name, <connection>:<model>, or '<spec> @<effort>'."
+      "description": "Model id, alias, connection, <conn>:<model>, or '<spec> @<effort>'."
     },
     "models": {
       "type": "array",
       "items": {"type": "string"},
-      "description": "Spawn one worker per model (multi-model panel or race) for action='add'."
+      "description": "One worker per model for add."
     },
     "provider": {
       "type": "string",
-      "description": "Optional built-in provider or connection name."
+      "description": "Provider or connection name."
     },
     "connection": {
       "type": "string",
-      "description": "Optional named connection from config.toml."
+      "description": "Named config connection."
     },
     "thinking_level": {
       "type": "string",
-      "description": "Optional reasoning effort: off|minimal|low|medium|high|xhigh|max."
+      "description": "off|minimal|low|medium|high|xhigh|max."
     },
     "workspace": {
       "type": "string",
       "enum": ["inherit", "worktree", "share", "branch"],
-      "description": "Worker workspace isolation: inherit (default) or worktree/share/branch (isolated git worktree)."
+      "description": "Isolation mode (default inherit)."
     },
     "n": {
       "type": "integer",
-      "description": "Number of homogeneous worker copies (<name>-1..n) for action='add'."
+      "description": "Copy count for add."
     },
     "tasks": {
       "type": "array",
       "items": {"type": "string"},
-      "description": "Per-worker slice targets (<name>-1..k) for action='add'."
+      "description": "Per-worker task slices for add."
     },
     "wait": {
       "type": "boolean",
-      "description": "Whether to wait for worker completion (default true)."
+      "description": "Wait for completion (default true)."
     },
     "title": {
       "type": "string",
-      "description": "Short swarm title for action='title'."
+      "description": "Swarm title."
     },
     "limit": {
       "type": "integer",
-      "description": "Maximum number of board entries to return for action='board'."
+      "description": "Max board entries."
     }
   },
   "required": ["action"],

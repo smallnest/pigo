@@ -174,3 +174,40 @@ func TestValidateToolPolicySkipsEmptyToolSet(t *testing.T) {
 		t.Errorf("ValidateToolPolicy(nil tools) = %v, want nil", err)
 	}
 }
+
+func TestResolveToolProfile(t *testing.T) {
+	cases := []struct {
+		name    string
+		profile string
+		want    string
+		wantErr bool
+	}{
+		{"empty", "", "", false},
+		{"full", "full", "", false},
+		{"full uppercase", "FULL", "", false},
+		{"coding", "coding", "read,write,edit,grep,find,bash,bash_output,kill_bash,todo", false},
+		{"minimal", "minimal", "read,write,edit,bash", false},
+		{"four-tools alias", "four-tools", "read,write,edit,bash", false},
+		{"bash-only", "bash-only", "bash", false},
+		{"bash alias", " BASH ", "bash", false},
+		{"invalid", "bogus", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ResolveToolProfile(tc.profile)
+			if tc.wantErr {
+				var perr *ToolProfileError
+				if !errors.As(err, &perr) {
+					t.Fatalf("err = %v, want *ToolProfileError", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected err: %v", err)
+			}
+			if strings.Join(got, ",") != tc.want {
+				t.Errorf("ResolveToolProfile(%q) = %v, want %q", tc.profile, got, tc.want)
+			}
+		})
+	}
+}

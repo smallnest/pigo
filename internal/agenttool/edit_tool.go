@@ -46,8 +46,7 @@ func (t *EditTool) Name() string { return "edit" }
 
 // Description implements AgentTool.
 func (t *EditTool) Description() string {
-	return "Replace an exact string in a file. old_string must be unique unless " +
-		"replace_all is set. Returns a diff of the change."
+	return "Replace exact text in a file (unique unless replace_all=true)."
 }
 
 // Schema implements AgentTool.
@@ -55,10 +54,10 @@ func (t *EditTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "path":        {"type": "string", "description": "File path to edit, relative to the workspace root."},
+    "path":        {"type": "string", "description": "File path."},
     "old_string":  {"type": "string", "description": "Exact text to replace."},
     "new_string":  {"type": "string", "description": "Replacement text."},
-    "replace_all": {"type": "boolean", "description": "Replace every occurrence instead of requiring a unique match."}
+    "replace_all": {"type": "boolean", "description": "Replace all occurrences."}
   },
   "required": ["path", "old_string", "new_string"],
   "additionalProperties": false

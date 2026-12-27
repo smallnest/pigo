@@ -72,10 +72,7 @@ func (t *WebSearchTool) Name() string { return "websearch" }
 
 // Description implements AgentTool.
 func (t *WebSearchTool) Description() string {
-	return "Search the web and return the top results (title, URL, snippet). " +
-		"Auto-selects a backend by available credentials (Tavily, Brave, or a " +
-		"keyless DuckDuckGo fallback). Use allowed_domains/blocked_domains to " +
-		"restrict results by host. Follow up with the webfetch tool to read a result."
+	return "Search the web (title, URL, snippet). Use webfetch to read a result."
 }
 
 // Schema implements AgentTool.
@@ -83,10 +80,10 @@ func (t *WebSearchTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "query":           {"type": "string", "description": "The search query."},
-    "count":           {"type": "integer", "description": "Desired number of results (default 5, max 10).", "minimum": 1, "maximum": 10},
-    "allowed_domains": {"type": "array", "items": {"type": "string"}, "description": "Only include results from these domains (suffix match)."},
-    "blocked_domains": {"type": "array", "items": {"type": "string"}, "description": "Exclude results from these domains (suffix match)."}
+    "query":           {"type": "string", "description": "Search query."},
+    "count":           {"type": "integer", "description": "Result count (default 5, max 10).", "minimum": 1, "maximum": 10},
+    "allowed_domains": {"type": "array", "items": {"type": "string"}, "description": "Include domains (suffix match)."},
+    "blocked_domains": {"type": "array", "items": {"type": "string"}, "description": "Exclude domains (suffix match)."}
   },
   "required": ["query"],
   "additionalProperties": false

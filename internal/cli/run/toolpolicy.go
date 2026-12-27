@@ -8,6 +8,39 @@ import (
 	"github.com/smallnest/pigo/internal/agentcore"
 )
 
+// ToolProfileError reports an unrecognized --tool-profile / tool_profile value.
+type ToolProfileError struct {
+	Profile string
+	Valid   []string
+}
+
+func (e *ToolProfileError) Error() string {
+	return fmt.Sprintf("unknown --tool-profile %q (want %s)", e.Profile, strings.Join(e.Valid, "|"))
+}
+
+// ValidToolProfiles returns the canonical preset names accepted by ResolveToolProfile.
+func ValidToolProfiles() []string {
+	return []string{"full", "coding", "minimal", "bash-only"}
+}
+
+// ResolveToolProfile maps a preset name onto its allow list. Empty string and
+// "full" return nil (no restriction). Aliases "four-tools" -> "minimal" and
+// "bash" -> "bash-only" are accepted for ergonomic CLI usage.
+func ResolveToolProfile(profile string) ([]string, error) {
+	switch strings.ToLower(strings.TrimSpace(profile)) {
+	case "", "full":
+		return nil, nil
+	case "coding":
+		return []string{"read", "write", "edit", "grep", "find", "bash", "bash_output", "kill_bash", "todo"}, nil
+	case "minimal", "four-tools":
+		return []string{"read", "write", "edit", "bash"}, nil
+	case "bash-only", "bash":
+		return []string{"bash"}, nil
+	default:
+		return nil, &ToolProfileError{Profile: strings.TrimSpace(profile), Valid: ValidToolProfiles()}
+	}
+}
+
 // ToolPolicy is the user-declared tool boundary for a run: the --allowed-tools
 // whitelist and the --disallowed-tools blacklist, already normalized by
 // SplitToolNames. It is passed as one value rather than two adjacent []string

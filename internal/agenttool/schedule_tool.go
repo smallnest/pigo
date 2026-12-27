@@ -246,19 +246,19 @@ func (t *scheduleCreateTool) ExecutionMode() agentcore.ToolExecutionMode {
 }
 
 func (t *scheduleCreateTool) Description() string {
-	return "Create a session-local reminder that will be delivered back to this conversation as a user turn when the agent is idle. Two shapes: an absolute `at` instant (strict RFC 3339 with Z or numeric offset, or date+time+time_zone with an IANA zone), or a fixed-rate `every_seconds` interval (>= 300). Reminders live only for this session and are not persisted."
+	return "Create a session-local reminder (not persisted) using either `at`, `date`+`time`+`time_zone`, or `every_seconds` (>=300)."
 }
 
 func (t *scheduleCreateTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "prompt": {"type": "string", "description": "The reminder text delivered as a follow-up user turn."},
-    "at": {"type": "string", "description": "Strict RFC 3339 date-time with Z or numeric offset, e.g. 2026-09-12T15:04:05Z."},
-    "date": {"type": "string", "description": "YYYY-MM-DD; use together with time and time_zone."},
-    "time": {"type": "string", "description": "HH:MM:SS 24-hour; use together with date and time_zone."},
-    "time_zone": {"type": "string", "description": "UTC or an IANA Area/Location such as Asia/Shanghai; 'Local' is not accepted."},
-    "every_seconds": {"type": "integer", "description": "Fixed-rate interval in seconds, minimum 300."}
+    "prompt": {"type": "string", "description": "Reminder text."},
+    "at": {"type": "string", "description": "RFC 3339 instant with Z/offset."},
+    "date": {"type": "string", "description": "YYYY-MM-DD (with time+time_zone)."},
+    "time": {"type": "string", "description": "HH:MM:SS (with date+time_zone)."},
+    "time_zone": {"type": "string", "description": "UTC or IANA zone."},
+    "every_seconds": {"type": "integer", "description": "Interval seconds (>=300)."}
   },
   "required": ["prompt"]
 }`)
@@ -305,7 +305,7 @@ func (t *scheduleListTool) ExecutionMode() agentcore.ToolExecutionMode {
 }
 
 func (t *scheduleListTool) Description() string {
-	return "List this session's reminders with their status (scheduled, overdue, repeating, delivered) and next fire time. Reminders are session-local: they are never persisted and vanish when the session ends."
+	return "List this session's non-persistent reminders."
 }
 
 func (t *scheduleListTool) Schema() json.RawMessage {
@@ -335,13 +335,13 @@ func (t *scheduleDeleteTool) ExecutionMode() agentcore.ToolExecutionMode {
 }
 
 func (t *scheduleDeleteTool) Description() string {
-	return "Delete a session-local reminder by id (as reported by schedule_create or schedule_list)."
+	return "Delete a session-local reminder by id."
 }
 
 func (t *scheduleDeleteTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
-  "properties": {"id": {"type": "string", "description": "Reminder id, e.g. sched-1."}},
+  "properties": {"id": {"type": "string", "description": "Reminder id."}},
   "required": ["id"]
 }`)
 }

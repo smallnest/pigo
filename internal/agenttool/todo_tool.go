@@ -93,11 +93,7 @@ func (t *TodoTool) Name() string { return "todo" }
 
 // Description implements AgentTool.
 func (t *TodoTool) Description() string {
-	return "Record and update a structured task list to plan and track multi-step " +
-		"work. Submit the ENTIRE list every call; it replaces the previous list. " +
-		"Each item has a content string and a status of pending, in_progress, or " +
-		"completed. Keep exactly one item in_progress at a time and mark items " +
-		"completed as soon as they are done."
+	return "Replace the current task list (pending, in_progress, completed). Keep one item in_progress."
 }
 
 // Schema implements AgentTool.
@@ -107,12 +103,12 @@ func (t *TodoTool) Schema() json.RawMessage {
   "properties": {
     "todos": {
       "type": "array",
-      "description": "The full task list, replacing any previous list.",
+      "description": "Full task list.",
       "items": {
         "type": "object",
         "properties": {
-          "content": {"type": "string", "description": "Task description."},
-          "status":  {"type": "string", "enum": ["pending", "in_progress", "completed"], "description": "Task lifecycle state."}
+          "content": {"type": "string", "description": "Task text."},
+          "status":  {"type": "string", "enum": ["pending", "in_progress", "completed"], "description": "Task state."}
         },
         "required": ["content", "status"],
         "additionalProperties": false

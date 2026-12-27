@@ -223,6 +223,17 @@ func checkTopLevel(rep *report, cfg config.FileConfig) {
 			})
 		}
 	}
+	if cfg.ToolProfile != "" {
+		switch strings.ToLower(strings.TrimSpace(cfg.ToolProfile)) {
+		case "full", "coding", "minimal", "four-tools", "bash-only", "bash":
+		default:
+			rep.issues = append(rep.issues, issue{
+				severity: severityError,
+				message:  fmt.Sprintf("invalid tool_profile %q (want full|coding|minimal|bash-only)", cfg.ToolProfile),
+				fix:      fixAction{section: "", key: "tool_profile", remove: true},
+			})
+		}
+	}
 	if cfg.OutputFormat != "" && cfg.OutputFormat != "text" && cfg.OutputFormat != "stream-json" {
 		rep.issues = append(rep.issues, issue{
 			severity: severityError,

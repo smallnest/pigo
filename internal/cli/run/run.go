@@ -321,15 +321,17 @@ func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, no
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pigo: skills: %v\n", err)
 	}
-	// The model can only load a skill's body when the read tool is present, so
-	// advertise skills in the prompt only then (mirrors pi's selectedTools check).
+	// The model can load a skill's body via read or bash (preferring read when
+	// both exist). EnabledTools prunes todo/task/swarm guidance when absent.
 	sysPrompt, err := runtime.BuildSystemPrompt(runtime.PromptConfig{
 		BaseInstruction:    systemPrompt,
 		WorkingDir:         cwd,
 		Root:               cwd,
 		AppendInstructions: appends,
 		Skills:             skills,
-		ReadToolAvailable:  hasReadTool(tools),
+		ReadToolAvailable:  hasTool(tools, "read"),
+		BashToolAvailable:  hasTool(tools, "bash"),
+		EnabledTools:       toolNamesNonNil(tools),
 	})
 	if err != nil {
 		return Env{}, err
@@ -355,16 +357,24 @@ func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, no
 	}, nil
 }
 
-// hasReadTool reports whether the read tool is present in the tool set. Skills
-// are advertised in the system prompt only when it is, since the model needs the
-// read tool to load a skill's body on demand.
-func hasReadTool(tools []agentcore.AgentTool) bool {
+// hasTool reports whether a tool matching name is present in the tool set.
+func hasTool(tools []agentcore.AgentTool, name string) bool {
 	for _, t := range tools {
-		if t.Name() == "read" {
+		if strings.EqualFold(t.Name(), name) {
 			return true
 		}
 	}
 	return false
+}
+
+// toolNamesNonNil returns a non-nil slice of tool names so BuildSystemPrompt
+// distinguishes "no tools enabled" from "unspecified (keep full default prompt)".
+func toolNamesNonNil(tools []agentcore.AgentTool) []string {
+	out := make([]string, len(tools))
+	for i, t := range tools {
+		out[i] = t.Name()
+	}
+	return out
 }
 
 // resolveAppendInstructions maps each --append-system-prompt value to the text

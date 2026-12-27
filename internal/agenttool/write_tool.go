@@ -45,8 +45,7 @@ func (t *WriteTool) Name() string { return "write" }
 
 // Description implements AgentTool.
 func (t *WriteTool) Description() string {
-	return "Create or overwrite a file at the given path, creating parent " +
-		"directories as needed. Overwriting an existing file is reported."
+	return "Create or overwrite a file (creates parent dirs)."
 }
 
 // Schema implements AgentTool.
@@ -54,8 +53,8 @@ func (t *WriteTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "path":    {"type": "string", "description": "File path to write, relative to the workspace root."},
-    "content": {"type": "string", "description": "Full file contents to write."}
+    "path":    {"type": "string", "description": "File path."},
+    "content": {"type": "string", "description": "Full content."}
   },
   "required": ["path", "content"],
   "additionalProperties": false

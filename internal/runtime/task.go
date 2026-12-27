@@ -23,11 +23,7 @@ const DefaultMaxSubagents = 4
 
 // taskDescription is advertised to the parent model so it knows when to delegate
 // work to a generic sub-agent.
-const taskDescription = "Dispatch a general-purpose sub-agent to autonomously complete a delegated task. " +
-	"The sub-agent runs its own agent loop with a fresh context and the standard tool set, then returns its final report. " +
-	"Provide a complete, self-contained prompt since the sub-agent shares none of this conversation's context. " +
-	"Optional model, provider, connection, and thinking_level fields run the sub-agent on a different LLM than the parent. " +
-	"Multiple task calls in one message run in parallel."
+const taskDescription = "Spawn an independent sub-agent on a fresh context and return its final report. Multiple calls run in parallel. Optional model/provider/connection/thinking_level override the LLM."
 
 // taskSystemPrompt seeds every generic sub-agent's context. It is intentionally
 // generic (the actual work arrives as the runtime prompt) and mirrors the
@@ -45,27 +41,27 @@ var taskSchema = json.RawMessage(`{
   "properties": {
     "description": {
       "type": "string",
-      "description": "A short (3-5 word) description of the task, for status display."
+      "description": "Short task label (3-5 words)."
     },
     "prompt": {
       "type": "string",
-      "description": "The full task for the sub-agent to perform. It must be self-contained since the sub-agent runs with a fresh context and shares none of this conversation."
+      "description": "Complete, self-contained task prompt."
     },
     "model": {
       "type": "string",
-      "description": "Optional model override for this sub-agent: a model id, a configured connection name, <connection>:<model>, a [swarm.models] alias, or optional '<spec> @<effort>' suffix. Omit (or use 'inherit') to run on the parent model."
+      "description": "Model id, alias, connection, <conn>:<model>, or '<spec> @<effort>'."
     },
     "provider": {
       "type": "string",
-      "description": "Optional built-in provider or configured connection name override."
+      "description": "Provider or connection override."
     },
     "connection": {
       "type": "string",
-      "description": "Optional named connection from config.toml ([connections.<name>])."
+      "description": "Named config connection."
     },
     "thinking_level": {
       "type": "string",
-      "description": "Optional reasoning-effort override: off|minimal|low|medium|high|xhigh|max."
+      "description": "off|minimal|low|medium|high|xhigh|max."
     }
   },
   "required": ["prompt"],

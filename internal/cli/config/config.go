@@ -65,6 +65,10 @@ type FileConfig struct {
 	NoSkills      bool   `toml:"no_skills"`
 	Approve       bool   `toml:"approve"`
 	SystemPrompt  string `toml:"system_prompt"`
+	// ToolProfile selects a named tool preset (full|coding|minimal|bash-only).
+	// Empty means full (no restriction). AllowedTools overrides the preset allow
+	// list; DisallowedTools always applies on top (fail-closed).
+	ToolProfile string `toml:"tool_profile"`
 	// AllowedTools and DisallowedTools are the tool-level admission boundary:
 	// the config-file tier of --allowed-tools / --disallowed-tools. Names match
 	// case-insensitively and DisallowedTools wins when a name appears in both.

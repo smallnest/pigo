@@ -302,6 +302,12 @@ func (s *Skill) SlashCommand() SlashCommand {
 // skill remains, it returns the empty string so callers can append
 // unconditionally without altering a skill-free prompt.
 func FormatSkillsForPrompt(skills []*Skill) string {
+	return FormatSkillsForPromptWithLoader(skills, "read")
+}
+
+// FormatSkillsForPromptWithLoader renders the visible skills block using the
+// specified loader tool instruction ("read" or "bash").
+func FormatSkillsForPromptWithLoader(skills []*Skill, loader string) string {
 	visible := make([]*Skill, 0, len(skills))
 	for _, s := range skills {
 		if s != nil && !s.Frontmatter.DisableModelInvocation {
@@ -311,9 +317,13 @@ func FormatSkillsForPrompt(skills []*Skill) string {
 	if len(visible) == 0 {
 		return ""
 	}
+	loadLine := "Use the read tool to load a skill's file when the task matches its description."
+	if loader == "bash" {
+		loadLine = "Use the bash tool (for example, cat) to load a skill's file when the task matches its description."
+	}
 	lines := []string{
 		"\n\nThe following skills provide specialized instructions for specific tasks.",
-		"Use the read tool to load a skill's file when the task matches its description.",
+		loadLine,
 		"When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.",
 		"",
 		"<available_skills>",
