@@ -85,10 +85,13 @@ func TestSetupEnvDenyWinsOverAllow(t *testing.T) {
 // means the full built-in set, including the side-effect tools.
 func TestSetupEnvUnconstrainedIsUnchanged(t *testing.T) {
 	got := setupToolNames(t, ToolPolicy{})
-	for _, want := range []string{"read", "write", "edit", "grep", "find", "bash", "todo", "webfetch", "websearch", "task", "swarm"} {
+	for _, want := range []string{"read", "write", "edit", "grep", "find", "bash", "webfetch", "websearch", "task", "swarm"} {
 		if !contains(got, want) {
 			t.Errorf("unconstrained run is missing %q: %q", want, got)
 		}
+	}
+	if contains(got, "todo") {
+		t.Errorf("unconstrained run must not expose removed todo tool: %q", got)
 	}
 }
 
@@ -182,18 +185,21 @@ func TestSetupEnvPrunesDisabledToolGuides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SetupEnv (full): %v", err)
 	}
-	for _, want := range []string{"use the todo tool", "with the task tool", "use the swarm tool"} {
+	for _, want := range []string{"with the task tool", "use the swarm tool"} {
 		if !strings.Contains(full.SysPrompt, want) {
 			t.Errorf("unconstrained prompt missing %q", want)
 		}
+	}
+	if strings.Contains(strings.ToLower(full.SysPrompt), "todo tool") {
+		t.Errorf("full prompt must not mention removed todo tool, got:\n%s", full.SysPrompt)
 	}
 
 	bashOnly, err := SetupEnv("openrouter/free", "", "", "", "", false, true, "", nil, false, NewToolPolicy([]string{"bash"}, nil), "")
 	if err != nil {
 		t.Fatalf("SetupEnv (bash only): %v", err)
 	}
-	for _, unwanted := range []string{"use the todo tool", "with the task tool", "use the swarm tool"} {
-		if strings.Contains(bashOnly.SysPrompt, unwanted) {
+	for _, unwanted := range []string{"todo tool", "with the task tool", "use the swarm tool"} {
+		if strings.Contains(strings.ToLower(bashOnly.SysPrompt), unwanted) {
 			t.Errorf("bash-only prompt must prune %q, got:\n%s", unwanted, bashOnly.SysPrompt)
 		}
 	}

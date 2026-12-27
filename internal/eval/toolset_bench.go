@@ -33,7 +33,7 @@ type ToolBenchArm struct {
 func DefaultToolBenchArms() []ToolBenchArm {
 	return []ToolBenchArm{
 		{Name: "pigo-default", ToolProfile: "full"},
-		{Name: "coding", ToolProfile: "coding", AllowedTools: "read,write,edit,grep,find,bash,bash_output,kill_bash,todo"},
+		{Name: "coding", ToolProfile: "coding", AllowedTools: "read,write,edit,grep,find,bash,bash_output,kill_bash"},
 		{Name: "four-tools", ToolProfile: "minimal", AllowedTools: "read,write,edit,bash"},
 		{Name: "bash-only", ToolProfile: "bash-only", AllowedTools: "bash"},
 	}

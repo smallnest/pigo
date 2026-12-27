@@ -379,19 +379,11 @@ func GoalToolTransformer(state *agenttool.GoalState) func([]agentcore.AgentTool)
 	}
 }
 
-// GoalReminders clones base (preserving date, todo, and hook reminders) and
-// registers GoalReminderProvider. When base is nil and toolReg exposes a todo
-// tool, it also registers TodoReminderProvider.
-func GoalReminders(base *runtime.ReminderRegistry, toolReg *agenttool.ToolRegistry, state *agenttool.GoalState) *runtime.ReminderRegistry {
+// GoalReminders clones base (preserving date, memory, and hook reminders) and
+// registers GoalReminderProvider.
+func GoalReminders(base *runtime.ReminderRegistry, _ *agenttool.ToolRegistry, state *agenttool.GoalState) *runtime.ReminderRegistry {
 	reg := base.Clone()
 	reg.Register(&runtime.GoalReminderProvider{State: state})
-	if base.Empty() && toolReg != nil {
-		if t, ok := toolReg.Get("todo"); ok {
-			if tt, ok := t.(*agenttool.TodoTool); ok && tt.Store != nil {
-				reg.Register(&runtime.TodoReminderProvider{Store: tt.Store})
-			}
-		}
-	}
 	return reg
 }
 

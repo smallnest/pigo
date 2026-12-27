@@ -31,7 +31,7 @@ func ResolveToolProfile(profile string) ([]string, error) {
 	case "", "full":
 		return nil, nil
 	case "coding":
-		return []string{"read", "write", "edit", "grep", "find", "bash", "bash_output", "kill_bash", "todo"}, nil
+		return []string{"read", "write", "edit", "grep", "find", "bash", "bash_output", "kill_bash"}, nil
 	case "minimal", "four-tools":
 		return []string{"read", "write", "edit", "bash"}, nil
 	case "bash-only", "bash":

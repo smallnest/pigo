@@ -309,17 +309,17 @@ func TestBuildSystemPromptPrunesDisabledGuides(t *testing.T) {
 		}
 	}
 
-	todoOnly, _ := BuildSystemPrompt(PromptConfig{
+	taskOnly, _ := BuildSystemPrompt(PromptConfig{
 		WorkingDir:   "/w",
 		Now:          fixedTime,
 		ReadFile:     func(string) ([]byte, error) { return nil, os.ErrNotExist },
-		EnabledTools: []string{"bash", "TODO"},
+		EnabledTools: []string{"bash", "TASK"},
 	})
-	if !strings.Contains(todoOnly, todoGuide) {
-		t.Errorf("expected todoGuide when todo is enabled, got:\n%s", todoOnly)
+	if !strings.Contains(taskOnly, taskGuide) {
+		t.Errorf("expected taskGuide when task is enabled, got:\n%s", taskOnly)
 	}
-	if strings.Contains(todoOnly, taskGuide) || strings.Contains(todoOnly, swarmGuide) {
-		t.Errorf("expected taskGuide/swarmGuide pruned, got:\n%s", todoOnly)
+	if strings.Contains(taskOnly, swarmGuide) || strings.Contains(strings.ToLower(taskOnly), "todo tool") {
+		t.Errorf("expected swarmGuide pruned and todo absent, got:\n%s", taskOnly)
 	}
 }
 

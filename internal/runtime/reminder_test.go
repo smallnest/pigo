@@ -114,59 +114,6 @@ func TestReminderPreservesInnerTransform(t *testing.T) {
 	}
 }
 
-func TestTodoReminderProvider(t *testing.T) {
-	store := agenttool.NewTodoStore()
-	p := &TodoReminderProvider{Store: store}
-
-	// Empty store: silent.
-	if _, ok := p.Reminder(context.Background(), nil); ok {
-		t.Errorf("empty todo store must not fire a reminder")
-	}
-
-	// All completed: silent.
-	store.Set([]agenttool.TodoItem{{Content: "done", Status: agenttool.TodoCompleted}})
-	if _, ok := p.Reminder(context.Background(), nil); ok {
-		t.Errorf("fully-completed todo list must not fire a reminder")
-	}
-
-	// Incomplete work: fires with the rendered list.
-	store.Set([]agenttool.TodoItem{
-		{Content: "write code", Status: agenttool.TodoInProgress},
-		{Content: "review", Status: agenttool.TodoPending},
-	})
-	body, ok := p.Reminder(context.Background(), nil)
-	if !ok {
-		t.Fatalf("incomplete todo list must fire a reminder")
-	}
-	if !strings.Contains(body, "write code") || !strings.Contains(body, "review") {
-		t.Errorf("reminder body should render the todo items, got %q", body)
-	}
-
-	// nil store: never fires.
-	nilP := &TodoReminderProvider{}
-	if _, ok := nilP.Reminder(context.Background(), nil); ok {
-		t.Errorf("nil todo store must not fire a reminder")
-	}
-}
-
-func TestTodoReminderEndToEndInjection(t *testing.T) {
-	store := agenttool.NewTodoStore()
-	store.Set([]agenttool.TodoItem{{Content: "unfinished task", Status: agenttool.TodoInProgress}})
-	reg := NewReminderRegistry(&TodoReminderProvider{Store: store})
-	agentCtx := &agentcore.AgentContext{Messages: agentcore.MessageList{agentcore.UserMessage{RoleField: agentcore.RoleUser}}}
-
-	seen := reminderTextsInRequest(t, reg, agentCtx)
-	found := false
-	for _, s := range seen {
-		if strings.Contains(s, "unfinished task") && strings.Contains(s, "<system-reminder>") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("todo reminder should be injected into the request, saw %v", seen)
-	}
-}
-
 func TestGoalReminderOnlyWhenActive(t *testing.T) {
 	st := agenttool.NewGoalState()
 	p := &GoalReminderProvider{State: st}

@@ -322,7 +322,7 @@ func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, no
 		fmt.Fprintf(os.Stderr, "pigo: skills: %v\n", err)
 	}
 	// The model can load a skill's body via read or bash (preferring read when
-	// both exist). EnabledTools prunes todo/task/swarm guidance when absent.
+	// both exist). EnabledTools prunes task/swarm guidance when absent.
 	sysPrompt, err := runtime.BuildSystemPrompt(runtime.PromptConfig{
 		BaseInstruction:    systemPrompt,
 		WorkingDir:         cwd,
@@ -404,9 +404,7 @@ func resolveAppendInstructions(values []string) ([]string, error) {
 }
 
 // BuiltinTools returns the default file/shell tool set rooted at cwd, or nil
-// when tools are disabled. The todo tool is stateful: a single TodoStore is
-// created here and held by the one TodoTool instance, so the task list persists
-// across calls within a run (a later write replaces the plan).
+// when tools are disabled.
 func BuiltinTools(cwd string, disabled bool) []agentcore.AgentTool {
 	if disabled {
 		return nil
@@ -426,7 +424,6 @@ func BuiltinTools(cwd string, disabled bool) []agentcore.AgentTool {
 		&agenttool.BashTool{Dir: cwd, Jobs: jobs},
 		&agenttool.BashOutputTool{Jobs: jobs},
 		&agenttool.BashKillTool{Jobs: jobs},
-		&agenttool.TodoTool{Store: agenttool.NewTodoStore()},
 		&agenttool.WebFetchTool{},
 		&agenttool.WebSearchTool{},
 	}
@@ -480,11 +477,9 @@ func ToolRegistry(tools []agentcore.AgentTool) *agenttool.ToolRegistry {
 }
 
 // TodoReminders builds the per-turn system-reminder registry for a tool set
-// (US-002): it locates the stateful TodoTool and registers a TodoReminderProvider
-// over its shared store, so the model is reminded of unfinished tasks each turn.
-// It also registers a MemoryReminderProvider over the memory_search tool's store
-// (issue #481) when present, so relevant persisted memory is recalled each turn
-// (this is the recall channel used after auto-compaction/rebuild). The date
+// (US-002). It registers a MemoryReminderProvider over the memory_search tool's
+// store (issue #481) when present, so relevant persisted memory is recalled each
+// turn (this is the recall channel used after auto-compaction/rebuild). The date
 // provider is always registered: the date left the system prompt for
 // cache-prefix stability and now arrives as an ephemeral per-turn reminder.
 // Returns a registry that always includes the date provider.
@@ -492,10 +487,6 @@ func TodoReminders(tools []agentcore.AgentTool) *runtime.ReminderRegistry {
 	providers := []runtime.ReminderProvider{&runtime.DateReminderProvider{}}
 	for _, t := range tools {
 		switch tool := t.(type) {
-		case *agenttool.TodoTool:
-			if tool.Store != nil {
-				providers = append(providers, &runtime.TodoReminderProvider{Store: tool.Store})
-			}
 		case *agenttool.MemorySearchTool:
 			if tool.Store != nil {
 				providers = append(providers, &runtime.MemoryReminderProvider{Store: tool.Store})

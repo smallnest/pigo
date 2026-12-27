@@ -98,7 +98,7 @@ no_tools = false
 # Parameter-level forms such as Bash(git log:*) are not supported yet.
 # Preset tool sets to cut per-turn schema token overhead:
 #   "full"      (default) — all builtin + runtime tools
-#   "coding"              — read, write, edit, grep, find, bash, bash_output, kill_bash, todo
+#   "coding"              — read, write, edit, grep, find, bash, bash_output, kill_bash
 #   "minimal"             — read, write, edit, bash (alias: "four-tools")
 #   "bash-only"           — bash only (alias: "bash")
 # CLI --tool-profile overrides this (and a file-level allowed_tools).

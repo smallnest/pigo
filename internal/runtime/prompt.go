@@ -69,7 +69,7 @@ type PromptConfig struct {
 	// still advertised with bash loading instructions.
 	BashToolAvailable bool
 	// EnabledTools, when non-nil (including an empty slice), lets
-	// BuildSystemPrompt prune todo/task/swarm guidance from the default base
+	// BuildSystemPrompt prune task/swarm guidance from the default base
 	// instruction to match the active tool set. nil preserves DefaultBaseInstruction.
 	EnabledTools []string
 }
@@ -80,18 +80,8 @@ const coreBaseInstruction = "You are pigo, a helpful coding agent. " +
 // DefaultBaseInstruction is the leading system-prompt text used when
 // PromptConfig.BaseInstruction is empty.
 const DefaultBaseInstruction = coreBaseInstruction + "\n\n" +
-	todoGuide + "\n\n" +
 	taskGuide + "\n\n" +
 	swarmGuide
-
-// todoGuide instructs the model on how to drive the todo tool. It is appended to
-// the default base instruction so multi-step work is planned and its progress is
-// made visible to the user (US-011).
-const todoGuide = "When a task has multiple steps or is non-trivial, use the todo tool to plan " +
-	"and track your work. Submit the entire task list each call (it replaces the previous " +
-	"list); each item has a content string and a status of pending, in_progress, or completed. " +
-	"Keep exactly one item in_progress at a time, and mark an item completed as soon as it is " +
-	"done before starting the next. Skip the todo tool for trivial single-step requests."
 
 // taskGuide instructs the model on how to use the generic `task` tool (US-008,
 // #458). The task tool dispatches an independent sub-agent that runs its own
@@ -194,9 +184,6 @@ func defaultBaseForTools(enabled []string) string {
 		set[strings.ToLower(strings.TrimSpace(n))] = struct{}{}
 	}
 	parts := []string{coreBaseInstruction}
-	if _, ok := set["todo"]; ok {
-		parts = append(parts, todoGuide)
-	}
 	if _, ok := set["task"]; ok {
 		parts = append(parts, taskGuide)
 	}

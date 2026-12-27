@@ -185,7 +185,7 @@ func TestResolveToolProfile(t *testing.T) {
 		{"empty", "", "", false},
 		{"full", "full", "", false},
 		{"full uppercase", "FULL", "", false},
-		{"coding", "coding", "read,write,edit,grep,find,bash,bash_output,kill_bash,todo", false},
+		{"coding", "coding", "read,write,edit,grep,find,bash,bash_output,kill_bash", false},
 		{"minimal", "minimal", "read,write,edit,bash", false},
 		{"four-tools alias", "four-tools", "read,write,edit,bash", false},
 		{"bash-only", "bash-only", "bash", false},
