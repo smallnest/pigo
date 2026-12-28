@@ -11,6 +11,49 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.33] - 2026-12-28
+
+### Added
+- **Provider-side `web_search` on the OpenAI Responses wire**: a new
+  `web_search` tool is declared to the provider as
+  `{"type":"web_search_preview"}`, so the search happens inside the same
+  request — the model emits a `web_search_call` item that the backend resolves
+  itself and folds into the response. No extra round trip, no new prompt to
+  re-pay the per-turn prefix. The tool is wired through a `NativeTool` marker
+  interface (`AgentTool` + `NativeType`) rather than a new tool kind, so the
+  registry, tool policy and tool profiles need no special cases; the Chat
+  Completions and Anthropic encoders skip native tools, an unknown
+  `NativeType` is skipped rather than downgraded into an unexecutable function
+  tool, and `Execute` is only a defensive backstop.
+- **Repeatable harness token-efficiency benchmark**: `docs/token-efficiency-bench.sh`
+  runs pigo, claude code, codex and opencode in empty directories against the
+  same gateway, model and prompt, normalizes usage across harnesses, and writes
+  per-run logs plus `results.tsv`; `docs/token-efficiency-benchmark.md` records
+  the normalization rules, the measured rounds and the caveats.
+
+### Changed
+- **Skills index is one line per skill**: the `<available_skills>` block used to
+  inject every skill's full description across four XML fields
+  (name/description/location), so a 66-skill directory shipped 33KB — about 8.4k
+  of a 9.4k-token system prompt — on every turn, with the per-field markup alone
+  costing more than the summaries it wrapped. Each skill now occupies one dense
+  line: name, a description summary bounded to 80 runes, and the absolute
+  `SKILL.md` path. The skill's own file still carries the full description, so
+  progressive disclosure becomes two-tier — the prompt shortlists candidates,
+  the model reads the file for the spec. Descriptions collapse to a single line
+  (a YAML block scalar would otherwise restructure the block) and are cut on a
+  word boundary with an ellipsis; `disable-model-invocation`, `/skill-name` and
+  the tool policy are unchanged.
+
+### Fixed
+- **Empty completed tool cards show a placeholder**: a finished tool with an
+  empty result now renders a dim `(no output)` row in both collapsed and
+  expanded states instead of looking blank after toggling `Ctrl+O`.
+- **New tool cards keep the current `Ctrl+O` mode**: cards created while a
+  prompt is still running inherit that prompt's expanded/collapsed preference
+  instead of always starting collapsed. A new prompt resets the preference, and
+  a `Ctrl+O` fallback into an earlier prompt does not change the current one.
+
 ## [0.5.32] - 2026-12-28
 
 ### Changed
