@@ -11,6 +11,25 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.34] - 2026-12-28
+
+### Fixed
+- **Expanding a long activity group no longer hides most of its cards**: the
+  live inline region is capped to the terminal height and kept only its bottom
+  rows, while an activity group stays one unflushable live block for the whole
+  run. A dozen finished `bash` calls therefore showed thirteen cards collapsed
+  but only three or four after `Ctrl+O` — each expanded card grows to eleven
+  rows — with the group's summary line and the earlier cards silently cut off
+  and reachable by no key (`pgup`/`pgdown` are no-ops inline, and the rows were
+  not in scrollback yet). The finished prefix of an overflowing group is now
+  printed into scrollback instead of being hidden: the summary line and the
+  contiguous prefix of completed cards move up, only a still-running card stays
+  live, and the remaining cards keep streaming below in order. A thought that
+  arrives after the summary was printed renders separately rather than being
+  dropped, a spilled group never re-prints its head or its cards when it
+  closes, and `Ctrl+O` clears the screen and replays the whole transcript so the
+  new expanded state is never mixed with stale scrollback.
+
 ## [0.5.33] - 2026-12-28
 
 ### Added
