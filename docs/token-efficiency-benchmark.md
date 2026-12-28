@@ -1,0 +1,181 @@
+# Harness token 效率对比基准（可重复）
+
+> 配套脚本：`docs/token-efficiency-bench.sh`
+> 首次实测日期：2026-12-28（pigo 0.5.31 / claude code 2.1.358 / codex-cli 0.180.0 / opencode v2.6.7）
+
+## 为什么要有这个基准
+
+社区里常见「某 harness 更省 token」的说法，但**没有任何可复查的数据支撑**。本文把这个说法变成一个可重复的实验：同一句 prompt、同一个模型、同一个网关，各家各跑 N 次，统一口径统计 **总 token** 与 **tool call 次数**。
+
+首轮结论（n=3，单一极简任务，**不是普适结论**）：
+
+| harness | 总 token 中位 | 非缓存输入中位 | 输出中位 | tool calls | 排序 |
+|---|---|---|---|---|---|
+| **codex** | **14,200** | 2,467 | 341 | 1 / 6 / 1 | 最省 |
+| **pigo** | 30,105 | 3,010 | 505 | 3 / 2 / 3 | 第二 |
+| **opencode** | 61,848 | 13,315 | 255 | 2 / 2 / 1 | 第三 |
+| **claude code** | 79,003 | 12,597 | 1,151 | 3 / 5 / 1 | 最费 |
+
+**pigo 不是最省的，codex 才是**；pigo 相对 claude code 省约 2.6 倍，但这个差距并非来自 harness 本身，而是 tool_profile 更小 + 工具返回体积更小（见「边界」）。
+
+## 复现
+
+```bash
+# 全部 harness，各跑 3 次，输出落盘到 /tmp/token-bench
+docs/token-efficiency-bench.sh
+
+# 自定义
+RUNS=5 HARNESSES=pigo,codex docs/token-efficiency-bench.sh
+PROMPT="当前上海的天气" docs/token-efficiency-bench.sh
+MODEL=group/smart-nacn OUT_DIR=/tmp/token-bench2 docs/token-efficiency-bench.sh
+
+# 只看原始明细
+cat /tmp/token-bench/results.tsv
+```
+
+依赖：`bash`、`jq`、`python3`，以及被选中的 harness CLI 在 `PATH` 中。缺失的 harness 会被自动跳过。
+
+产物：
+
+```
+$OUT_DIR/
+  results.tsv          # 汇总明细：harness run total_prompt cache_read noncached_in output total rounds tool_calls
+  <harness>.<n>.log    # 每一次运行的原始输出（stream-json / jsonl），可独立复算
+```
+
+## 实验设计（保证可重复的关键约定）
+
+| 约定 | 取值 | 原因 |
+|---|---|---|
+| prompt | `当前北京的天气` | 极简、只需 1–3 次工具调用，能把 harness 基线暴露出来 |
+| 模型 | `group/smart-nacn` | 四家共用同一本地网关 `http://127.0.0.1:3425`，排除模型差异 |
+| 工作目录 | `$OUT_DIR/<harness>/` 空目录 | 排除项目内 `CLAUDE.md` / `AGENTS.md` / 仓库上下文 |
+| 重复次数 | 3（可用 `RUNS` 调） | 方差极大，必须看分布而非单次（见「方差」） |
+| 统计量 | 中位数 + 均值 | 单次离群值会污染均值，两者同时给出 |
+| 每家命令 | 见下表 | 只用各家的非交互模式 |
+
+### 每家实际调用的命令
+
+```bash
+# pigo — 遥测来自 stream-json 的 telemetry 事件
+pigo -p "$PROMPT" -m "$MODEL" -o stream-json
+
+# claude code — 放行三个工具，否则 headless 下无权限
+claude -p "$PROMPT" --model "$MODEL" --allowedTools Bash WebFetch WebSearch \
+       --output-format stream-json --verbose
+
+# codex — 内置 web_search 是服务端工具，不占额外请求
+codex exec --json --skip-git-repo-check -m "$MODEL" "$PROMPT" </dev/null
+
+# opencode
+opencode run -m "magpie/$MODEL" --format json --auto "$PROMPT" </dev/null
+```
+
+## 归一化口径（**最容易踩错的地方**）
+
+四种 wire 的 usage 语义不同，脚本已统一成：
+
+```
+total_prompt = 全部 prompt token（含缓存读）
+total        = total_prompt + output
+noncached_in = total_prompt - cache_read
+```
+
+| harness | wire 语义 | 总 prompt 怎么算 | rounds 来源 | tool_calls 来源 |
+|---|---|---|---|---|
+| pigo | OpenAI Responses | `inputTokens` **已含** cacheRead（见 `internal/agentcore/message.go` 注释） | telemetry `turns` | `toolDurationsMs[].count` 求和 |
+| claude code | Anthropic | `modelUsage` 各模型的 `inputTokens + cacheReadInputTokens + cacheCreationInputTokens` 求和 | `num_turns` | assistant 消息里 `tool_use` 块计数 |
+| codex | OpenAI Responses | `usage.input_tokens` **已含** `cached_input_tokens` | `tool_calls + 1`（串行，每次调用一次请求） | `item.completed` 里非 `reasoning`/`agent_message` 的项 |
+| opencode | OpenAI 风格但**分离** | `tokens.input + tokens.cache.read` | `step_finish` 事件数 | `tool_use` 事件数 |
+
+**注意事项**
+
+- **claude code 要算上副模型**：`modelUsage` 里除了主模型还有 `group/smart-nacn[1m]`（headless 下的 memory/haiku 类调用），会贡献几 k 到几十 k token。脚本已计入；只算主模型会低估约 3%–29%。
+- **pigo 的 cacheRead 是 inputTokens 的子集**（OpenAI 语义），不能再相加，否则重复计数。
+- **opencode 的 input 与 cache.read 必须相加**（分离语义），否则会低估约 2/3。
+- **codex 的 `reasoning_output_tokens` 是 `output_tokens` 的子集**，不能另加。
+- token 量 ≠ 费用：缓存读远便宜，`costUSD` 口径各家不同，本基准不做成本对比。
+
+## 首轮完整数据（2026-12-28，各 3 次）
+
+### pigo
+
+| run | total_prompt | cache_read | noncached_in | output | total | rounds | tool_calls |
+|---|---|---|---|---|---|---|---|
+| 1 | 29,600 | 18,688 | 10,912 | 505 | 30,105 | 3 | 3（全 bash） |
+| 2 | 19,627 | 17,664 | 1,963 | 456 | 20,083 | 2 | 2 |
+| 3 | 41,410 | 38,400 | 3,010 | 1,027 | 42,437 | 4 | 3 |
+
+### codex
+
+| run | total_prompt | cache_read | noncached_in | output | total | rounds | tool_calls |
+|---|---|---|---|---|---|---|---|
+| 1 | 13,859 | 11,392 | 2,467 | 341 | 14,200 | 2 | 1（web_search） |
+| 2 | 76,534 | 72,448 | 4,086 | 1,273 | 77,807 | 7 | 6（web_search + 5×command_execution） |
+| 3 | 13,355 | 11,392 | 1,963 | 125 | 13,480 | 2 | 1 |
+
+### opencode
+
+| run | total_prompt | cache_read | noncached_in | output | total | rounds | tool_calls |
+|---|---|---|---|---|---|---|---|
+| 1 | 61,539 | 40,960 | 20,579 | 309 | 61,848 | 2 | 2（webfetch×2） |
+| 2 | 62,467 | 49,152 | 13,315 | 242 | 62,709 | 2 | 2（webfetch + websearch） |
+| 3 | 61,129 | 49,024 | 12,105 | 255 | 61,384 | 2 | 1（webfetch） |
+
+### claude code
+
+| run | total_prompt | cache_read | noncached_in | output | total | rounds | tool_calls |
+|---|---|---|---|---|---|---|---|
+| 1 | 74,244 | 45,184 | 29,060 | 1,151 | 75,395 | 4 | 3（ToolSearch/WebSearch/WebFetch） |
+| 2 | 138,037 | 125,440 | 12,597 | 1,540 | 139,577 | 6 | 5（+mcp__fetch__fetch, WebFetch×2） |
+| 3 | 78,669 | 77,952 | 717 | 334 | 79,003 | 2 | 1（Bash） |
+
+### 汇总
+
+| 指标 | pigo | codex | opencode | claude code |
+|---|---|---|---|---|
+| 总 token 中位 | 30,105 | **14,200** | 61,848 | 79,003 |
+| 总 token 均值 | 30,875 | 35,162 | 61,980 | 97,992 |
+| 区间 | 20k–42k | 13k–78k | 61k–62k | 75k–140k |
+| 非缓存输入中位 | 3,010 | **2,467** | 13,315 | 12,597 |
+| 输出中位 | 505 | 341 | 255 | 1,151 |
+| 缓存命中率（累计） | 82% | 92% | 75% | 85% |
+| tool calls（3 次） | 3/2/3 | 1/6/1 | 2/2/1 | 3/5/1 |
+| 单请求 prompt 基线（估算） | ~9.9k | ~13.4k | ~30.8k | ~18.6k–39.3k |
+
+## 结论要点
+
+1. **排序：codex < pigo < opencode ≈ claude code**，不是「pigo 最省」。
+2. **决定总 token 的两个乘数**：
+   - **单请求 prompt 基线** — pigo 最小（测试环境 `tool_profile = "bash-only"`，schema 极少，~9.9k）；opencode 最大（~30.8k，2 个 step 就吃掉 49k 缓存读）。
+   - **请求次数** — codex 的 `web_search` 是服务端内置工具，run1/run3 一次请求就答完；pigo 靠 bash+curl 要 3 次往返；claude / opencode 的 fetch 是客户端工具，每轮都要重发全量上下文。
+3. **缓存命中率都在 61%–99%**：prompt cache 是四家通用能力，不是任何一家的独特优势。
+4. **方差大于中位数差异**：codex 从 13k 到 78k（run2 多跑了 5 次 command_execution），claude 从 75k 到 140k（多抓 3 个网页 + 副模型）。opencode 最稳（61–62k）但基数高。
+5. **上一轮「pigo 比 claude 省 2.6 倍」只在两两对比时成立**，加入 codex 后 pigo 退居第二。
+
+## 边界与陷阱
+
+- **样本量 n=3、单一极简任务**，不足以支撑普适结论；方差极大时必须扩样本。
+- **工具集不对称，且这是差距的主要来源**：pigo `bash-only`（curl 拿小 JSON）、codex 服务端 web_search、claude WebSearch/WebFetch+副模型、opencode webfetch/websearch。要比较「harness 本身」，需统一到同一工具集（例如都只给 bash）。
+- **结果依赖各家全局配置**：`~/.config/pigo/config.toml`（tool_profile）、`~/.claude/settings.json`（env、allowed tools）、`~/.codex/config.toml`（model、reasoning effort）。换机器跑会不同，务必记录版本号。
+- **模型别名差异**：claude code 内部还会调 `group/smart-nacn[1m]`；opencode 用 `magpie/group/smart-nacn` 这个 provider 前缀。网关需支持这些别名。
+- **共同前置条件**：本地网关 `http://127.0.0.1:3425` 必须已启动；未启动时 4 家全部失败。
+
+## 后续怎么把结论做扎实
+
+1. 扩到 **10 个任务 × 5 次**，任务覆盖：纯问答、单文件读、跨文件检索、多步编辑，避免「极简单任务」偏差。
+2. **统一工具集**（都只给 bash/curl，禁用 WebFetch/WebSearch），把变量收敛到 harness 编排本身。
+3. 增加 **成本** 列（用各家 `costUSD` / 计费口径），因为 token 量 ≠ 费用。
+4. 记录每次 pigo 的 `tool_profile`、`model`、`contextWindow`（`/status` 可见）与各家版本号，写进结果文件。
+5. 长期看：把 `results.tsv` 提交到仓库或 CI artifact，形成趋势线；升级后回归一次即可发现「token 膨胀」。
+
+## 冒烟测试记录
+
+脚本在 2026-12-28 用 `RUNS=1 OUT_DIR=/tmp/token-bench-smoke` 端到端验证通过，四家解析均正常：
+
+```
+pigo      total 29,666  cache 94%  rounds [3]  tool_calls [2]
+claude    total 137,722 cache 84%  rounds [3]  tool_calls [2]
+codex     total 13,584  cache 86%  rounds [2]  tool_calls [1]
+opencode  total 62,664  cache 79%  rounds [2]  tool_calls [2]
+```
