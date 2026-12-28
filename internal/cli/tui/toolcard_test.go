@@ -496,7 +496,7 @@ func TestToolCardBashHeaderCapsAtThreeLines(t *testing.T) {
 	card := toolCard{
 		name:  "bash",
 		input: map[string]any{"command": command},
-		state: cardSuccess,
+		state: cardRunning,
 	}
 	out := stripANSI(card.render(theme, 80))
 	lines := strings.Split(out, "\n")
@@ -530,11 +530,32 @@ func TestToolCardThreeLineHeaderNotTruncated(t *testing.T) {
 	card := toolCard{
 		name:  "bash",
 		input: map[string]any{"command": "echo one\necho two\necho three"},
-		state: cardSuccess,
+		state: cardRunning,
 	}
 	out := stripANSI(card.render(theme, 80))
 	want := "⏺ bash(echo one\n  echo two\n  echo three)"
 	if out != want {
 		t.Fatalf("render = %q, want %q", out, want)
+	}
+}
+
+// TestToolCardEmptyOutputShowsPlaceholder verifies a completed tool with no
+// output renders the same dim "(no output)" row whether collapsed or expanded,
+// while a still-running card renders only its header.
+func TestToolCardEmptyOutputShowsPlaceholder(t *testing.T) {
+	theme := DefaultTheme()
+	card := toolCard{name: "bash", input: map[string]any{"command": "true"}, state: cardRunning}
+	if out := stripANSI(card.render(theme, 80)); out != "⏺ bash(true)" {
+		t.Fatalf("running empty card = %q, want header only", out)
+	}
+
+	card.state = cardSuccess
+	const want = "⏺ bash(true)\n  ⎿ (no output)"
+	if out := stripANSI(card.render(theme, 80)); out != want {
+		t.Fatalf("collapsed empty card = %q, want %q", out, want)
+	}
+	card.expanded = true
+	if out := stripANSI(card.render(theme, 80)); out != want {
+		t.Fatalf("expanded empty card = %q, want %q", out, want)
 	}
 }

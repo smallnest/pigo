@@ -109,12 +109,16 @@ func (c toolCard) styledIcon(theme Theme) string {
 // the tool reported a diff (edit) - a colored diff block under the same gutter.
 // Expanded output is capped at maxToolOutputLines physical rows with an
 // ellipsis. A collapsed card shows no output: when there is any it appends a
-// single hint row pointing at the Ctrl+O toggle. The header is always rendered.
+// single hint row pointing at the Ctrl+O toggle. Completed cards with no output
+// show a dim "(no output)" row in both collapsed and expanded states so every
+// finished card has a result line. The header is always rendered.
 func (c toolCard) render(theme Theme, width int) string {
 	lines := c.renderHeader(theme, width)
 	if !c.expanded {
 		if c.hasOutput() {
 			lines = append(lines, collapsedToolHint(theme, width))
+		} else if c.state != cardRunning {
+			lines = append(lines, emptyOutputHint(theme, width))
 		}
 		return strings.Join(lines, "\n")
 	}
@@ -144,6 +148,9 @@ func (c toolCard) render(theme Theme, width int) string {
 		}
 		output = append(output[:maxToolOutputLines-1], ellipsis)
 	}
+	if len(output) == 0 && c.state != cardRunning {
+		output = append(output, emptyOutputHint(theme, width))
+	}
 	lines = append(lines, output...)
 
 	return strings.Join(lines, "\n")
@@ -158,6 +165,16 @@ func (c toolCard) hasOutput() bool {
 // collapsedToolHint renders the single dim row a collapsed card shows in place
 // of its hidden response/diff output. It uses the same ⎿ result gutter as the
 // expanded output so the hint reads as part of the card.
+// emptyOutputHint renders the dim row shown under a completed tool card whose
+// result had no output, in both collapsed and expanded states.
+func emptyOutputHint(theme Theme, width int) string {
+	const text = "(no output)"
+	if width > 0 && width < ui.Width(toolResultPrefix)+ui.Width(text) {
+		return theme.System.Render(TruncateToWidth(text, width))
+	}
+	return "  " + theme.ToolBody.Render("⎿") + " " + theme.System.Render(text)
+}
+
 func collapsedToolHint(theme Theme, width int) string {
 	const hint = "(ctrl+o to expand)"
 	prefix := "  " + theme.ToolBody.Render("⎿") + " "
