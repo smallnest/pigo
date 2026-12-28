@@ -606,7 +606,7 @@ Review the PR at $1. Focus on:
 
 ### 模型自动调用（渐进式披露）
 
-除了手动的 `/skill-name` 调用，技能还可被模型**自动调用**。pigo 采用渐进式披露：仅将每个技能的 `name`、`description` 和文件路径（location）注入系统提示的 `<available_skills>` 块，模型在任务匹配某技能的描述时，用 `read` 工具按需加载 `SKILL.md` 正文，而非把所有技能正文常驻上下文。
+除了手动的 `/skill-name` 调用，技能还可被模型**自动调用**。pigo 采用两级渐进式披露：系统提示的 `<available_skills>` 块里每个技能只占一行——`name`、截断到 80 字符的 `description` 摘要、以及 `SKILL.md` 的绝对路径；模型在任务匹配某技能的摘要时，用 `read` 工具按需加载该文件，拿到**完整描述**和技能正文。所以技能数量再多，上下文开销也是线性且很小的（实测 66 个技能约占 3,000 token，而全量注入描述约 8,400 token）。
 
 - **仅当 `read` 工具可用时**自动调用才生效（`--no-tools` 或屏蔽 `read` 时不注入 `<available_skills>`），因为模型需要 `read` 才能加载技能正文。
 - 在 frontmatter 中设置 `disable-model-invocation: true` 可将某技能排除出 `<available_skills>`（模型不会自动调用它），但它仍可通过 `/skill-name` 斜杠命令显式调用。

@@ -246,8 +246,8 @@ func TestBuildSystemPromptInjectsSkills(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildSystemPrompt: %v", err)
 	}
-	if !strings.Contains(got, "<available_skills>") || !strings.Contains(got, "<name>weather</name>") {
-		t.Errorf("skills block must be injected, got:\n%s", got)
+	if !strings.Contains(got, "<available_skills>") || !strings.Contains(got, "- weather: get weather [/skills/weather.md]") {
+		t.Errorf("skills index must be injected, got:\n%s", got)
 	}
 	if strings.Contains(got, "secret") {
 		t.Errorf("disable-model-invocation skill must not appear, got:\n%s", got)
@@ -346,7 +346,7 @@ func TestDisableModelInvocationCoexistence(t *testing.T) {
 	if strings.Contains(block, "secret") {
 		t.Errorf("disable-model-invocation skill must not appear in <available_skills>, got:\n%s", block)
 	}
-	if !strings.Contains(block, "<name>weather</name>") {
+	if !strings.Contains(block, "- weather: get weather") {
 		t.Errorf("model-invocable skill must appear in <available_skills>, got:\n%s", block)
 	}
 

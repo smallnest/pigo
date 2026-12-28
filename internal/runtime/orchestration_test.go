@@ -333,8 +333,9 @@ func TestParseSkillRejectsInvalidName(t *testing.T) {
 	}
 }
 
-// TestFormatSkillsForPrompt verifies the <available_skills> block lists visible
-// skills with name/description/location and excludes disabled ones.
+// TestFormatSkillsForPrompt verifies the <available_skills> index lists one
+// dense line per visible skill (name, bounded summary, absolute location) and
+// excludes disable-model-invocation skills.
 func TestFormatSkillsForPrompt(t *testing.T) {
 	skills := []*Skill{
 		{Frontmatter: SkillFrontmatter{Name: "weather", Description: "get weather"}, Path: "/skills/weather.md"},
@@ -344,20 +345,19 @@ func TestFormatSkillsForPrompt(t *testing.T) {
 	if !strings.Contains(out, "<available_skills>") || !strings.Contains(out, "</available_skills>") {
 		t.Fatalf("missing block wrapper:\n%s", out)
 	}
-	if !strings.Contains(out, "<name>weather</name>") {
-		t.Errorf("visible skill name missing:\n%s", out)
-	}
-	if !strings.Contains(out, "<description>get weather</description>") {
-		t.Errorf("visible skill description missing:\n%s", out)
-	}
-	if !strings.Contains(out, "<location>/skills/weather.md</location>") {
-		t.Errorf("visible skill location missing:\n%s", out)
+	if !strings.Contains(out, "\n- weather: get weather [/skills/weather.md]\n") {
+		t.Errorf("visible skill index line missing:\n%s", out)
 	}
 	if strings.Contains(out, "secret") {
 		t.Errorf("disabled skill must be excluded:\n%s", out)
 	}
 	if !strings.Contains(out, "Use the read tool to load a skill's file") {
 		t.Errorf("guidance preamble missing:\n%s", out)
+	}
+	// The index points at the file for the full text; it must say so, or the
+	// model has no reason to read the skill before acting.
+	if !strings.Contains(out, "summary") || !strings.Contains(out, "full description") {
+		t.Errorf("preamble must explain the summary/file split:\n%s", out)
 	}
 }
 
@@ -374,7 +374,8 @@ func TestFormatSkillsForPromptEmpty(t *testing.T) {
 }
 
 // TestFormatSkillsForPromptEscapesXML verifies XML special characters in name
-// and description are escaped.
+// and description are escaped so a skill cannot forge index lines or close the
+// surrounding block early.
 func TestFormatSkillsForPromptEscapesXML(t *testing.T) {
 	skills := []*Skill{
 		{Frontmatter: SkillFrontmatter{Name: "a", Description: `x & y < z > "q" 'r'`}, Path: "/s/a.md"},
@@ -395,8 +396,117 @@ func TestFormatSkillsForPromptAbsoluteLocation(t *testing.T) {
 		{Frontmatter: SkillFrontmatter{Name: "rel", Description: "d"}, Path: "sub/rel.md"},
 	}
 	out := FormatSkillsForPrompt(skills)
-	if !strings.Contains(out, "<location>"+string(filepath.Separator)) && !strings.Contains(out, "<location>/") {
+	// The location is the bracketed path on the skill's index line.
+	if !strings.Contains(out, " [/") && !strings.Contains(out, " ["+string(filepath.Separator)) {
 		t.Errorf("location should be absolute:\n%s", out)
+	}
+}
+
+// TestFormatSkillsForPromptBoundsSummary verifies a long description is cut to
+// the index budget on a word boundary and marked with an ellipsis, while a
+// short one is kept verbatim. This is the contract that keeps the block cheap:
+// real skills ship descriptions up to 1024 chars.
+func TestFormatSkillsForPromptBoundsSummary(t *testing.T) {
+	long := strings.Repeat("word ", 400) // 2000 chars, space separated
+	out := FormatSkillsForPrompt([]*Skill{
+		{Frontmatter: SkillFrontmatter{Name: "long", Description: long}, Path: "/s/long.md"},
+	})
+	line := ""
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "- long: ") {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		t.Fatalf("no index line for long skill:\n%s", out)
+	}
+	summary := strings.TrimSuffix(strings.TrimPrefix(line, "- long: "), " [/s/long.md]")
+	runes := []rune(summary)
+	if len(runes) > skillIndexSummaryRunes+1 { // +1 for the ellipsis
+		t.Errorf("summary not bounded: %d runes: %q", len(runes), summary)
+	}
+	if !strings.HasSuffix(summary, "\u2026") {
+		t.Errorf("elided summary must end with an ellipsis: %q", summary)
+	}
+	// No half-words: the text before the ellipsis must end on a word boundary.
+	body := strings.TrimSuffix(summary, "\u2026")
+	if strings.HasSuffix(body, "wor") {
+		t.Errorf("cut mid-word: %q", summary)
+	}
+	// A CJK description (no spaces) is bounded by runes, not bytes.
+	cjk := strings.Repeat("技能说明", 100)
+	out = FormatSkillsForPrompt([]*Skill{{Frontmatter: SkillFrontmatter{Name: "cjk", Description: cjk}, Path: "/s/cjk.md"}})
+	if !strings.Contains(out, "- cjk: "+strings.Repeat("技能说明", 20)) || !strings.Contains(out, "\u2026 [/s/cjk.md]") {
+		t.Errorf("CJK summary not bounded to runes:\n%s", out)
+	}
+	// A short description is emitted whole, with no ellipsis.
+	short := FormatSkillsForPrompt([]*Skill{{Frontmatter: SkillFrontmatter{Name: "s", Description: "short one"}, Path: "/s/s.md"}})
+	if !strings.Contains(short, "- s: short one [/s/s.md]") {
+		t.Errorf("short summary must be verbatim:\n%s", short)
+	}
+}
+
+// TestFormatSkillsForPromptCollapsesWhitespace verifies a multi-line
+// description stays on its skill's single index line, so a YAML block scalar in
+// one skill cannot restructure the block.
+func TestFormatSkillsForPromptCollapsesWhitespace(t *testing.T) {
+	out := FormatSkillsForPrompt([]*Skill{
+		{Frontmatter: SkillFrontmatter{Name: "multi", Description: "first line\nsecond\tline\n\nthird"}, Path: "/s/multi.md"},
+	})
+	if !strings.Contains(out, "- multi: first line second line third [/s/multi.md]") {
+		t.Errorf("description not collapsed to one line:\n%s", out)
+	}
+	// Exactly one index line per visible skill.
+	if n := strings.Count(out, "\n- "); n != 1 {
+		t.Errorf("want 1 index line, got %d:\n%s", n, out)
+	}
+}
+
+// TestFormatSkillsForPromptStaysCompact guards the token budget of the index:
+// the marginal cost of one skill must be bounded by the summary budget, not by
+// its (up to 1024-char) description. A 1024-char description and a 30-char one
+// must cost about the same, which is what makes a 60-skill directory affordable.
+func TestFormatSkillsForPromptStaysCompact(t *testing.T) {
+	skill := func(name, desc string) *Skill {
+		return &Skill{
+			Frontmatter: SkillFrontmatter{Name: name, Description: desc},
+			Path:        "/home/user/.agents/skills/" + name + "/SKILL.md",
+		}
+	}
+	shortDesc := "short description"
+	longDesc := strings.Repeat("a very long description sentence. ", 32) // ~1024 chars
+
+	// Marginal bytes of one extra skill = block(n+1) - block(n), which isolates
+	// the per-skill line from the fixed preamble.
+	shortBase := len(FormatSkillsForPrompt([]*Skill{skill("s1", shortDesc)}))
+	shortTwo := len(FormatSkillsForPrompt([]*Skill{skill("s1", shortDesc), skill("s2", shortDesc)}))
+	longBase := len(FormatSkillsForPrompt([]*Skill{skill("s1", shortDesc)}))
+	longTwo := len(FormatSkillsForPrompt([]*Skill{skill("s1", shortDesc), skill("s2", longDesc)}))
+
+	shortMarginal := shortTwo - shortBase
+	longMarginal := longTwo - longBase
+	// The index line is "- <name>: <summary> [<path>]\n"; name and path are
+	// fixed here, so the only variable is the summary: at most
+	// skillIndexSummaryRunes runes plus a 3-byte ellipsis.
+	path := "/home/user/.agents/skills/s2/SKILL.md"
+	maxLine := len("- ") + len("s2") + len(": ") +
+		skillIndexSummaryRunes + len("\u2026") +
+		len(" [") + len(path) + len("]") + 1
+	if shortMarginal > maxLine {
+		t.Errorf("short-description line = %d bytes, want <= %d", shortMarginal, maxLine)
+	}
+	if longMarginal > maxLine {
+		t.Errorf("long-description line = %d bytes, want <= %d (description must not inflate the index)", longMarginal, maxLine)
+	}
+	// A 1024-char description must not cost more than a bounded summary.
+	if longMarginal-shortMarginal > skillIndexSummaryRunes {
+		t.Errorf("description leaked into the index: short=%d long=%d", shortMarginal, longMarginal)
+	}
+	// Sanity: the block is no longer dominated by per-skill markup — 66 skills
+	// at this budget stays an order of magnitude under the old XML form.
+	if fixed := shortBase - shortMarginal; fixed > 600 {
+		t.Errorf("index preamble = %d bytes, want <= 600", fixed)
 	}
 }
 

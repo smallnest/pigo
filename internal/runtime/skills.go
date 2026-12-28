@@ -290,12 +290,26 @@ func (s *Skill) SlashCommand() SlashCommand {
 	}
 }
 
+// skillIndexSummaryRunes bounds the summary kept in the <available_skills>
+// index. A real skills directory holds dozens of skills whose descriptions run
+// to hundreds of characters (the Agent Skills spec allows 1024), and injecting
+// them in full costs thousands of prompt tokens on every single turn. The
+// index is a shortlist, not the spec: the skill's own file — which the model
+// reads on a match — carries the full description, so the index only needs
+// enough leading text to make a first cut. 80 runes covers the "what it does /
+// when to use it" clause that descriptions lead with, at a fraction of the cost.
+const skillIndexSummaryRunes = 80
+
 // FormatSkillsForPrompt renders the visible skills as an <available_skills>
-// XML block for injection into the system prompt (mirrors pi's
-// formatSkillsForPrompt). It implements progressive disclosure: only each
-// skill's name, description, and location (the absolute SKILL.md path) are
-// listed, so the model can read the file on demand rather than carrying every
-// skill body in context.
+// index for injection into the system prompt (mirrors pi's
+// formatSkillsForPrompt). It implements two-tier progressive disclosure: the
+// prompt carries a one-line summary per skill (name, a bounded description
+// summary, and the absolute SKILL.md path) while the full description and the
+// skill body stay on disk until the model reads the file for a candidate.
+//
+// One dense line per skill, rather than an XML element per field, is what keeps
+// the block affordable: at 60+ skills the per-field markup alone cost more than
+// the summaries themselves.
 //
 // Skills with DisableModelInvocation == true are excluded (they remain
 // reachable only via their explicit "/name" slash command). When no visible
@@ -317,28 +331,43 @@ func FormatSkillsForPromptWithLoader(skills []*Skill, loader string) string {
 	if len(visible) == 0 {
 		return ""
 	}
-	loadLine := "Use the read tool to load a skill's file when the task matches its description."
+	loadLine := "Use the read tool to load a skill's file when a task matches its summary."
 	if loader == "bash" {
-		loadLine = "Use the bash tool (for example, cat) to load a skill's file when the task matches its description."
+		loadLine = "Use the bash tool (for example, cat) to load a skill's file when a task matches its summary."
 	}
 	lines := []string{
 		"\n\nThe following skills provide specialized instructions for specific tasks.",
+		"Each line is a one-line summary; the skill's file holds the full description and instructions.",
 		loadLine,
 		"When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.",
 		"",
 		"<available_skills>",
 	}
 	for _, s := range visible {
-		lines = append(lines,
-			"  <skill>",
-			"    <name>"+escapeXML(s.Frontmatter.Name)+"</name>",
-			"    <description>"+escapeXML(s.Frontmatter.Description)+"</description>",
-			"    <location>"+escapeXML(skillLocation(s.Path))+"</location>",
-			"  </skill>",
-		)
+		lines = append(lines, "- "+escapeXML(s.Frontmatter.Name)+": "+
+			escapeXML(compactSkillSummary(s.Frontmatter.Description))+
+			" ["+escapeXML(skillLocation(s.Path))+"]")
 	}
 	lines = append(lines, "</available_skills>")
 	return strings.Join(lines, "\n")
+}
+
+// compactSkillSummary flattens a description onto one line and bounds it to
+// skillIndexSummaryRunes, so a single skill cannot blow up the index or break
+// the one-line-per-skill layout. Whitespace (including the newlines a YAML
+// block scalar leaves in the description) collapses to single spaces, and the
+// cut prefers a word boundary, marking the elision with an ellipsis.
+func compactSkillSummary(desc string) string {
+	flat := strings.Join(strings.Fields(desc), " ")
+	r := []rune(flat)
+	if len(r) <= skillIndexSummaryRunes {
+		return flat
+	}
+	cut := string(r[:skillIndexSummaryRunes])
+	if i := strings.LastIndexAny(cut, " ,;"); i >= skillIndexSummaryRunes/2 {
+		cut = cut[:i]
+	}
+	return strings.TrimRight(cut, " ,;") + "\u2026"
 }
 
 // skillLocation returns the absolute path to a skill file so the model can load

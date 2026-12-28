@@ -185,6 +185,47 @@ noncached_in = total_prompt - cache_read
 
 **排序两轮不变**：codex < pigo < opencode < claude code。
 
+## 第三轮（2026-12-28，pigo 两次改动后各 3 次）
+
+沿用同一脚本与同一 prompt（`当前北京的天气`），只跑 pigo + codex（codex 作同日对照）：
+
+```bash
+HARNESSES=pigo  RUNS=3 OUT_DIR=/tmp/token-bench-r5       docs/token-efficiency-bench.sh
+HARNESSES=codex RUNS=3 OUT_DIR=/tmp/token-bench-r5-codex docs/token-efficiency-bench.sh
+```
+
+- **r4 改动**：pigo 增加服务端 `web_search`（Responses 原生工具），与 claude 的 WebSearch 对等化。
+- **r5 改动**：`<available_skills>` 由「每技能 4 个 XML 字段 + 完整 description」改为「每技能一行：name + 80 字符摘要 + 绝对路径」，完整描述改为模型命中后读文件才拿到。
+
+| 轮次 | pigo 中位 | codex 中位 | pigo cache_read | pigo 非缓存入中位 |
+|---|---|---|---|---|
+| r4（加 web_search） | 13,923 | 14,368 | 9,216 | 4,412 |
+| **r5（skills 按需加载）** | **9,224** | 14,221 | **4,224** | 4,454 |
+
+r5 逐次数据：
+
+| harness | run1 / run2 / run3 总 token | rounds | tool calls | 缓存命中 |
+|---|---|---|---|---|
+| pigo | 9,224 / 9,534 / 8,870 | 1 / 1 / 1 | 0 / 0 / 0 | 49% |
+| codex | 14,578 / 14,221 / 14,198 | 2 / 2 / 2 | 1 / 1 / 1 | 82% |
+
+**prefix 直接测量**（空目录 + `只需回复 ok`，`-o stream-json`）：
+
+| 场景 | inputTokens |
+|---|---|
+| 全量 description（改前） | 9,381 |
+| `--no-skills` | 905 |
+| r5 摘要索引 | **4,122**（第二次 cacheRead 3,968，前缀稳定） |
+
+skills 块本体：33,463 → 12,011 字节（66 个技能，约 8,365 → 3,002 token 估算值）。
+
+归因要诚实：
+
+1. **省下的是缓存前缀，不是非缓存输入**。pigo 的 `cache_read` 从 9,216 降到 4,224（正好是 skills 块的缩水量），但非缓存入基本没动（4,412 → 4,454）——那一块是服务端 `web_search` 抓回的材料，跟 skills 无关。
+2. **缓存命中率从 71% 掉到 49% 不是回归**：分母里可缓存的前缀变小了，命中率必然下降。
+3. **pigo 的 `tool_calls = 0` 不等于没搜索**：`web_search` 是服务端工具，`web_search_call` 不进 `toolCalls`（一轮内答完），搜索材料只体现在非缓存 input 上。codex 的 `tool_calls = 1` 是客户端工具，所以它要多一轮。
+4. **横向排序没有翻转**：pigo 9.2k < codex 14.2k，差距来自「没有 ~11k 的固定前缀」，不是编排更聪明。
+
 ## 结论要点
 
 1. **排序：codex < pigo < opencode < claude code**，不是「pigo 最省」。

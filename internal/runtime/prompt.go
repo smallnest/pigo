@@ -55,9 +55,11 @@ type PromptConfig struct {
 	// for tests so AGENTS.md layout can be faked without touching disk.
 	ReadFile func(path string) ([]byte, error)
 	// Skills are the model-invocable skills to advertise in an <available_skills>
-	// block at the end of the prompt (mirrors pi's progressive disclosure). Only their
-	// name/description/location are injected; the model loads a skill's body with
-	// the read tool on demand. Skills flagged disable-model-invocation are
+	// index at the end of the prompt (mirrors pi's progressive disclosure). The
+	// index carries one line per skill — name, a bounded description summary,
+	// and the absolute SKILL.md path — so the block stays cheap however many
+	// skills exist; the model reads a matching skill's file on demand for the
+	// full description and body. Skills flagged disable-model-invocation are
 	// filtered out by FormatSkillsForPrompt. Empty means no skills block.
 	Skills []*Skill
 	// ReadToolAvailable signals whether the read tool is in the current tool set.
