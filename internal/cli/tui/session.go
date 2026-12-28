@@ -42,6 +42,7 @@ import (
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
 	"github.com/smallnest/pigo/internal/subagentstatus"
+	"github.com/smallnest/pigo/internal/swarm"
 	"github.com/smallnest/pigo/internal/trust"
 )
 
@@ -59,6 +60,7 @@ type runSession struct {
 	reg       *agenttool.ToolRegistry
 	reminders *runtime.ReminderRegistry
 	schedule  *agenttool.Schedule
+	swarmMgr  *swarm.Manager
 	creds     *provider.CredentialStore
 	// subagentTracker publishes the session's sub-agent status snapshot for
 	// external consumers (see internal/subagentstatus).
@@ -277,14 +279,23 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		mgr.SetSessionTrust(cwd)
 	}
 
+	swarmMgr := run.SwarmFromTools(opts.Tools)
+	if swarmMgr == nil {
+		swarmMgr = opts.Swarm
+	}
+	memstore := opts.Memory
+	if memstore == nil {
+		memstore = run.MemoryStoreFromTools(opts.Tools)
+	}
 	s := &runSession{
 		store:           store,
 		header:          header,
 		agentCtx:        agentCtx,
 		live:            live,
 		reg:             run.ToolRegistry(opts.Tools),
-		reminders:       run.TodoReminders(opts.Tools),
+		reminders:       run.RemindersForEnv(opts.Tools, opts.Memory),
 		schedule:        agenttool.ScheduleFromTools(opts.Tools),
+		swarmMgr:        swarmMgr,
 		creds:           creds,
 		subagentTracker: subagentstatus.New(header.ID, cwd),
 		cwd:             cwd,
@@ -293,8 +304,8 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		telemetry:       cli.NewTelemetryHolder(),
 		curLeaf:         curLeaf,
 		persisted:       len(history),
-		memoryRoot:      run.MemoryRootFromTools(opts.Tools),
-		memstore:        run.MemoryStoreFromTools(opts.Tools),
+		memoryRoot:      run.MemoryRoot(opts.Tools, opts.Memory),
+		memstore:        memstore,
 		steer:           runtime.NewSteeringQueue(),
 		plan:            runtime.NewPlanState(),
 		goal:            agenttool.NewGoalState(),
@@ -484,7 +495,11 @@ func (s *runSession) buildConfigWithChan(ch chan tea.Msg) runtime.RunConfig {
 	// advertisement (TransformTools) and execution (BeforeToolCall), and injects
 	// the ephemeral PlanReminderProvider without mutating s.reminders.
 	if s.plan != nil && s.plan.Active() {
-		cfg.TransformTools = runtime.FilterPlanTools
+		transform, planReg := run.PlanModeTools(s.cwd, s.agentCtx.Tools)
+		cfg.TransformTools = transform
+		if planReg != nil {
+			cfg.Batch.ToolExecutorConfig.Registry = planReg
+		}
 		planReminders := cfg.Reminders.Clone()
 		planReminders.Register(&runtime.PlanReminderProvider{State: s.plan})
 		cfg.Reminders = planReminders
@@ -504,6 +519,20 @@ func (s *runSession) buildConfigWithChan(ch chan tea.Msg) runtime.RunConfig {
 		}
 	}
 	return cfg
+}
+
+// ensureSwarmTool attaches the swarm coordinator tool on demand when /swarm
+// launches under a tool_profile preset that omits swarm from normal turns.
+func (s *runSession) ensureSwarmTool() {
+	if s == nil || s.swarmMgr == nil || s.agentCtx == nil {
+		return
+	}
+	if updated, added := run.EnsureSwarmTool(s.agentCtx.Tools, s.swarmMgr); added {
+		s.agentCtx.Tools = updated
+		if s.reg != nil {
+			_ = s.reg.Register(s.swarmMgr.Tool())
+		}
+	}
 }
 
 // wireSteering installs the session's SteeringQueue on cfg's steering and

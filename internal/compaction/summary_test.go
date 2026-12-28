@@ -272,3 +272,21 @@ func TestCompactionMessageRoundTrip(t *testing.T) {
 		t.Fatalf("round-trip fields: %+v", got)
 	}
 }
+
+func TestExtractFileOpsFromBashToolResultDetails(t *testing.T) {
+	ops := NewFileOps()
+	extractFileOpsFromMessage(agentcore.ToolResultMessage{
+		RoleField: agentcore.RoleToolResult,
+		ToolName:  "bash",
+		Details:   map[string]any{"exitCode": 0, "modified_files": []string{"a.go", "b.go"}},
+	}, ops)
+	extractFileOpsFromMessage(agentcore.ToolResultMessage{
+		RoleField: agentcore.RoleToolResult,
+		ToolName:  "bash",
+		Details:   map[string]any{"exitCode": 0, "modified_files": []any{"c.go", ""}},
+	}, ops)
+	_, modified := computeFileLists(ops)
+	if len(modified) != 3 || modified[0] != "a.go" || modified[1] != "b.go" || modified[2] != "c.go" {
+		t.Fatalf("modified = %v, want [a.go b.go c.go]", modified)
+	}
+}

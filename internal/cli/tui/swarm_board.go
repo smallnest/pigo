@@ -250,6 +250,9 @@ func (m Model) runSwarmBoardCommand(_ string) (tea.Model, tea.Cmd) {
 	m.menu.close()
 	mgr := run.SwarmFromTools(m.opts.Tools)
 	if mgr == nil {
+		mgr = m.opts.Swarm
+	}
+	if mgr == nil {
 		m.transcript.addSystem("swarm unavailable: tools are disabled (--no-tools)")
 		m.relayout()
 		return m, nil

@@ -278,4 +278,84 @@ func TestSetupEnvKeepsResolverWhenSwarmDisallowed(t *testing.T) {
 	if SwarmFromTools(env.Tools) != nil {
 		t.Fatal("expected SwarmFromTools(env.Tools) to be nil when swarm is disallowed")
 	}
+	if env.Swarm != nil {
+		t.Fatal("expected env.Swarm to be nil when swarm is disallowed")
+	}
+}
+
+func TestSetupEnvBashOnlyProfileDecouplesSwarmAndRewind(t *testing.T) {
+	t.Setenv("OPENROUTER_API_KEY", "test-key")
+	t.Setenv("PIGO_HOME", t.TempDir())
+
+	allow, err := ResolveToolProfile("bash-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profilePol := NewToolPolicy(allow, nil)
+	profilePol.FromProfile = true
+
+	env, err := SetupEnv("openrouter/free", "", "", "", "", false, true, "", nil, false, profilePol, t.TempDir())
+	if err != nil {
+		t.Fatalf("SetupEnv(bash-only profile): %v", err)
+	}
+	if env.Swarm != nil {
+		defer env.Swarm.Close()
+	}
+	if SnapshotRecorderFromTools(env.Tools) == nil {
+		t.Fatal("expected SnapshotRecorderFromTools != nil under bash-only")
+	}
+	if SwarmFromTools(env.Tools) != nil {
+		t.Fatal("swarm tool must not be advertised by default under bash-only")
+	}
+	if env.Swarm == nil {
+		t.Fatal("env.Swarm must stay available for on-demand /swarm under tool_profile=bash-only")
+	}
+	updated, added := EnsureSwarmTool(env.Tools, env.Swarm)
+	if !added || SwarmFromTools(updated) == nil {
+		t.Fatal("EnsureSwarmTool failed to attach swarm tool on demand")
+	}
+	child := names(ChildToolSet(t.TempDir(), profilePol))
+	if strings.Join(child, ",") != "bash" {
+		t.Fatalf("bash-only swarm worker tools = %v, want [bash]", child)
+	}
+
+	// Explicit --allowed-tools (FromProfile=false) stays strictly fail-closed.
+	explicitPol := NewToolPolicy([]string{"read"}, nil)
+	env2, err := SetupEnv("openrouter/free", "", "", "", "", false, true, "", nil, false, explicitPol, t.TempDir())
+	if err != nil {
+		t.Fatalf("SetupEnv(explicit allowed-tools): %v", err)
+	}
+	if env2.Swarm != nil {
+		t.Fatal("explicit --allowed-tools read must keep env.Swarm nil")
+	}
+}
+
+func TestPlanModeToolsFallbackForBashOnly(t *testing.T) {
+	dir := t.TempDir()
+	bashOnly := ApplyToolPolicy(BuiltinTools(dir, false), NewToolPolicy([]string{"bash"}, nil))
+	transform, reg := PlanModeTools(dir, bashOnly)
+	if reg == nil {
+		t.Fatal("expected temporary read-only registry for bash-only Plan Mode")
+	}
+	got := names(transform(bashOnly))
+	if strings.Join(got, ",") != "read,grep,find" {
+		t.Fatalf("bash-only Plan Mode tools = %v, want [read grep find]", got)
+	}
+
+	// --no-tools stays empty (no widening).
+	tEmpty, rEmpty := PlanModeTools(dir, nil)
+	if rEmpty != nil || len(tEmpty(nil)) != 0 {
+		t.Fatalf("--no-tools Plan Mode must stay empty, got reg=%v tools=%v", rEmpty, tEmpty(nil))
+	}
+
+	// Tool sets that already have read-only tools keep FilterPlanTools and nil registry.
+	full := BuiltinTools(dir, false)
+	tFull, rFull := PlanModeTools(dir, full)
+	if rFull != nil {
+		t.Fatal("expected nil registry when read-only tools already exist")
+	}
+	fullNames := names(tFull(full))
+	if contains(fullNames, "bash") || contains(fullNames, "write") || contains(fullNames, "edit") || !contains(fullNames, "read") {
+		t.Fatalf("unexpected Plan Mode filtered tools: %v", fullNames)
+	}
 }

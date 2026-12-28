@@ -49,8 +49,20 @@ func ResolveToolProfile(profile string) ([]string, error) {
 //
 // The zero value means "no restriction" and every operation on it is a no-op.
 type ToolPolicy struct {
-	Allow []string
-	Deny  []string
+	Allow       []string
+	Deny        []string
+	FromProfile bool
+}
+
+// Denies reports whether name is explicitly listed in Deny (case-insensitive).
+func (p ToolPolicy) Denies(name string) bool {
+	target := normalizeToolName(name)
+	for _, n := range p.Deny {
+		if normalizeToolName(n) == target {
+			return true
+		}
+	}
+	return false
 }
 
 // NewToolPolicy normalizes raw flag values into a policy.

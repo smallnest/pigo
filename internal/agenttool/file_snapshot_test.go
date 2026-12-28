@@ -5,7 +5,9 @@
 package agenttool
 
 import (
+	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -148,5 +150,121 @@ func TestRecorderNilSafe(t *testing.T) {
 	}
 	if r.Points() != nil {
 		t.Error("nil Points should be nil")
+	}
+}
+
+func initTestGitRepo(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("init", "-b", "main")
+	runGit("config", "user.name", "Test")
+	runGit("config", "user.email", "test@example.com")
+	for rel, content := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFileT(t, full, content)
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "init")
+	return dir
+}
+
+func TestRecorderGitShadowIndexRewindAndRealIndexUntouched(t *testing.T) {
+	dir := initTestGitRepo(t, map[string]string{
+		"mod.txt": "v0",
+		"del.txt": "keepme",
+		"中文.txt":  "原文",
+	})
+	idxPath := filepath.Join(dir, ".git", "index")
+	origIndex, err := os.ReadFile(idxPath)
+	if err != nil {
+		t.Fatalf("read real git index: %v", err)
+	}
+
+	r := NewFileSnapshotRecorder()
+	if !r.EnableGit(dir) {
+		t.Fatal("EnableGit returned false inside git repo")
+	}
+
+	// Read-only turn must not create a restore point.
+	if bt := r.BeforeBash(); bt == "" {
+		t.Fatal("BeforeBash returned empty tree")
+	} else if changed := r.AfterBash(bt); len(changed) != 0 {
+		t.Fatalf("expected no changes on read-only turn, got %v", changed)
+	}
+	if r.Commit("leaf-ro", "ls") {
+		t.Fatal("read-only turn must not create a restore point")
+	}
+
+	// Turn 1: modify tracked file, create untracked file, delete tracked file, modify CJK filename.
+	bt1 := r.BeforeBash()
+	writeFileT(t, filepath.Join(dir, "mod.txt"), "v1")
+	writeFileT(t, filepath.Join(dir, "new.txt"), "created")
+	if err := os.Remove(filepath.Join(dir, "del.txt")); err != nil {
+		t.Fatal(err)
+	}
+	writeFileT(t, filepath.Join(dir, "中文.txt"), "改动")
+	changed1 := r.AfterBash(bt1)
+	if len(changed1) != 4 {
+		t.Fatalf("expected 4 changed paths, got %v", changed1)
+	}
+	if !r.Commit("leaf-1", "turn1") {
+		t.Fatal("expected restore point for turn 1")
+	}
+	if got := r.Points()[0].FileCount(); got != 4 {
+		t.Fatalf("FileCount = %d, want 4", got)
+	}
+
+	// Turn 2: modify mod.txt again.
+	bt2 := r.BeforeBash()
+	writeFileT(t, filepath.Join(dir, "mod.txt"), "v2")
+	_ = r.AfterBash(bt2)
+	if !r.Commit("leaf-2", "turn2") {
+		t.Fatal("expected restore point for turn 2")
+	}
+
+	// Rewind to before turn 2 -> mod.txt returns to v1.
+	leaf2, _, warnings2, err := r.Restore(1)
+	if err != nil || len(warnings2) != 0 || leaf2 != "leaf-2" {
+		t.Fatalf("Restore(1): leaf=%q warnings=%v err=%v", leaf2, warnings2, err)
+	}
+	if got := readFileT(t, filepath.Join(dir, "mod.txt")); got != "v1" {
+		t.Fatalf("mod.txt after Restore(1) = %q, want v1", got)
+	}
+
+	// Rewind to before turn 1 -> all 4 files restored cleanly.
+	leaf1, _, warnings1, err := r.Restore(0)
+	if err != nil || len(warnings1) != 0 || leaf1 != "leaf-1" {
+		t.Fatalf("Restore(0): leaf=%q warnings=%v err=%v", leaf1, warnings1, err)
+	}
+	if got := readFileT(t, filepath.Join(dir, "mod.txt")); got != "v0" {
+		t.Fatalf("mod.txt = %q, want v0", got)
+	}
+	if got := readFileT(t, filepath.Join(dir, "del.txt")); got != "keepme" {
+		t.Fatalf("del.txt = %q, want keepme", got)
+	}
+	if got := readFileT(t, filepath.Join(dir, "中文.txt")); got != "原文" {
+		t.Fatalf("中文.txt = %q, want 原文", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "new.txt")); !os.IsNotExist(err) {
+		t.Fatalf("new.txt should have been deleted, stat err=%v", err)
+	}
+
+	afterIndex, err := os.ReadFile(idxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(origIndex, afterIndex) {
+		t.Fatal("real .git/index was modified by shadow-index snapshot/restore")
 	}
 }

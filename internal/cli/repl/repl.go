@@ -46,6 +46,7 @@ import (
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
 	"github.com/smallnest/pigo/internal/subagentstatus"
+	"github.com/smallnest/pigo/internal/swarm"
 	"github.com/smallnest/pigo/internal/trust"
 )
 
@@ -66,6 +67,7 @@ type replDeps struct {
 	// when the schedule_* tools are not wired in (e.g. --no-tools); when set,
 	// streamRun wires it so due reminders are delivered as follow-up user turns.
 	schedule *agenttool.Schedule
+	swarmMgr *swarm.Manager
 	slash    *runtime.SlashRegistry
 	creds    *provider.CredentialStore
 	// subagentTracker publishes the session's sub-agent status snapshot for
@@ -618,6 +620,14 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 			if outcome.Prompt == "" {
 				continue
 			}
+			if trimmed := strings.TrimSpace(line); trimmed == "/swarm" || strings.HasPrefix(trimmed, "/swarm ") {
+				if updated, added := run.EnsureSwarmTool(deps.agentCtx.Tools, deps.swarmMgr); added {
+					deps.agentCtx.Tools = updated
+					if deps.reg != nil {
+						_ = deps.reg.Register(deps.swarmMgr.Tool())
+					}
+				}
+			}
 			prompt = outcome.Prompt
 		}
 
@@ -719,7 +729,11 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 	// advertisement (TransformTools) and execution (BeforeToolCall), and injects
 	// the ephemeral PlanReminderProvider without mutating deps.reminders.
 	if deps.plan != nil && deps.plan.Active() {
-		cfg.TransformTools = runtime.FilterPlanTools
+		transform, planReg := run.PlanModeTools(deps.cwd, deps.agentCtx.Tools)
+		cfg.TransformTools = transform
+		if planReg != nil {
+			cfg.Batch.ToolExecutorConfig.Registry = planReg
+		}
 		planReminders := cfg.Reminders.Clone()
 		planReminders.Register(&runtime.PlanReminderProvider{State: deps.plan})
 		cfg.Reminders = planReminders

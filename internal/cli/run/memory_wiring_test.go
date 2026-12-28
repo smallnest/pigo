@@ -87,3 +87,21 @@ func TestTodoRemindersRegistersMemoryProvider(t *testing.T) {
 		t.Errorf("TodoReminders(nil) = %v, want the date provider", reg)
 	}
 }
+
+func TestRemindersAndMemoryRootWorkWithoutMemorySearchTool(t *testing.T) {
+	root := t.TempDir()
+	store, err := memory.Open(filepath.Join(root, "index.db"), root, "")
+	if err != nil {
+		t.Fatalf("memory.Open: %v", err)
+	}
+	defer store.Close()
+
+	bashOnly := []agentcore.AgentTool{&agenttool.BashTool{}}
+	if got := MemoryRoot(bashOnly, store); got != root {
+		t.Fatalf("MemoryRoot = %q, want %q", got, root)
+	}
+	reg := RemindersForEnv(bashOnly, store)
+	if reg == nil || reg.Empty() {
+		t.Fatal("expected non-empty reminder registry from env.Memory without memory_search tool")
+	}
+}

@@ -1418,6 +1418,9 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	if outcome.Kind == runtime.SlashAction || outcome.Prompt == "" {
 		return m, lineCmd
 	}
+	if trimmed := strings.TrimSpace(line); trimmed == "/swarm" || strings.HasPrefix(trimmed, "/swarm ") {
+		m.session.ensureSwarmTool()
+	}
 	next, cmd := m.startPrompt(outcome.Prompt)
 	return next, tea.Batch(cmd, lineCmd)
 }

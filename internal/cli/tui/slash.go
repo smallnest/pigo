@@ -65,7 +65,11 @@ func newSlashRegistry(opts Options, live *cli.LiveConfig) *runtime.SlashRegistry
 		Description:  "choose the text style that looks best with your terminal",
 		Action:       func(string) string { return "" },
 	})
-	swarm.RegisterCommand(reg, run.SwarmFromTools(opts.Tools))
+	swarmMgr := run.SwarmFromTools(opts.Tools)
+	if swarmMgr == nil {
+		swarmMgr = opts.Swarm
+	}
+	swarm.RegisterCommand(reg, swarmMgr)
 	reg.AddBuiltin(runtime.SlashCommand{
 		Name:         "config",
 		ArgumentHint: "[key] [on|off]",

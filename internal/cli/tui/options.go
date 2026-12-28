@@ -5,6 +5,7 @@ import (
 
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/dream"
+	"github.com/smallnest/pigo/internal/memory"
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/review"
@@ -63,6 +64,15 @@ type Options struct {
 	// Plugins holds the loaded plugin manager so the TUI can deliver lifecycle
 	// events to subscribed plugins (US-017, #133). It may be nil (no plugins).
 	Plugins *plugin.Manager
+
+	// Memory is the live persistent-memory store (nil when disabled). Passed
+	// directly so auto-recall works even when memory_search is hidden by a profile.
+	Memory *memory.Store
+
+	// Swarm is the swarm coordinator manager (nil when disabled or denied).
+	// Passed directly so /swarm works under tool_profile presets and attaches
+	// the swarm tool on demand.
+	Swarm *swarm.Manager
 
 	// ConfigPrompts holds prompt-template paths from the config.toml `prompts`
 	// array (settings tier); each is a file or dir loaded non-recursively.

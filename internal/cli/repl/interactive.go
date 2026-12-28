@@ -22,6 +22,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/prompts"
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/dream"
+	"github.com/smallnest/pigo/internal/memory"
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
@@ -84,6 +85,15 @@ type Options struct {
 	// Plugins holds the loaded plugin manager so the REPL can deliver lifecycle
 	// events to subscribed plugins (US-017, #133). It may be nil (no plugins).
 	Plugins *plugin.Manager
+
+	// Memory is the live persistent-memory store (nil when disabled). Passed
+	// directly so auto-recall works even when memory_search is hidden by a profile.
+	Memory *memory.Store
+
+	// Swarm is the swarm coordinator manager (nil when disabled or denied).
+	// Passed directly so /swarm works under tool_profile presets and attaches
+	// the swarm tool on demand.
+	Swarm *swarm.Manager
 
 	// ConfigPrompts holds prompt-template paths from the config.toml `prompts`
 	// array (settings tier); each is a file or dir loaded non-recursively.
@@ -249,7 +259,11 @@ func Run(opts Options) error {
 	}
 	trust.RegisterCommand(slash, mgr, cwd)
 	run.RegisterHooksCommand(slash, cwd, mgr != nil && mgr.IsTrusted(cwd))
-	swarm.RegisterCommand(slash, run.SwarmFromTools(opts.Tools))
+	swarmMgr := run.SwarmFromTools(opts.Tools)
+	if swarmMgr == nil {
+		swarmMgr = opts.Swarm
+	}
+	swarm.RegisterCommand(slash, swarmMgr)
 
 	// --approve grants the launch directory session trust up front (mirrors pi's
 	// --approve/-a), so the first-launch prompt is skipped and side-effect tools
@@ -289,7 +303,7 @@ func Run(opts Options) error {
 		agentCtx:        agentCtx,
 		live:            live,
 		reg:             reg,
-		reminders:       run.TodoReminders(opts.Tools),
+		reminders:       run.RemindersForEnv(opts.Tools, opts.Memory),
 		schedule:        agenttool.ScheduleFromTools(opts.Tools),
 		slash:           slash,
 		creds:           creds,
@@ -299,8 +313,14 @@ func Run(opts Options) error {
 		confirmMu:       &sync.Mutex{},
 		curLeaf:         curLeaf,
 		persisted:       len(history),
-		memoryRoot:      run.MemoryRootFromTools(opts.Tools),
-		memstore:        run.MemoryStoreFromTools(opts.Tools),
+		memoryRoot:      run.MemoryRoot(opts.Tools, opts.Memory),
+		memstore:        func() *memory.Store {
+			if opts.Memory != nil {
+				return opts.Memory
+			}
+			return run.MemoryStoreFromTools(opts.Tools)
+		}(),
+		swarmMgr:        swarmMgr,
 		snap:            run.SnapshotRecorderFromTools(opts.Tools),
 		jobs:            run.BashJobStoreFromTools(opts.Tools),
 		notifier:        plugin.NewEventNotifier(opts.Plugins, os.Stderr),

@@ -89,11 +89,16 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 
 	// Handle /swarm commands directly in headless mode so `pigo -p "/swarm models"`
 	// prints the catalog and exits cleanly, while `pigo -p "/swarm <goal>"` runs
-	// the coordinator prompt. Look up the manager via run.SwarmFromTools so
-	// --disallowed-tools swarm / --allowed-tools are enforced structurally.
+	// the coordinator prompt. Under a tool_profile preset, env.Swarm stays set
+	// so /swarm still works and attaches the swarm tool only when launched.
+	// Explicit --disallowed-tools swarm / --allowed-tools leaves both nil.
 	if trimmed := strings.TrimSpace(p.Prompt); trimmed == "/swarm" || strings.HasPrefix(trimmed, "/swarm ") {
 		args := strings.TrimSpace(strings.TrimPrefix(trimmed, "/swarm"))
-		msg, prompt, serr := swarm.ExecuteCommand(run.SwarmFromTools(env.Tools), args)
+		swarmMgr := run.SwarmFromTools(env.Tools)
+		if swarmMgr == nil {
+			swarmMgr = env.Swarm
+		}
+		msg, prompt, serr := swarm.ExecuteCommand(swarmMgr, args)
 		if serr != nil {
 			fmt.Fprintf(errOut, "pigo: %v\n", serr)
 			return 2
@@ -107,6 +112,7 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 		if msg != "" {
 			fmt.Fprintln(errOut, msg)
 		}
+		env.Tools, _ = run.EnsureSwarmTool(env.Tools, swarmMgr)
 		p.Prompt = prompt
 	}
 	// Best-effort plugin slash-command support in headless mode: if the prompt is
@@ -151,7 +157,7 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 		Tools:        env.Tools,
 	}
 
-	runCfg := run.NewConfig(p.Model, env.ProviderName, thinking, env.Provider, creds, run.ToolRegistry(env.Tools), run.TodoReminders(env.Tools), env.Schedule)
+	runCfg := run.NewConfig(p.Model, env.ProviderName, thinking, env.Provider, creds, run.ToolRegistry(env.Tools), run.RemindersForEnv(env.Tools, env.Memory), env.Schedule)
 	if env.DeliveryGate != nil {
 		prevFollowUp := runCfg.GetFollowUpMessages
 		runCfg.GetFollowUpMessages = func(ctx context.Context, agentCtx *agentcore.AgentContext) []agentcore.AgentMessage {
@@ -167,7 +173,7 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 	runCfg.Subagents = tracker
 	// Route auto-compaction checkpoints to the shared memory root so a rebuild can
 	// recover the pre-watermark prefix (no-op when memory is disabled → empty root).
-	runCfg.MemoryRoot = run.MemoryRootFromTools(env.Tools)
+	runCfg.MemoryRoot = run.MemoryRoot(env.Tools, env.Memory)
 	if p.ContextWindow > 0 {
 		runCfg.ContextWindow = p.ContextWindow
 	}

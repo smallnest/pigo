@@ -77,6 +77,13 @@ type BashTool struct {
 	// Jobs holds background jobs launched with run_in_background. When nil,
 	// run_in_background is rejected (the front-end did not wire a store).
 	Jobs *BashJobStore
+	// Snap optionally records git shadow-index snapshots around foreground
+	// commands so /rewind can roll back bash edits.
+	Snap *FileSnapshotRecorder
+	// OnFilesMutated, when non-nil, receives repo-relative slash paths modified
+	// by a foreground command so DeliveryGate / EvidenceStore / semantic tools
+	// stay accurate under bash-only mode.
+	OnFilesMutated func(paths []string)
 }
 
 // bashToolArgs is the decoded argument shape for BashTool.
@@ -322,8 +329,27 @@ func (t *BashTool) Execute(ctx context.Context, id string, args json.RawMessage,
 	cmd.Stdout = sw
 	cmd.Stderr = sw
 
+	beforeTree := t.Snap.BeforeBash()
 	err := cmd.Run()
 	output := sw.Flush()
+	var changed []string
+	var diff string
+	if beforeTree != "" {
+		changed, diff = t.Snap.AfterBashWithDiff(beforeTree, 32*1024)
+		if len(changed) > 0 && t.OnFilesMutated != nil {
+			t.OnFilesMutated(changed)
+		}
+	}
+	makeDetails := func(exitCode int) map[string]any {
+		d := map[string]any{"exitCode": exitCode}
+		if len(changed) > 0 {
+			d["modified_files"] = changed
+		}
+		if diff != "" {
+			d["diff"] = diff
+		}
+		return d
+	}
 
 	// Context cancellation / timeout takes precedence in the message.
 	if runCtx.Err() == context.DeadlineExceeded {
@@ -352,14 +378,14 @@ func (t *BashTool) Execute(ctx context.Context, id string, args json.RawMessage,
 		}
 		return agentcore.AgentToolResult{
 				Content: agentcore.ContentList{agentcore.NewTextContent(output)},
-				Details: map[string]any{"exitCode": exitCode},
+				Details: makeDetails(exitCode),
 			},
 			fmt.Errorf("bash: command exited with code %d\n%s", exitCode, output)
 	}
 
 	return agentcore.AgentToolResult{
 		Content: agentcore.ContentList{agentcore.NewTextContent(output)},
-		Details: map[string]any{"exitCode": 0},
+		Details: makeDetails(0),
 	}, nil
 }
 

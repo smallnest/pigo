@@ -100,7 +100,7 @@ func New(opts ...Option) (*Session, error) {
 
 	runCfg := run.NewConfig(
 		c.model, env.ProviderName, thinking, env.Provider, creds,
-		run.ToolRegistry(env.Tools), run.TodoReminders(env.Tools), env.Schedule,
+		run.ToolRegistry(env.Tools), run.RemindersForEnv(env.Tools, env.Memory), env.Schedule,
 	)
 
 	return &Session{

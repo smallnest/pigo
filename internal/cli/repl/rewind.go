@@ -1,13 +1,10 @@
 // This file implements the /rewind command (edit checkpoint / rewind): pigo's
 // analogue of Claude Code's Esc-Esc rewind. Where /tree only moves the
 // conversation leaf, /rewind also restores the working tree — it replays the
-// file-snapshot journal (see agenttool.FileSnapshotRecorder) so a turn's write
-// and edit mutations are rolled back, then switches the active conversation leaf
-// to the point before that turn. The two together return the session to an
-// earlier state in code and dialogue at once.
-//
-// Scope (v1): only pigo's own write/edit tools are journaled. Files changed by
-// bash commands are not captured and are left untouched by a rewind.
+// file-snapshot journal (see agenttool.FileSnapshotRecorder) so a turn's
+// write/edit and git-tracked bash mutations are rolled back, then switches the
+// active conversation leaf to the point before that turn. The two together
+// return the session to an earlier state in code and dialogue at once.
 package repl
 
 import (
@@ -44,7 +41,7 @@ func rewindLabel(prompt string) string {
 // the conversation to the leaf that preceded that turn.
 func runRewind(out io.Writer, deps *replDeps, line string) {
 	if deps.snap == nil {
-		fmt.Fprintln(out, "rewind is unavailable (file tools are disabled)")
+		fmt.Fprintln(out, "rewind is unavailable (tools are disabled)")
 		return
 	}
 	// Persist any un-saved turn first so the just-run turn's restore point exists
@@ -157,7 +154,7 @@ func printRewindPoints(out io.Writer, points []agenttool.RestorePoint) {
 	}
 	fmt.Fprintln(out, "restore points (run /rewind <n> to roll files + conversation back to before that point):")
 	for i, p := range points {
-		files := len(p.Snapshots)
+		files := p.FileCount()
 		unit := "files"
 		if files == 1 {
 			unit = "file"

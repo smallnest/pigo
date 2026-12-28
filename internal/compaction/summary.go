@@ -118,25 +118,43 @@ func NewFileOps() FileOperations {
 }
 
 // extractFileOpsFromMessage adds file operations from an assistant message's
-// tool calls to the accumulator, keyed on the tool name (read/write/edit) and
-// the string "path" argument. Non-assistant messages are ignored, matching pi.
+// tool calls (read/write/edit) or a tool result's Details["modified_files"]
+// (populated by bash git shadow-index tracking) to ops.
 func extractFileOpsFromMessage(msg agentcore.Message, ops FileOperations) {
-	a, ok := msg.(agentcore.AssistantMessage)
-	if !ok {
-		return
-	}
-	for _, call := range a.ToolCalls() {
-		path := toolCallPath(call.Arguments)
-		if path == "" {
-			continue
+	switch m := msg.(type) {
+	case agentcore.AssistantMessage:
+		for _, call := range m.ToolCalls() {
+			path := toolCallPath(call.Arguments)
+			if path == "" {
+				continue
+			}
+			switch call.Name {
+			case "read":
+				ops.Read[path] = struct{}{}
+			case "write":
+				ops.Written[path] = struct{}{}
+			case "edit":
+				ops.Edited[path] = struct{}{}
+			}
 		}
-		switch call.Name {
-		case "read":
-			ops.Read[path] = struct{}{}
-		case "write":
-			ops.Written[path] = struct{}{}
-		case "edit":
-			ops.Edited[path] = struct{}{}
+	case agentcore.ToolResultMessage:
+		details, ok := m.Details.(map[string]any)
+		if !ok {
+			return
+		}
+		switch raw := details["modified_files"].(type) {
+		case []string:
+			for _, p := range raw {
+				if p != "" {
+					ops.Edited[p] = struct{}{}
+				}
+			}
+		case []any:
+			for _, v := range raw {
+				if p, ok := v.(string); ok && p != "" {
+					ops.Edited[p] = struct{}{}
+				}
+			}
 		}
 	}
 }

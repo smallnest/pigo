@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -98,5 +99,62 @@ func TestSetupEnvSemanticAndReviewWiringAndPolicyAndInvalidation(t *testing.T) {
 	}
 	if env.Evidence.HasEffectivePass("cand-1", "c1") {
 		t.Fatal("invariant I3 violated: editing a.go must invalidate prior evidence")
+	}
+}
+
+func TestSetupEnvBashOnlyReviewInvalidatesEvidenceAndRecordsMutation(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-test")
+	dir := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("init", "-b", "main")
+	runGit("config", "user.name", "Test")
+	runGit("config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/b\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package b\nvar X = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "init")
+
+	features := config.DefaultResolvedFeatures()
+	features.ReviewEnabled = true
+	policy := NewToolPolicy([]string{"bash"}, nil)
+	policy.FromProfile = true
+
+	env, err := SetupEnvWithFeatures("gpt-4o-mini", "", "", "openai", "sk-test", false, true, "", nil, false, policy, dir, features)
+	if err != nil {
+		t.Fatalf("SetupEnvWithFeatures: %v", err)
+	}
+	defer env.CloseFeatures()
+	if env.Swarm != nil {
+		defer env.Swarm.Close()
+	}
+
+	env.Evidence.Record(verification.Evidence{
+		CandidateSnapshotID: "cand-bash",
+		CriterionID:         "c1",
+		Provenance:          verification.ProvenanceRuntimeObserved,
+		Status:              verification.StatusPassed,
+	})
+	bashTool, ok := ToolRegistry(env.Tools).Get("bash")
+	if !ok {
+		t.Fatal("bash tool missing")
+	}
+	args, _ := json.Marshal(map[string]any{"command": "printf 'package b\\nvar X = 2\\n' > a.go"})
+	res, err := bashTool.Execute(context.Background(), "1", args, nil)
+	if err != nil || res.IsError {
+		t.Fatalf("bash failed: res=%+v err=%v", res, err)
+	}
+	if env.Evidence.HasEffectivePass("cand-bash", "c1") {
+		t.Fatal("mutating a.go via bash must invalidate prior evidence under bash-only")
 	}
 }
