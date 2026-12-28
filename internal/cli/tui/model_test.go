@@ -808,6 +808,7 @@ func TestModelCtrlORedrawsFlushedCollapsible(t *testing.T) {
 	})
 	m.transcript.finalizeActivity(time.Second, "thinking")
 	m.transcript.finalizeTurn(agentcore.AssistantMessage{})
+	m.transcript.closeActivity()
 	next, _ := m.Update(nil)
 	m = next.(Model)
 	if m.transcript.flushed == 0 {

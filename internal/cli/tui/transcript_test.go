@@ -354,7 +354,9 @@ func TestTranscriptFinalizeTurnWithTextCollapsesAllActivities(t *testing.T) {
 	tr.startActivity()
 	tr.addToolCard(&toolCard{name: "bash", response: []respNode{{text: "first detail"}}, state: cardSuccess})
 	tr.finalizeActivity(time.Second, "first thought")
-	tr.finalizeTurn(agentcore.AssistantMessage{})
+	tr.finalizeTurn(agentcore.AssistantMessage{Content: agentcore.ContentList{
+		agentcore.NewTextContent("intermediate answer"),
+	}})
 
 	tr.startActivity()
 	tr.addToolCard(&toolCard{name: "read_file", response: []respNode{{text: "second detail"}}, state: cardSuccess})
@@ -570,6 +572,55 @@ func TestTranscriptCollapseActivitiesAcrossSteer(t *testing.T) {
 	}
 	if expanded := stripANSI(tr.renderAll()); !strings.Contains(expanded, "hidden detail") {
 		t.Fatalf("Ctrl+O should reach the activity preceding the /steer echo:\n%s", expanded)
+	}
+}
+
+// TestTranscriptConsecutiveToolTurnsMergeIntoOneActivity verifies that multiple
+// tool-calling turns with no visible assistant text in between share one
+// activity group, producing a single "ran 2 shell commands" summary instead of
+// one summary line per turn.
+func TestTranscriptConsecutiveToolTurnsMergeIntoOneActivity(t *testing.T) {
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(96, 40)
+	tr.addUser("weather")
+
+	for i, cmd := range []string{"curl one", "curl two"} {
+		tr.startActivity()
+		tr.addToolCard(&toolCard{
+			id:       fmt.Sprintf("c%d", i),
+			name:     "bash",
+			input:    map[string]any{"command": cmd},
+			response: parseToolResult(cmd + " output"),
+			state:    cardSuccess,
+		})
+		tr.finalizeActivity(time.Second, "")
+		tr.finalizeTurn(agentcore.AssistantMessage{Content: agentcore.ContentList{
+			agentcore.NewToolCallContent(fmt.Sprintf("c%d", i), "bash", []byte(`{}`)),
+		}})
+	}
+
+	// Final turn: the model streams the visible answer and closes the group.
+	tr.startActivity()
+	tr.finalizeActivity(time.Second, "")
+	tr.finalizeTurn(agentcore.AssistantMessage{Content: agentcore.ContentList{
+		agentcore.NewTextContent("final weather answer"),
+	}})
+
+	out := stripANSI(tr.renderAll())
+	if got := strings.Count(out, "✻ ran 2 shell commands"); got != 1 {
+		t.Fatalf("got %d merged activity summaries, want 1:\n%s", got, out)
+	}
+	if strings.Contains(out, "ran 1 shell command") {
+		t.Fatalf("unexpected per-turn summary:\n%s", out)
+	}
+	if !strings.Contains(out, "final weather answer") {
+		t.Fatalf("final answer missing:\n%s", out)
+	}
+	if got := len(tr.blocks); got != 3 {
+		t.Fatalf("blocks = %d, want user + activity + answer:\n%+v", got, tr.blocks)
+	}
+	if tr.blocks[1].role != roleActivity || len(tr.blocks[1].activity.tools) != 2 {
+		t.Fatalf("expected one merged activity with 2 tools, got %+v", tr.blocks[1].activity)
 	}
 }
 

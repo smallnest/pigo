@@ -264,11 +264,28 @@ func (t *transcript) addToolCard(c *toolCard) {
 }
 
 func (t *transcript) startActivity() {
+	// A previous turn of the same run may have produced only thinking/tool calls
+	// with no visible assistant text; keep extending that activity group instead
+	// of emitting a second summary line. Only reuse it when it is still the last
+	// block, so mid-run notices (/steer, compaction) keep their ordering.
+	if t.activeActivity >= 0 && t.activeActivity == len(t.blocks)-1 &&
+		t.blocks[t.activeActivity].role == roleActivity &&
+		t.blocks[t.activeActivity].activity != nil {
+		t.reflow()
+		return
+	}
 	t.blocks = append(t.blocks, transcriptBlock{
 		role:     roleActivity,
 		activity: &activityBlock{expanded: true},
 	})
 	t.activeActivity = len(t.blocks) - 1
+	t.reflow()
+}
+
+// closeActivity ends the current activity group so it can be flushed to
+// scrollback. Called when the run finishes or emits its final assistant text.
+func (t *transcript) closeActivity() {
+	t.activeActivity = -1
 	t.reflow()
 }
 
@@ -342,7 +359,9 @@ func (t *transcript) finalizeTurn(msg agentcore.AssistantMessage) {
 		}
 	}
 	t.activeAssistant = -1
-	t.activeActivity = -1
+	if strings.TrimSpace(text) != "" {
+		t.activeActivity = -1
+	}
 	t.reflow()
 }
 
@@ -385,9 +404,13 @@ func (t *transcript) finalizeActivity(duration time.Duration, thought string) {
 		return
 	}
 	if thought != "" {
-		activity.thought = thought
+		if activity.thought == "" {
+			activity.thought = thought
+		} else {
+			activity.thought += "\n\n" + thought
+		}
 	}
-	activity.duration = duration
+	activity.duration += duration
 	if activity.thought == "" && len(activity.tools) == 0 {
 		t.blocks = append(t.blocks[:t.activeActivity], t.blocks[t.activeActivity+1:]...)
 		if t.activeAssistant > t.activeActivity {

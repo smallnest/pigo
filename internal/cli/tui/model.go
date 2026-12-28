@@ -835,6 +835,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case runEndMsg:
 		m.running = false
 		m.runCh = nil
+		m.transcript.closeActivity()
 		if m.session != nil && m.session.steer != nil {
 			if dropped := m.session.steer.Clear(); dropped > 0 {
 				m.transcript.addSystem(fmt.Sprintf("(cleared %d unapplied steering instruction(s))", dropped))
