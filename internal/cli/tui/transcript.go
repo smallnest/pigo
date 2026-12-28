@@ -84,6 +84,18 @@ type activityBlock struct {
 	thought  string
 	tools    []*toolCard
 	duration time.Duration
+
+	// spilledHead / spilledCards / spilledThoughtLen record how much of the
+	// group has already been printed into native scrollback. While a group is
+	// live the inline frame is height-bounded, so an expanded group with many
+	// cards cannot fit it; printing the finished prefix instead of hiding it
+	// behind the row cap keeps every card reachable (see spillActivity).
+	// spilledHead freezes the summary line and its thought; a thought that
+	// arrives later (turn-end) is rendered from spilledThoughtLen onward so no
+	// reasoning text is lost to the freeze.
+	spilledHead       bool
+	spilledCards      int
+	spilledThoughtLen int
 }
 
 // transcript is the scrolling message log. It wraps a viewport.Model and keeps
@@ -126,6 +138,12 @@ type transcript struct {
 	// flushed into native terminal scrollback via tea.Println. Invariant:
 	// 0 <= flushed <= len(blocks).
 	flushed int
+
+	// spilledAny records that part of a still-live activity group has already
+	// been written to scrollback (see spillActivity). Unlike flushed it is not a
+	// block cursor: the group keeps growing in the live region. It exists so a
+	// re-render can tell that a clear screen and a full replay are needed.
+	spilledAny bool
 
 	// cardsExpanded is the current prompt's Ctrl+O tool-output preference. New
 	// tool cards created while a run is still in flight inherit it (expanded or
@@ -441,6 +459,9 @@ func (t *transcript) toggleCollapsibles() bool {
 		if s == len(starts)-1 {
 			t.cardsExpanded = expand
 		}
+		// What a spilled prefix would show has changed, so it has to render
+		// again from the top (the caller clears the screen and replays).
+		t.resetSpill()
 		t.reflow()
 		return true
 	}
@@ -540,7 +561,14 @@ func (t *transcript) toggleAtRow(row int) bool {
 	target := t.vp.YOffset() + row
 	line := 0
 	for i := range t.blocks {
-		rendered := t.renderBlock(t.blocks[i], i == t.activeAssistant)
+		// Render the way the live frame does (unspilled remainder for activity
+		// groups) so the row math matches what the user is pointing at.
+		var rendered string
+		if i >= t.flushed {
+			rendered = t.renderBlockLive(i)
+		} else {
+			rendered = t.renderBlock(t.blocks[i], i == t.activeAssistant)
+		}
 		if rendered == "" {
 			continue
 		}
@@ -590,6 +618,7 @@ func (t *transcript) toggleBlock(index int) bool {
 	default:
 		return false
 	}
+	t.resetSpill()
 	t.reflow()
 	return true
 }
@@ -657,7 +686,15 @@ func (t *transcript) drainCommitted() string {
 		if t.blockMutable(i) {
 			break
 		}
-		rendered := t.renderBlockCached(i)
+		// An activity group emits through spillActivity: it may already have
+		// printed its head and some cards while it was live, and only the
+		// remainder is still owed to scrollback.
+		var rendered string
+		if t.blocks[i].role == roleActivity {
+			rendered = t.spillActivity(t.blocks[i].activity)
+		} else {
+			rendered = t.renderBlockCached(i)
+		}
 		stop = i + 1
 		if rendered == "" {
 			continue
@@ -668,17 +705,17 @@ func (t *transcript) drainCommitted() string {
 	if len(parts) == 0 {
 		return ""
 	}
-	joined := strings.Join(parts, "\n\n") + "\n"
-	if t.width > 0 {
-		lines := strings.Split(joined, "\n")
-		for i, ln := range lines {
-			if ansi.StringWidth(ln) > t.width {
-				lines[i] = ansi.Hardwrap(ln, t.width, false)
-			}
-		}
-		joined = strings.Join(lines, "\n")
+	return t.hardwrap(strings.Join(parts, "\n\n") + "\n")
+}
+
+// renderBlockLive renders block index the way the height-bounded live inline
+// region shows it: an activity group contributes only the part that has not
+// been printed to scrollback yet.
+func (t *transcript) renderBlockLive(index int) string {
+	if blk := &t.blocks[index]; blk.role == roleActivity && blk.activity != nil {
+		return t.renderActivityRemainder(blk.activity)
 	}
-	return joined
+	return t.renderBlockCached(index)
 }
 
 // hasLiveContent reports whether any unflushed block renders non-empty content
@@ -686,22 +723,22 @@ func (t *transcript) drainCommitted() string {
 func (t *transcript) hasLiveContent() bool {
 	t.width = t.totalWidth
 	for i := t.flushed; i < len(t.blocks); i++ {
-		if t.renderBlockCached(i) != "" {
+		if t.renderBlockLive(i) != "" {
 			return true
 		}
 	}
 	return false
 }
 
-// liveView renders only unflushed blocks (blocks[t.flushed:]) for the live
-// inline region above the composer/spinner, hard-wrapping over-wide lines and
-// capping output to the bottom maxRows lines so the inline frame never
-// overflows the terminal height.
-func (t *transcript) liveView(maxRows int) string {
+// liveContent renders every unflushed block the way the live inline region
+// shows it (an activity group contributes only its unspilled remainder),
+// hard-wrapped to the content width and with no row cap. spillLiveOverflow
+// measures it to decide whether the bounded frame needs room made.
+func (t *transcript) liveContent() string {
 	t.width = t.totalWidth
 	var parts []string
 	for i := t.flushed; i < len(t.blocks); i++ {
-		rendered := t.renderBlockCached(i)
+		rendered := t.renderBlockLive(i)
 		if rendered == "" {
 			continue
 		}
@@ -710,22 +747,21 @@ func (t *transcript) liveView(maxRows int) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	joined := strings.Join(parts, "\n\n")
-	if t.width > 0 {
-		lines := strings.Split(joined, "\n")
-		for i, ln := range lines {
-			if ansi.StringWidth(ln) > t.width {
-				lines[i] = ansi.Hardwrap(ln, t.width, false)
-			}
-		}
-		joined = strings.Join(lines, "\n")
+	return t.hardwrap(strings.Join(parts, "\n\n"))
+}
+
+// liveView renders only unflushed blocks (blocks[t.flushed:]) for the live
+// inline region above the composer/spinner, hard-wrapping over-wide lines and
+// capping output to the bottom maxRows lines so the inline frame never
+// overflows the terminal height. Overflow is meant to be printed into scrollback
+// by spillLiveOverflow first, so the cap is a last resort.
+func (t *transcript) liveView(maxRows int) string {
+	joined := t.liveContent()
+	if joined == "" || maxRows <= 0 {
+		return joined
 	}
-	if maxRows > 0 {
-		lines := strings.Split(joined, "\n")
-		if len(lines) > maxRows {
-			lines = lines[len(lines)-maxRows:]
-			joined = strings.Join(lines, "\n")
-		}
+	if lines := strings.Split(joined, "\n"); len(lines) > maxRows {
+		return strings.Join(lines[len(lines)-maxRows:], "\n")
 	}
 	return joined
 }
@@ -833,24 +869,215 @@ func (t transcript) renderBlock(blk transcriptBlock, streaming bool) string {
 	}
 }
 
-// renderActivity renders an activity group. Groups are always expanded: the
-// summary line, any thought, and every tool card's header stay visible, while
-// each card's output toggles independently with Ctrl+O.
+// renderActivity renders an activity group in full. Groups are always
+// expanded: the summary line, any thought, and every tool card's header stay
+// visible, while each card's output toggles independently with Ctrl+O. The
+// whole group is rendered here for width reflows and full replays; the live
+// inline frame renders only the unspilled remainder (renderActivityRemainder).
 func (t transcript) renderActivity(activity *activityBlock) string {
 	summary := activitySummary(activity, t.showThinking, t.showTools)
 	if summary == "" {
 		return ""
 	}
-	parts := []string{t.renderMarked("✻", t.theme.Spinner, t.theme.System, summary, false)}
-	if t.showThinking && strings.TrimSpace(activity.thought) != "" {
-		parts = append(parts, t.renderMarked(" ", t.theme.Spinner, t.theme.System, activity.thought, false))
-	}
+	parts := t.activitySummaryParts(activity)
+	parts = append(parts, t.activityThoughtParts(activity, 0)...)
 	if t.showTools {
 		for _, card := range activity.tools {
 			parts = append(parts, card.render(t.theme, t.width))
 		}
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// activitySummaryParts renders the group's summary line ("ran N shell
+// commands") as a marked paragraph, when there is anything to summarize.
+func (t transcript) activitySummaryParts(activity *activityBlock) []string {
+	summary := activitySummary(activity, t.showThinking, t.showTools)
+	if summary == "" {
+		return nil
+	}
+	return []string{t.renderMarked("✻", t.theme.Spinner, t.theme.System, summary, false)}
+}
+
+// activityThoughtParts renders the group's reasoning body as a marked
+// paragraph, starting at byte offset from so a head that was already printed
+// can render only the thought text that arrived afterwards.
+func (t transcript) activityThoughtParts(activity *activityBlock, from int) []string {
+	if !t.showThinking || from >= len(activity.thought) {
+		return nil
+	}
+	rest := strings.TrimSpace(activity.thought[from:])
+	if rest == "" {
+		return nil
+	}
+	return []string{t.renderMarked(" ", t.theme.Spinner, t.theme.System, rest, false)}
+}
+
+// renderActivityRemainder renders only the part of an activity group that has
+// not been printed to scrollback yet: the summary and thought while the head is
+// still unspilled, a thought that arrived after the head was frozen, and the
+// cards past spilledCards. It is what the height-bounded live inline frame
+// renders, so a spilled group never hides cards behind the row cap.
+func (t transcript) renderActivityRemainder(activity *activityBlock) string {
+	var parts []string
+	if !activity.spilledHead {
+		parts = append(parts, t.activitySummaryParts(activity)...)
+		parts = append(parts, t.activityThoughtParts(activity, 0)...)
+	} else {
+		parts = append(parts, t.activityThoughtParts(activity, activity.spilledThoughtLen)...)
+	}
+	if t.showTools {
+		for i := activity.spilledCards; i < len(activity.tools); i++ {
+			if card := activity.tools[i]; card != nil {
+				parts = append(parts, card.render(t.theme, t.width))
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// spillActivity prints the group's head and its contiguous prefix of finished
+// cards, recording how far it got so the live frame renders only the remainder.
+// A still-running card stops the prefix: its header icon and output are still
+// changing, so it must stay live. It returns the chunk to write to scrollback,
+// which is empty when there was nothing new to print.
+func (t transcript) spillActivity(activity *activityBlock) string {
+	if activity == nil {
+		return ""
+	}
+	var parts []string
+	if !activity.spilledHead {
+		parts = append(parts, t.activitySummaryParts(activity)...)
+		parts = append(parts, t.activityThoughtParts(activity, 0)...)
+		activity.spilledHead = true
+		activity.spilledThoughtLen = len(activity.thought)
+	} else {
+		parts = append(parts, t.activityThoughtParts(activity, activity.spilledThoughtLen)...)
+		activity.spilledThoughtLen = len(activity.thought)
+	}
+	upTo := activity.spilledCards
+	for t.showTools && upTo < len(activity.tools) {
+		card := activity.tools[upTo]
+		if card == nil || card.state == cardRunning {
+			break
+		}
+		parts = append(parts, card.render(t.theme, t.width))
+		upTo++
+	}
+	activity.spilledCards = upTo
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// hasUnflushedActivity reports whether the live inline region holds an activity
+// group: either the still-growing group of the current run or one kept live by a
+// still-running card. Only those can be spilled to make room, so a cheaper check
+// gates the spill on every update.
+func (t transcript) hasUnflushedActivity() bool {
+	for i := t.flushed; i < len(t.blocks); i++ {
+		if t.blocks[i].role == roleActivity && t.blocks[i].activity != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// spillLiveOverflow makes room in the height-bounded live frame by printing the
+// finished prefix of the live activity group into scrollback, but only when the
+// live region would otherwise be clipped to its bottom budget rows. Trimming
+// from the top there would silently hide the group's summary line and every
+// card but the last few — the exact symptom an expanded group with many cards
+// hits — so the overflow is printed instead. It returns the chunk to write to
+// scrollback (empty when nothing needed to move).
+func (t *transcript) spillLiveOverflow(budget int) string {
+	t.width = t.totalWidth
+	if budget <= 0 {
+		return ""
+	}
+	if countRows(t.liveContent()) <= budget {
+		return ""
+	}
+	// Walk the unflushed blocks and spill live activity groups until the
+	// remainder fits. Only the activity group can release rows this way: every
+	// other unflushed block is a finalized one the drain already emitted, or a
+	// streaming reply, which has no stable prefix to print.
+	var parts []string
+	for i := t.flushed; i < len(t.blocks); i++ {
+		blk := t.blocks[i]
+		if blk.role != roleActivity || blk.activity == nil {
+			continue
+		}
+		if chunk := t.spillActivity(blk.activity); chunk != "" {
+			parts = append(parts, chunk)
+		}
+		if countRows(t.liveContent()) <= budget {
+			break
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	t.spilledAny = true
+	joined := strings.Join(parts, "\n\n") + "\n"
+	return t.hardwrap(joined)
+}
+
+// countRows reports how many terminal rows s occupies.
+func countRows(s string) int {
+	if s == "" {
+		return 0
+	}
+	return strings.Count(s, "\n") + 1
+}
+
+// hardwrap splits any line wider than the content width so Bubble Tea's
+// insertAbove line-offset accounting stays exact.
+func (t transcript) hardwrap(s string) string {
+	if t.width <= 0 {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	for i, ln := range lines {
+		if ansi.StringWidth(ln) > t.width {
+			lines[i] = ansi.Hardwrap(ln, t.width, false)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// hasPrinted reports whether any transcript content already sits in terminal
+// scrollback — either finalized blocks or a spilled activity prefix. A re-render
+// then needs a clear screen and a full replay.
+func (t transcript) hasPrinted() bool {
+	return t.flushed > 0 || t.spilledAny
+}
+
+// resetSpill drops the per-group "already printed" bookkeeping so spilled
+// activity groups render in full again. Expanding or collapsing changes what
+// those printed rows should show, so the prefix is invalidated (spilledAny stays
+// set: the stale rows are still on screen until the caller clears and replays).
+func (t *transcript) resetSpill() {
+	for i := range t.blocks {
+		if a := t.blocks[i].activity; a != nil {
+			a.spilledHead = false
+			a.spilledCards = 0
+			a.spilledThoughtLen = 0
+		}
+	}
+}
+
+// resetFlush rewinds the scrollback bookkeeping so every block renders in full
+// again: the finalized-block cursor and any spilled activity prefixes. Callers
+// pair it with a clear screen and replay the whole transcript from the top.
+func (t *transcript) resetFlush() {
+	t.flushed = 0
+	t.spilledAny = false
+	t.resetSpill()
 }
 
 func activitySummary(activity *activityBlock, showThinking, showTools bool) string {

@@ -451,6 +451,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if chunk := nm.transcript.drainCommitted(); chunk != "" {
 		nm.pendingPrint = append(nm.pendingPrint, chunk)
 	}
+	// A live activity group taller than the inline frame is clipped at the top by
+	// liveView, which would hide its summary line and all but the last few cards.
+	// Print the group's finished prefix into scrollback instead so nothing is
+	// hidden (an expanded group of many tool calls no longer collapses to a
+	// handful of visible cards).
+	if nm.transcript.hasUnflushedActivity() {
+		if chunk := nm.transcript.spillLiveOverflow(nm.liveRowBudget()); chunk != "" {
+			nm.pendingPrint = append(nm.pendingPrint, chunk)
+		}
+	}
 	nm.liveWasVisible = nm.transcript.hasLiveContent()
 	newFrameH := strings.Count(nm.renderContent(), "\n") + 1
 	nm.lastFrameHeight = newFrameH
@@ -1046,9 +1056,12 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// they are.
 		if m.transcript.toggleCollapsibles() {
 			m.relayout()
-			if m.transcript.flushed > 0 {
+			// Any content already in scrollback is stale now (cards changed their
+			// expanded state), including a live group's spilled prefix, so wipe the
+			// screen and replay the whole transcript from the top.
+			if m.transcript.hasPrinted() {
 				m.pendingClearScreen = true
-				m.transcript.flushed = 0
+				m.transcript.resetFlush()
 				m.pendingPrint = nil
 				m.printDeferred = false
 			}
@@ -1950,6 +1963,58 @@ func (m Model) View() tea.View {
 	}
 }
 
+// liveRowBudget returns the number of rows renderContent may spend on the live
+// transcript region: the terminal height minus the status bar, the composer (or
+// the /btw overlay), any running spinner/sub-agent rows, and the separator rows
+// around them. A non-positive result means no live row fits, so the caller must
+// not draw any.
+func (m Model) liveRowBudget() int {
+	width := m.width
+	if width <= 0 {
+		width = 80
+	}
+	height := m.height
+	if height <= 0 {
+		height = 24
+	}
+	bottomH := 1
+	if m.btw.active {
+		_, bottomH, _, _ = m.btw.layout(m.theme, width, m.btwMaxHeightFor(width, height))
+	} else {
+		var bb strings.Builder
+		if menu := m.menu.view(width); menu != "" {
+			bb.WriteString(menu)
+			bb.WriteByte('\n')
+		}
+		bb.WriteString(m.input.View())
+		bottomH = strings.Count(bb.String(), "\n") + 1
+	}
+	runningH := 0
+	if m.running {
+		var rb strings.Builder
+		rb.WriteByte('\n')
+		if panel := m.subagents.view(m.theme, width, time.Now()); panel != "" {
+			rb.WriteString(panel)
+			rb.WriteByte('\n')
+		}
+		if line := m.spinner.view(width); line != "" {
+			rb.WriteString(line)
+			rb.WriteByte('\n')
+		}
+		rb.WriteByte('\n')
+		runningH = strings.Count(rb.String(), "\n")
+	}
+	reserve := 1
+	if !m.running {
+		reserve = 2 // extra blank separator line above bottom chrome
+	}
+	maxLive := height - m.statusLineHeight() - bottomH - runningH - reserve
+	if maxLive < 0 {
+		maxLive = 0
+	}
+	return maxLive
+}
+
 // renderContent builds the compact inline bottom region (unflushed live
 // transcript tail, optional running spinner/subagents, /btw overlay or
 // autocomplete menu + composer, and persistent status bar) or the active
@@ -1974,7 +2039,6 @@ func (m Model) renderContent() string {
 	}
 
 	status := m.renderStatusLine(width)
-	statusH := m.statusLineHeight()
 
 	var bottom string
 	if m.btw.active {
@@ -1988,10 +2052,8 @@ func (m Model) renderContent() string {
 		bb.WriteString(m.input.View())
 		bottom = bb.String()
 	}
-	bottomH := strings.Count(bottom, "\n") + 1
 
 	var runningBlock string
-	runningH := 0
 	if m.running {
 		var rb strings.Builder
 		rb.WriteByte('\n')
@@ -2005,19 +2067,10 @@ func (m Model) renderContent() string {
 		}
 		rb.WriteByte('\n')
 		runningBlock = rb.String()
-		runningH = strings.Count(runningBlock, "\n")
 	}
 
-	reserve := 1
-	if !m.running {
-		reserve = 2 // extra blank separator line above bottom chrome
-	}
-	maxLive := height - statusH - bottomH - runningH - reserve
-	if maxLive < 0 {
-		maxLive = 0
-	}
 	live := ""
-	if maxLive > 0 {
+	if maxLive := m.liveRowBudget(); maxLive > 0 {
 		live = m.transcript.liveView(maxLive)
 	}
 

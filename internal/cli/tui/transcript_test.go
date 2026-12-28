@@ -981,3 +981,148 @@ func TestTranscriptLiveViewHardWrapsAndCapsRows(t *testing.T) {
 		}
 	}
 }
+
+// TestTranscriptSpillKeepsEveryCardVisible is the regression guard for a
+// height-bounded live region silently dropping the top of a tall activity group:
+// with a dozen finished bash cards, expanding them (Ctrl+O) made the per-card
+// output grow until the frame could only show the last few cards, so the group
+// appeared to shrink from thirteen cards to three. Spilling the finished prefix
+// into scrollback must keep every card reachable.
+func TestTranscriptSpillKeepsEveryCardVisible(t *testing.T) {
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(100, 45)
+	tr.startActivity()
+	// 13 finished bash cards, each with 12 rows of output (wider than the live
+	// budget on its own) so an expanded group cannot possibly fit the frame.
+	for i := 0; i < 13; i++ {
+		rows := make([]respNode, 0, 12)
+		for j := 0; j < 12; j++ {
+			rows = append(rows, respNode{text: fmt.Sprintf("cmd-%02d row%02d", i, j)})
+		}
+		tr.addToolCard(&toolCard{
+			id:       fmt.Sprintf("c%d", i),
+			name:     "bash",
+			input:    map[string]any{"command": fmt.Sprintf("cmd-%02d", i)},
+			response: rows,
+			state:    cardSuccess,
+		})
+	}
+	tr.finalizeActivity(2*time.Second, "inspect the build output")
+
+	const budget = 20
+	if got := countRows(tr.liveContent()); got <= budget {
+		t.Fatalf("collapsed group is %d rows, want it to overflow the %d-row budget", got, budget)
+	}
+	// Collapsed: the spilled prefix plus the live remainder must still show every
+	// card, and nothing may be left behind the row cap.
+	var printed []string
+	for i := 0; i < 32; i++ {
+		chunk := tr.spillLiveOverflow(budget)
+		if chunk == "" {
+			break
+		}
+		printed = append(printed, chunk)
+	}
+	if rows := countRows(tr.liveContent()); rows > budget {
+		t.Fatalf("live region still overflows after spilling: %d rows > %d budget", rows, budget)
+	}
+	if got, want := countRows(tr.liveView(budget)), countRows(tr.liveContent()); got != want {
+		t.Fatalf("liveView clipped the remainder: %d rows shown of %d", got, want)
+	}
+	visible := stripANSI(strings.Join(printed, "\n") + "\n" + tr.liveView(budget))
+	for i := 0; i < 13; i++ {
+		if !strings.Contains(visible, fmt.Sprintf("cmd-%02d", i)) {
+			t.Errorf("collapsed card cmd-%02d missing from the visible output", i)
+		}
+	}
+
+	// Now expand every card: the group gets far taller than the frame, so the
+	// finished prefix has to be printed rather than clipped, and every card must
+	// still be visible with its output.
+	if !tr.toggleCollapsibles() {
+		t.Fatal("toggleCollapsibles() = false, want the group's cards expanded")
+	}
+	printed = nil
+	for i := 0; i < 32; i++ {
+		chunk := tr.spillLiveOverflow(budget)
+		if chunk == "" {
+			break
+		}
+		printed = append(printed, chunk)
+	}
+	if rows := countRows(tr.liveContent()); rows > budget {
+		t.Fatalf("expanded live region still overflows: %d rows > %d budget", rows, budget)
+	}
+	visible = stripANSI(strings.Join(printed, "\n") + "\n" + tr.liveView(budget))
+	for i := 0; i < 13; i++ {
+		if !strings.Contains(visible, fmt.Sprintf("cmd-%02d", i)) {
+			t.Errorf("expanded card cmd-%02d missing from the visible output", i)
+		}
+		// row08 is the last row inside the card's own maxToolOutputLines cap, so
+		// finding it proves the body reached scrollback instead of being clipped
+		// away by the live-frame row budget.
+		if !strings.Contains(visible, fmt.Sprintf("cmd-%02d row08", i)) {
+			t.Errorf("expanded card cmd-%02d lost its output rows", i)
+		}
+	}
+}
+
+// TestTranscriptSpillDoesNotRepeatPrintedContent guards the scrollback
+// bookkeeping: a group that spilled its head while live must not re-print that
+// head or its already-printed cards when it finally closes, and later cards must
+// still follow it in order.
+func TestTranscriptSpillDoesNotRepeatPrintedContent(t *testing.T) {
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(100, 45)
+	tr.startActivity()
+	for i := 0; i < 6; i++ {
+		tr.addToolCard(&toolCard{
+			id:       fmt.Sprintf("c%d", i),
+			name:     "bash",
+			input:    map[string]any{"command": fmt.Sprintf("cmd-%02d", i)},
+			response: []respNode{{text: "out1"}, {text: "out2"}, {text: "out3"}, {text: "out4"}},
+			state:    cardSuccess,
+		})
+	}
+	tr.finalizeActivity(2*time.Second, "first thought")
+
+	var printed []string
+	const budget = 12
+	for i := 0; i < 16; i++ {
+		chunk := tr.spillLiveOverflow(budget)
+		if chunk == "" {
+			break
+		}
+		printed = append(printed, chunk)
+	}
+	spilled := stripANSI(strings.Join(printed, "\n"))
+	if !strings.Contains(spilled, "ran 6 shell commands") {
+		t.Fatalf("spilled prefix missing the group summary line:\n%s", spilled)
+	}
+	if strings.Contains(spilled, "first thought") == false {
+		t.Errorf("spilled prefix dropped the thought body:\n%s", spilled)
+	}
+
+	// A late card joins the same group and the group then closes: the drain must
+	// emit only that card, never the head or the earlier cards again.
+	tr.addToolCard(&toolCard{
+		id:       "late",
+		name:     "bash",
+		input:    map[string]any{"command": "cmd-late"},
+		response: []respNode{{text: "late output"}},
+		state:    cardSuccess,
+	})
+	tr.closeActivity()
+	drained := stripANSI(tr.drainCommitted())
+	if !strings.Contains(drained, "cmd-late") {
+		t.Errorf("drain after a late card missed it:\n%s", drained)
+	}
+	if strings.Contains(drained, "ran 6 shell commands") {
+		t.Errorf("drain re-printed the already-spilled summary:\n%s", drained)
+	}
+	for i := 0; i < 6; i++ {
+		if strings.Contains(drained, fmt.Sprintf("cmd-%02d", i)) {
+			t.Errorf("drain re-printed card cmd-%02d:\n%s", i, drained)
+		}
+	}
+}
