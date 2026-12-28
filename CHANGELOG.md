@@ -11,6 +11,24 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.31] - 2026-12-28
+
+### Changed
+- **Collapsible TUI tool cards**: tool calls now render collapsed by default as
+  their header plus a dim `... (ctrl+o to expand)` hint. `Ctrl+O` expands the
+  cards to show the response/diff output — capped at 10 physical rows with a
+  trailing ellipsis instead of dumping every line — and collapses them again.
+- **Prompt-scoped `Ctrl+O`**: expand/collapse applies only to the most recent
+  prompt that has collapsible blocks, leaving earlier prompts untouched (falling
+  back to the previous prompt when the latest has none). Mid-run `/steer` and
+  `/goal` echoes, and replayed steering messages (via `runtime.IsSteeringPrompt`),
+  no longer split the in-flight prompt's scope.
+- **Merged activity groups**: consecutive assistant turns that only call tools
+  with no visible assistant text between them now share one activity group and a
+  single summary line (for example `ran 2 shell commands`). Activity groups stay
+  expanded by default while the tool cards inside them remain collapsed, and a
+  group extends until visible assistant text arrives or the run ends.
+
 ## [0.5.30] - 2026-12-28
 
 ### Added
@@ -658,7 +676,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.30...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.31...HEAD
+[0.5.31]: https://github.com/smallnest/pigo/compare/v0.5.30...v0.5.31
 [0.5.30]: https://github.com/smallnest/pigo/compare/v0.5.29...v0.5.30
 [0.5.29]: https://github.com/smallnest/pigo/compare/v0.5.28...v0.5.29
 [0.5.28]: https://github.com/smallnest/pigo/compare/v0.5.27...v0.5.28
