@@ -468,6 +468,104 @@ func TestTranscriptCtrlOExpandsEveryActivitySummary(t *testing.T) {
 	}
 }
 
+func TestTranscriptCtrlOScopesToLatestPrompt(t *testing.T) {
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(96, 40)
+
+	tr.addUser("first")
+	tr.startActivity()
+	tr.addToolCard(&toolCard{
+		name:     "bash",
+		input:    map[string]any{"command": "first-cmd"},
+		response: parseToolResult("first detail"),
+		state:    cardSuccess,
+	})
+	tr.finalizeActivity(time.Second, "first thought")
+	tr.finalizeTurn(agentcore.AssistantMessage{Content: agentcore.ContentList{
+		agentcore.NewTextContent("first answer"),
+	}})
+
+	tr.addUser("second")
+	tr.startActivity()
+	tr.addToolCard(&toolCard{
+		name:     "bash",
+		input:    map[string]any{"command": "second-cmd"},
+		response: parseToolResult("second detail"),
+		state:    cardSuccess,
+	})
+	tr.finalizeActivity(time.Second, "second thought")
+	tr.finalizeTurn(agentcore.AssistantMessage{Content: agentcore.ContentList{
+		agentcore.NewTextContent("second answer"),
+	}})
+
+	if !tr.toggleCollapsibles() {
+		t.Fatal("toggleCollapsibles should expand the latest prompt")
+	}
+	expanded := stripANSI(tr.renderAll())
+	for _, want := range []string{"second thought", "second-cmd", "second detail"} {
+		if !strings.Contains(expanded, want) {
+			t.Fatalf("expanded latest prompt missing %q:\n%s", want, expanded)
+		}
+	}
+	for _, hidden := range []string{"first thought", "first-cmd", "first detail"} {
+		if strings.Contains(expanded, hidden) {
+			t.Fatalf("earlier prompt should stay collapsed, found %q:\n%s", hidden, expanded)
+		}
+	}
+
+	if !tr.toggleCollapsibles() {
+		t.Fatal("second toggleCollapsibles should collapse the latest prompt")
+	}
+	reCollapsed := stripANSI(tr.renderAll())
+	if strings.Contains(reCollapsed, "second detail") || strings.Contains(reCollapsed, "second-cmd") {
+		t.Fatalf("latest prompt should collapse again:\n%s", reCollapsed)
+	}
+
+	// A new prompt starting to stream must not re-collapse an earlier prompt
+	// the user explicitly expanded.
+	if !tr.toggleCollapsibles() {
+		t.Fatal("toggleCollapsibles should expand the latest prompt again")
+	}
+	tr.addUser("third")
+	tr.appendDelta("streaming")
+	stillExpanded := stripANSI(tr.renderAll())
+	if !strings.Contains(stillExpanded, "second detail") {
+		t.Fatalf("streaming a new prompt should leave earlier expanded output alone:\n%s", stillExpanded)
+	}
+}
+
+// TestTranscriptCollapseActivitiesAcrossSteer verifies a /steer message added
+// mid-run does not move the collapse scope past the activity it interrupted:
+// streaming text must still collapse that activity to its summary.
+func TestTranscriptCollapseActivitiesAcrossSteer(t *testing.T) {
+	tr := newTranscript(DefaultTheme())
+	tr.setSize(96, 40)
+	tr.addUser("run tests")
+	tr.startActivity()
+	tr.addToolCard(&toolCard{
+		name:     "bash",
+		input:    map[string]any{"command": "ls"},
+		response: parseToolResult("hidden detail"),
+		state:    cardSuccess,
+	})
+	tr.addUserMidRun("/steer tighten the loop")
+	tr.appendDelta("answer")
+
+	out := stripANSI(tr.renderAll())
+	if strings.Contains(out, "hidden detail") || strings.Contains(out, "bash(ls)") {
+		t.Fatalf("activity from the current run should collapse after steer:\n%s", out)
+	}
+	if !strings.Contains(out, "ran 1 shell command") {
+		t.Fatalf("collapsed activity summary missing:\n%s", out)
+	}
+	if !tr.toggleCollapsibles() {
+		t.Fatal("Ctrl+O should expand the run that the /steer message was part of")
+	}
+	if expanded := stripANSI(tr.renderAll()); !strings.Contains(expanded, "hidden detail") {
+		t.Fatalf("Ctrl+O should reach the activity preceding the /steer echo:\n%s", expanded)
+	}
+}
+
 func TestTranscriptFinalizesThoughtBeforeAnswer(t *testing.T) {
 	tr := newTranscript(DefaultTheme())
 	tr.setSize(72, 30)

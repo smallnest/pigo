@@ -128,7 +128,11 @@ func (m Model) runPlanCommand(line string) (tea.Model, tea.Cmd) {
 
 // runGoalCommand handles /goal and its control subcommands in the TUI.
 func (m Model) runGoalCommand(line string, clearInput bool) (tea.Model, tea.Cmd) {
-	m.transcript.addUser(line)
+	if m.running {
+		m.transcript.addUserMidRun(line)
+	} else {
+		m.transcript.addUser(line)
+	}
 	if clearInput {
 		m.input.Clear()
 		m.menu.close()

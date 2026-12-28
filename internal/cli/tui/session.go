@@ -964,7 +964,11 @@ func seedTranscript(t *transcript, history []agentcore.Message) {
 		switch msg := m.(type) {
 		case agentcore.UserMessage:
 			if text := agentcore.ContentToText(msg.Content); text != "" {
-				t.addUser(text)
+				if runtime.IsSteeringPrompt(text) {
+					t.addUserMidRun(text)
+				} else {
+					t.addUser(text)
+				}
 			}
 		case agentcore.AssistantMessage:
 			if text := agentcore.ContentToText(msg.Content); text != "" {

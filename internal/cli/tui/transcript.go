@@ -52,6 +52,9 @@ type transcriptBlock struct {
 	card     *toolCard
 	activity *activityBlock
 	expanded bool
+	// midRun marks a roleUser echo recorded while a run is in flight (mid-run
+	// /steer guidance), so it does not start a new prompt boundary.
+	midRun bool
 
 	rendered          string
 	renderedWidth     int
@@ -164,7 +167,18 @@ func (t *transcript) setSize(width, height int) {
 // accumulate off-screen and look like nothing happened. Subsequent streaming
 // deltas keep the bottom via follow, which the user can pause by scrolling up.
 func (t *transcript) addUser(text string) {
-	t.blocks = append(t.blocks, transcriptBlock{role: roleUser, text: text})
+	t.addUserBlock(text, false)
+}
+
+// addUserMidRun records mid-run guidance (/steer) as a user echo without
+// starting a new prompt: the in-flight prompt's activity and collapsible scope
+// stay anchored to the original prompt.
+func (t *transcript) addUserMidRun(text string) {
+	t.addUserBlock(text, true)
+}
+
+func (t *transcript) addUserBlock(text string, midRun bool) {
+	t.blocks = append(t.blocks, transcriptBlock{role: roleUser, text: text, midRun: midRun})
 	t.activeAssistant = -1
 	t.follow = true
 	t.reflow()
@@ -333,7 +347,7 @@ func (t *transcript) finalizeTurn(msg agentcore.AssistantMessage) {
 }
 
 func (t *transcript) collapseActivities() {
-	for i := range t.blocks {
+	for i := t.activeTurnStart(); i < len(t.blocks); i++ {
 		if t.blocks[i].role == roleActivity && t.blocks[i].activity != nil {
 			t.blocks[i].activity.expanded = false
 			for _, card := range t.blocks[i].activity.tools {
@@ -343,6 +357,23 @@ func (t *transcript) collapseActivities() {
 			}
 		}
 	}
+}
+
+// activeTurnStart returns the start of the prompt segment that owns the active
+// activity group. A mid-run /steer message appends its own roleUser block after
+// that activity, so anchoring on the active activity keeps the collapse scope
+// on the in-flight prompt instead of skipping past it. When no activity is
+// active it falls back to the latest user turn.
+func (t *transcript) activeTurnStart() int {
+	if t.activeActivity < 0 || t.activeActivity >= len(t.blocks) {
+		return t.currentTurnStart()
+	}
+	for i := t.activeActivity - 1; i >= 0; i-- {
+		if t.blocks[i].role == roleUser && !t.blocks[i].midRun {
+			return i + 1
+		}
+	}
+	return 0
 }
 
 func (t *transcript) finalizeActivity(duration time.Duration, thought string) {
@@ -386,16 +417,38 @@ func (t *transcript) update(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// toggleCollapsibles expands or collapses every collapsible transcript block
-// together. If any block is collapsed, one Ctrl+O reveals all of them; once all
-// are expanded, the next press collapses them again. An activity group's tool
-// cards toggle with it, so expanding the group also reveals each card's full
-// output. This keeps earlier activity summaries reachable even when a run
-// produced several tool rounds.
+// toggleCollapsibles expands or collapses the collapsible blocks of the latest
+// prompt that has any (normally the current prompt: the blocks after the
+// latest user message). If any of them is collapsed, one Ctrl+O reveals all of
+// them; once all are expanded, the next press collapses them again. Earlier
+// prompts are left untouched. When the latest prompt has no collapsible blocks
+// (e.g. a slash-command echo), the search falls back to the previous prompt so
+// Ctrl+O is not a dead key. An activity group's tool cards toggle with it, so
+// expanding the group also reveals each card's full output.
 func (t *transcript) toggleCollapsibles() bool {
-	expand := false
-	found := false
-	for i := range t.blocks {
+	starts := t.turnStarts()
+	for s := len(starts) - 1; s >= 0; s-- {
+		start := starts[s]
+		end := len(t.blocks)
+		if s+1 < len(starts) {
+			end = starts[s+1]
+		}
+		expand, found := t.scanCollapsibles(start, end)
+		if !found {
+			continue
+		}
+		t.applyCollapsibles(start, end, expand)
+		t.reflow()
+		return true
+	}
+	return false
+}
+
+// scanCollapsibles reports whether blocks [start, end) contain any collapsible
+// content and, if so, whether any of it is currently collapsed (so a toggle
+// should expand rather than collapse).
+func (t *transcript) scanCollapsibles(start, end int) (expand, found bool) {
+	for i := start; i < end; i++ {
 		switch t.blocks[i].role {
 		case roleActivity:
 			if t.blocks[i].activity == nil ||
@@ -435,10 +488,13 @@ func (t *transcript) toggleCollapsibles() bool {
 			}
 		}
 	}
-	if !found {
-		return false
-	}
-	for i := range t.blocks {
+	return expand, found
+}
+
+// applyCollapsibles sets every visible collapsible block in [start, end) to
+// expand.
+func (t *transcript) applyCollapsibles(start, end int, expand bool) {
+	for i := start; i < end; i++ {
 		switch t.blocks[i].role {
 		case roleActivity:
 			if t.blocks[i].activity != nil {
@@ -463,8 +519,33 @@ func (t *transcript) toggleCollapsibles() bool {
 			t.blocks[i].invalidateRender()
 		}
 	}
-	t.reflow()
-	return true
+}
+
+// turnStarts returns the block index where each user-prompt segment begins:
+// 0 (blocks before any user message) followed by the index after every
+// prompt-boundary roleUser block. Mid-run /steer echoes are skipped so they do
+// not split the in-flight prompt.
+func (t *transcript) turnStarts() []int {
+	starts := []int{0}
+	for i := range t.blocks {
+		if t.blocks[i].role == roleUser && !t.blocks[i].midRun {
+			starts = append(starts, i+1)
+		}
+	}
+	return starts
+}
+
+// currentTurnStart returns the index of the first block after the latest
+// prompt-boundary user message, or 0 when the transcript has no user block yet
+// (session replay without a user turn, tests, or a goal run whose prompt was
+// synthetic).
+func (t *transcript) currentTurnStart() int {
+	for i := len(t.blocks) - 1; i >= 0; i-- {
+		if t.blocks[i].role == roleUser && !t.blocks[i].midRun {
+			return i + 1
+		}
+	}
+	return 0
 }
 
 // toggleAtRow toggles the collapsible block whose header or summary occupies

@@ -20,6 +20,17 @@ func FormatSteeringPrompt(guidance string) string {
 	return FormatSteeringPrompts([]string{g})
 }
 
+// steeringPromptHeader begins every message built by FormatSteeringPrompts, so
+// front-ends replaying history can tell steering guidance apart from a new
+// user prompt.
+const steeringPromptHeader = "Mid-task steering guidance (amendment to the active task):"
+
+// IsSteeringPrompt reports whether text is a mid-task steering message produced
+// by FormatSteeringPrompts.
+func IsSteeringPrompt(text string) bool {
+	return strings.HasPrefix(strings.TrimSpace(text), steeringPromptHeader)
+}
+
 // FormatSteeringPrompts formats one or more steering directives into a single
 // non-interrupting amendment message. Empty/whitespace entries are ignored;
 // returns "" when none remain.
@@ -35,7 +46,7 @@ func FormatSteeringPrompts(items []string) string {
 	}
 
 	var b strings.Builder
-	b.WriteString("Mid-task steering guidance (amendment to the active task):\n\n")
+	b.WriteString(steeringPromptHeader + "\n\n")
 	if len(clean) == 1 {
 		b.WriteString(clean[0])
 	} else {

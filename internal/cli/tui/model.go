@@ -168,8 +168,8 @@ type Model struct {
 	// next reflow.
 	toolCards map[string]*toolCard
 	// lastToolCard points at the most recently started card (used by tests to
-	// observe card state transitions; Ctrl+O toggles every collapsible block in
-	// the transcript).
+	// observe card state transitions; Ctrl+O toggles the latest prompt's
+	// collapsible blocks).
 	lastToolCard *toolCard
 
 	// pendingClearScreen requests a primary-screen clear before flushing the next
@@ -1040,7 +1040,8 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		return m.interruptOrQuit()
 	case "ctrl+o":
-		// Expand all collapsed activity summaries and details, or collapse them all.
+		// Expand or collapse the current prompt's activity summaries, thoughts,
+		// and tool-card output; earlier prompts stay as they are.
 		if m.transcript.toggleCollapsibles() {
 			m.relayout()
 			if m.transcript.flushed > 0 {
@@ -1555,7 +1556,11 @@ func (m Model) btwMaxHeightFor(width, height int) int {
 // steering sent from remote-control), the local composer draft is untouched.
 func (m Model) runSteerCommand(line string, clearInput bool) (tea.Model, tea.Cmd) {
 	arg := strings.TrimSpace(strings.TrimPrefix(line, "/steer"))
-	m.transcript.addUser(line)
+	if m.running {
+		m.transcript.addUserMidRun(line)
+	} else {
+		m.transcript.addUser(line)
+	}
 	if clearInput {
 		m.input.Clear()
 		m.menu.close()
