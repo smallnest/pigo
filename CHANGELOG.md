@@ -11,6 +11,38 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.30] - 2026-12-28
+
+### Added
+- **Git shadow-index `/rewind` and bash mutation tracking**: foreground `bash`
+  commands inside a git repository now capture pre/post tree snapshots through a
+  temporary `GIT_INDEX_FILE` without touching the user's real `.git/index` or
+  commit history. `/rewind` restores modified/deleted tracked files and removes
+  newly created untracked files made via `bash`, while read-only commands create
+  no restore points.
+- **Bash unified diffs and compaction file tracking**: foreground `bash` edits
+  attach `Details["modified_files"]` and a bounded unified `Details["diff"]`
+  (32 KB cap), enabling colored diff rendering in REPL/TUI, statusline `+/-`
+  line counts, and `<modified-files>` tracking during compaction (supporting
+  both live `[]string` and JSON-reloaded `[]any` shapes).
+- **Read-only `/plan` fallback for `bash-only`**: when tools are enabled but
+  `FilterPlanTools` removes every tool (such as `tool_profile = "bash-only"`),
+  Plan Mode temporarily provides read-only `read`, `grep`, and `find` tools and
+  restores the original tool set on exit (`--no-tools` stays empty).
+
+### Changed
+- **Decoupled `memory`, `/swarm`, and review invalidation from
+  `read`/`write`/`edit`**:
+  - Memory auto-recall reminders and compaction checkpoint roots now bind
+    directly to `env.Memory` even when `memory_search` is hidden by a profile.
+  - Under `tool_profile` presets (`FromProfile = true`), `env.Swarm` stays
+    available and attaches the `swarm` tool on demand when `/swarm` launches,
+    while workers inherit the profile's tool set (e.g. `bash`-only). Explicit
+    `--disallowed-tools swarm` and explicit `--allowed-tools` remain strictly
+    fail-closed.
+  - Post-`bash` mutation detection now notifies `DeliveryGate`, invalidates
+    `EvidenceStore`, and triggers semantic invalidation just like `write`/`edit`.
+
 ## [0.5.29] - 2026-12-28
 
 ### Added
@@ -626,7 +658,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.29...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.30...HEAD
+[0.5.30]: https://github.com/smallnest/pigo/compare/v0.5.29...v0.5.30
 [0.5.29]: https://github.com/smallnest/pigo/compare/v0.5.28...v0.5.29
 [0.5.28]: https://github.com/smallnest/pigo/compare/v0.5.27...v0.5.28
 [0.5.27]: https://github.com/smallnest/pigo/compare/v0.5.26...v0.5.27
