@@ -319,14 +319,54 @@ func TestTranscriptActivitySummaryAndExpansion(t *testing.T) {
 	tr.finalizeActivity(2*time.Second, "inspect the response\nchoose the next step")
 
 	initial := stripANSI(tr.renderAll())
-	for _, want := range []string{"Thought for 2s, ran 2 shell commands", "inspect the response", "choose the next step", "bash(pwd)", "bash(ls)"} {
+	for _, want := range []string{
+		"Thought for 2s, ran 2 shell commands",
+		"inspect the response",
+		"choose the next step",
+		"bash(pwd)",
+		"bash(ls)",
+		"... (ctrl+o to expand)",
+	} {
 		if !strings.Contains(initial, want) {
 			t.Fatalf("activity should start expanded and include %q:\n%s", want, initial)
 		}
 	}
+	for _, hidden := range []string{"first", "second", "third"} {
+		if strings.Contains(initial, "  ⎿ "+hidden) {
+			t.Fatalf("cards should start collapsed, found output %q:\n%s", hidden, initial)
+		}
+	}
 
-	// Streaming response text collapses the activity to its summary.
+	// Streaming response text keeps the activity group expanded by default.
 	tr.appendDelta("answer")
+	afterDelta := stripANSI(tr.renderAll())
+	for _, want := range []string{
+		"Thought for 2s, ran 2 shell commands",
+		"inspect the response",
+		"bash(pwd)",
+		"● answer",
+	} {
+		if !strings.Contains(afterDelta, want) {
+			t.Fatalf("activity should stay expanded after streaming, missing %q:\n%s", want, afterDelta)
+		}
+	}
+
+	if !tr.toggleCollapsibles() {
+		t.Fatal("toggleCollapsibles should expand the collapsed tool cards")
+	}
+	expanded := stripANSI(tr.renderAll())
+	for _, want := range []string{"  ⎿ first", "    second", "  ⎿ third"} {
+		if !strings.Contains(expanded, want) {
+			t.Fatalf("expanded tool output missing %q:\n%s", want, expanded)
+		}
+	}
+	if strings.Contains(expanded, "ctrl+o to expand") {
+		t.Fatalf("expanded transcript should not show the collapsed hint:\n%s", expanded)
+	}
+
+	if !tr.toggleCollapsibles() {
+		t.Fatal("second toggleCollapsibles should collapse the activity")
+	}
 	collapsed := stripANSI(tr.renderAll())
 	if !strings.Contains(collapsed, "Thought for 2s, ran 2 shell commands") {
 		t.Fatalf("activity summary missing:\n%s", collapsed)
@@ -335,19 +375,9 @@ func TestTranscriptActivitySummaryAndExpansion(t *testing.T) {
 		strings.Contains(collapsed, "bash(pwd)") {
 		t.Fatalf("collapsed activity should hide details:\n%s", collapsed)
 	}
-
-	if !tr.toggleCollapsibles() {
-		t.Fatal("toggleCollapsibles should toggle the activity")
-	}
-	expanded := stripANSI(tr.renderAll())
-	for _, want := range []string{"Thought for 2s, ran 2 shell commands", "inspect the response", "choose the next step", "bash(pwd)", "bash(ls)"} {
-		if !strings.Contains(expanded, want) {
-			t.Fatalf("expanded activity missing %q:\n%s", want, expanded)
-		}
-	}
 }
 
-func TestTranscriptFinalizeTurnWithTextCollapsesAllActivities(t *testing.T) {
+func TestTranscriptFinalizeTurnWithTextKeepsActivitiesExpanded(t *testing.T) {
 	tr := newTranscript(DefaultTheme())
 	tr.setSize(96, 40)
 
@@ -369,16 +399,25 @@ func TestTranscriptFinalizeTurnWithTextCollapsesAllActivities(t *testing.T) {
 	for _, want := range []string{
 		"Thought for 1s, ran 1 shell command",
 		"Thought for 1s, ran 1 tool",
-		"● final answer",
+		"first thought",
+		"second thought",
+		"intermediate answer",
+		"final answer",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("rendered transcript missing %q:\n%s", want, out)
 		}
 	}
-	for _, hidden := range []string{"first detail", "first thought", "second detail", "second thought"} {
+	for _, hidden := range []string{"first detail", "second detail"} {
 		if strings.Contains(out, hidden) {
-			t.Fatalf("final response should collapse activity details, found %q:\n%s", hidden, out)
+			t.Fatalf("collapsed tool cards should hide %q:\n%s", hidden, out)
 		}
+	}
+	if !tr.toggleCollapsibles() {
+		t.Fatal("toggleCollapsibles should expand the collapsed tool cards")
+	}
+	if expanded := stripANSI(tr.renderAll()); !strings.Contains(expanded, "first detail") || !strings.Contains(expanded, "second detail") {
+		t.Fatalf("expanded transcript should reveal tool output:\n%s", expanded)
 	}
 }
 
@@ -516,18 +555,24 @@ func TestTranscriptCtrlOScopesToLatestPrompt(t *testing.T) {
 			t.Fatalf("expanded latest prompt missing %q:\n%s", want, expanded)
 		}
 	}
-	for _, hidden := range []string{"first thought", "first-cmd", "first detail"} {
-		if strings.Contains(expanded, hidden) {
-			t.Fatalf("earlier prompt should stay collapsed, found %q:\n%s", hidden, expanded)
-		}
+	// Earlier prompt groups stay expanded by default, but Ctrl+O must not
+	// expand their collapsed tool cards.
+	if !strings.Contains(expanded, "first thought") || !strings.Contains(expanded, "first-cmd") {
+		t.Fatalf("earlier prompt group header should remain visible:\n%s", expanded)
+	}
+	if strings.Contains(expanded, "first detail") {
+		t.Fatalf("earlier prompt tool output should stay collapsed:\n%s", expanded)
 	}
 
 	if !tr.toggleCollapsibles() {
 		t.Fatal("second toggleCollapsibles should collapse the latest prompt")
 	}
 	reCollapsed := stripANSI(tr.renderAll())
-	if strings.Contains(reCollapsed, "second detail") || strings.Contains(reCollapsed, "second-cmd") {
+	if strings.Contains(reCollapsed, "second detail") || strings.Contains(reCollapsed, "second-cmd") || strings.Contains(reCollapsed, "second thought") {
 		t.Fatalf("latest prompt should collapse again:\n%s", reCollapsed)
+	}
+	if !strings.Contains(reCollapsed, "first thought") {
+		t.Fatalf("earlier prompt should be untouched by collapsing the latest prompt:\n%s", reCollapsed)
 	}
 
 	// A new prompt starting to stream must not re-collapse an earlier prompt
@@ -543,10 +588,10 @@ func TestTranscriptCtrlOScopesToLatestPrompt(t *testing.T) {
 	}
 }
 
-// TestTranscriptCollapseActivitiesAcrossSteer verifies a /steer message added
-// mid-run does not move the collapse scope past the activity it interrupted:
-// streaming text must still collapse that activity to its summary.
-func TestTranscriptCollapseActivitiesAcrossSteer(t *testing.T) {
+// TestTranscriptSteerKeepsCtrlOScope verifies a /steer message added mid-run
+// does not split the prompt scope: the activity before the steer echo stays
+// expanded by default and Ctrl+O reaches its collapsed tool card.
+func TestTranscriptSteerKeepsCtrlOScope(t *testing.T) {
 	tr := newTranscript(DefaultTheme())
 	tr.setSize(96, 40)
 	tr.addUser("run tests")
@@ -561,11 +606,11 @@ func TestTranscriptCollapseActivitiesAcrossSteer(t *testing.T) {
 	tr.appendDelta("answer")
 
 	out := stripANSI(tr.renderAll())
-	if strings.Contains(out, "hidden detail") || strings.Contains(out, "bash(ls)") {
-		t.Fatalf("activity from the current run should collapse after steer:\n%s", out)
+	if !strings.Contains(out, "ran 1 shell command") || !strings.Contains(out, "bash(ls)") {
+		t.Fatalf("activity group should stay expanded after steer:\n%s", out)
 	}
-	if !strings.Contains(out, "ran 1 shell command") {
-		t.Fatalf("collapsed activity summary missing:\n%s", out)
+	if strings.Contains(out, "hidden detail") {
+		t.Fatalf("tool card output should stay collapsed by default:\n%s", out)
 	}
 	if !tr.toggleCollapsibles() {
 		t.Fatal("Ctrl+O should expand the run that the /steer message was part of")

@@ -303,9 +303,6 @@ func (t *transcript) addThought(text string) {
 // the first delta of a turn. The re-flow auto-sticks to the bottom when the user
 // has not scrolled up.
 func (t *transcript) appendDelta(delta string) {
-	if strings.TrimSpace(delta) != "" {
-		t.collapseActivities()
-	}
 	if t.activeAssistant < 0 {
 		t.blocks = append(t.blocks, transcriptBlock{
 			role:   roleAssistant,
@@ -330,9 +327,6 @@ func (t *transcript) appendDelta(delta string) {
 func (t *transcript) finalizeTurn(msg agentcore.AssistantMessage) {
 	text := agentcore.ContentToText(msg.Content)
 	thought := thinkingFromContent(msg.Content)
-	if strings.TrimSpace(text) != "" {
-		t.collapseActivities()
-	}
 	if t.activeAssistant >= 0 {
 		blk := &t.blocks[t.activeAssistant]
 		if text != "" {
@@ -363,36 +357,6 @@ func (t *transcript) finalizeTurn(msg agentcore.AssistantMessage) {
 		t.activeActivity = -1
 	}
 	t.reflow()
-}
-
-func (t *transcript) collapseActivities() {
-	for i := t.activeTurnStart(); i < len(t.blocks); i++ {
-		if t.blocks[i].role == roleActivity && t.blocks[i].activity != nil {
-			t.blocks[i].activity.expanded = false
-			for _, card := range t.blocks[i].activity.tools {
-				if card != nil {
-					card.expanded = false
-				}
-			}
-		}
-	}
-}
-
-// activeTurnStart returns the start of the prompt segment that owns the active
-// activity group. A mid-run /steer message appends its own roleUser block after
-// that activity, so anchoring on the active activity keeps the collapse scope
-// on the in-flight prompt instead of skipping past it. When no activity is
-// active it falls back to the latest user turn.
-func (t *transcript) activeTurnStart() int {
-	if t.activeActivity < 0 || t.activeActivity >= len(t.blocks) {
-		return t.currentTurnStart()
-	}
-	for i := t.activeActivity - 1; i >= 0; i-- {
-		if t.blocks[i].role == roleUser && !t.blocks[i].midRun {
-			return i + 1
-		}
-	}
-	return 0
 }
 
 func (t *transcript) finalizeActivity(duration time.Duration, thought string) {
@@ -556,19 +520,6 @@ func (t *transcript) turnStarts() []int {
 		}
 	}
 	return starts
-}
-
-// currentTurnStart returns the index of the first block after the latest
-// prompt-boundary user message, or 0 when the transcript has no user block yet
-// (session replay without a user turn, tests, or a goal run whose prompt was
-// synthetic).
-func (t *transcript) currentTurnStart() int {
-	for i := len(t.blocks) - 1; i >= 0; i-- {
-		if t.blocks[i].role == roleUser && !t.blocks[i].midRun {
-			return i + 1
-		}
-	}
-	return 0
 }
 
 // toggleAtRow toggles the collapsible block whose header or summary occupies
