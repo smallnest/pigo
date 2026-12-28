@@ -7,16 +7,19 @@
 
 社区里常见「某 harness 更省 token」的说法，但**没有任何可复查的数据支撑**。本文把这个说法变成一个可重复的实验：同一句 prompt、同一个模型、同一个网关，各家各跑 N 次，统一口径统计 **总 token** 与 **tool call 次数**。
 
-首轮结论（n=3，单一极简任务，**不是普适结论**）：
+结论（两轮各 3 次，共 6 次/家，单一极简任务，**不是普适结论**）：
 
-| harness | 总 token 中位 | 非缓存输入中位 | 输出中位 | tool calls | 排序 |
+| harness | 6 次总 token 中位 | 6 次区间 | 非缓存输入中位 | 输出中位 | 排序 |
 |---|---|---|---|---|---|
-| **codex** | **14,200** | 2,467 | 341 | 1 / 6 / 1 | 最省 |
-| **pigo** | 30,105 | 3,010 | 505 | 3 / 2 / 3 | 第二 |
-| **opencode** | 61,848 | 13,315 | 255 | 2 / 2 / 1 | 第三 |
-| **claude code** | 79,003 | 12,597 | 1,151 | 3 / 5 / 1 | 最费 |
+| **codex** | **14,273** | 13.5k–77.8k | 2,467 | 341 | 最省 |
+| **pigo** | 30,159 | 20.1k–42.4k | 3,010 | 505 | 第二 |
+| **opencode** | 61,990 | 61.4k–66.9k | 13,315 | 255 | 第三 |
+| **claude code** | 121,724 | 75.4k–139.6k | 12,597 | 1,151 | 最费 |
 
-**pigo 不是最省的，codex 才是**；pigo 相对 claude code 省约 2.6 倍，但这个差距并非来自 harness 本身，而是 tool_profile 更小 + 工具返回体积更小（见「边界」）。
+**pigo 不是最省的，codex 才是**；pigo 相对 claude code 省约 3–4 倍，但这个差距并非来自 harness 本身，而是 tool_profile 更小 + 工具返回体积更小（见「边界」）。
+
+> ⚠️ 首轮只跑了 3 次时，claude code 的中位数落在双峰分布的下峰（79,003），低估了约 38%。
+> 第二轮复核（见下）三次全部落在上峰，中位抬到 129,910。**claude code 的数值不可用 3 次抽样代表，至少需要 5–10 次。**
 
 ## 复现
 
@@ -130,7 +133,7 @@ noncached_in = total_prompt - cache_read
 | 2 | 138,037 | 125,440 | 12,597 | 1,540 | 139,577 | 6 | 5（+mcp__fetch__fetch, WebFetch×2） |
 | 3 | 78,669 | 77,952 | 717 | 334 | 79,003 | 2 | 1（Bash） |
 
-### 汇总
+### 汇总（首轮）
 
 | 指标 | pigo | codex | opencode | claude code |
 |---|---|---|---|---|
@@ -143,19 +146,59 @@ noncached_in = total_prompt - cache_read
 | tool calls（3 次） | 3/2/3 | 1/6/1 | 2/2/1 | 3/5/1 |
 | 单请求 prompt 基线（估算） | ~9.9k | ~13.4k | ~30.8k | ~18.6k–39.3k |
 
+## 第二轮复核（2026-12-28，同脚本重跑 3 次）
+
+用 `OUT_DIR=/tmp/token-bench-verify RUNS=3 docs/token-efficiency-bench.sh` 完整重跑，验证首轮是否可复现：
+
+| harness | 首轮中位 | 本轮中位 | 偏差 | 判定 |
+|---|---|---|---|---|
+| pigo | 30,105 | 30,213 | +0.4% | ✅ 一致 |
+| codex | 14,200 | 14,346 | +1.0% | ✅ 一致 |
+| opencode | 61,848 | 62,132 | +0.5% | ✅ 一致 |
+| **claude code** | 79,003 | **129,910** | **+64.4%** | ❌ **不一致** |
+
+本轮逐次数据：
+
+| harness | run1 / run2 / run3 总 token | tool calls | 非缓存入中位 | 输出中位 | 缓存命中 |
+|---|---|---|---|---|---|
+| pigo | 29,076 / 30,289 / 30,213 | 2 / 2 / 2 | 2,356 | 721 | 83% |
+| codex | 13,755 / 28,626 / 14,346 | 1 / 3 / 1 | 2,744 | 358 | 83% |
+| opencode | 61,409 / 66,852 / 62,132 | 1 / 2 / 2 | 17,309 | 212 | 75% |
+| claude | 138,597 / 129,910 / 113,539 | 2 / 4 / 4 | 17,843 | 967 | 88% |
+
+**claude code 不一致的原因**：它的分布是双峰的，中位数随「这次抓了几个网页」大幅漂移。
+
+- 首轮 `75,395 / 139,577 / 79,003` — 两次低一次高，中位落在下峰 79k；
+- 本轮 `138,597 / 129,910 / 113,539` — 三次都在上峰，中位抬到 130k；
+- tool calls 同步漂移 `[3,5,1]` → `[2,4,4]`；每多一次 WebFetch 就要把抓回的整页内容再发一轮，单次可差 5 万 token。
+
+**因此首轮 79,003 是抽样运气，不是代表值**；claude code 至少需要 5–10 次才有稳定中位数。
+
+### 合并 6 次的稳健排序
+
+| harness | 6 次中位 | 6 次区间 | 收敛性 |
+|---|---|---|---|
+| codex | **14,273** | 13.5k–77.8k | 中位稳（run2 离群来自多跑的 command_execution） |
+| pigo | 30,159 | 20.1k–42.4k | 稳 |
+| opencode | 61,990 | 61.4k–66.9k | 最稳 |
+| claude code | 121,724 | 75.4k–139.6k | **不稳**，需更多样本 |
+
+**排序两轮不变**：codex < pigo < opencode < claude code。
+
 ## 结论要点
 
-1. **排序：codex < pigo < opencode ≈ claude code**，不是「pigo 最省」。
+1. **排序：codex < pigo < opencode < claude code**，不是「pigo 最省」。
 2. **决定总 token 的两个乘数**：
    - **单请求 prompt 基线** — pigo 最小（测试环境 `tool_profile = "bash-only"`，schema 极少，~9.9k）；opencode 最大（~30.8k，2 个 step 就吃掉 49k 缓存读）。
    - **请求次数** — codex 的 `web_search` 是服务端内置工具，run1/run3 一次请求就答完；pigo 靠 bash+curl 要 3 次往返；claude / opencode 的 fetch 是客户端工具，每轮都要重发全量上下文。
 3. **缓存命中率都在 61%–99%**：prompt cache 是四家通用能力，不是任何一家的独特优势。
-4. **方差大于中位数差异**：codex 从 13k 到 78k（run2 多跑了 5 次 command_execution），claude 从 75k 到 140k（多抓 3 个网页 + 副模型）。opencode 最稳（61–62k）但基数高。
-5. **上一轮「pigo 比 claude 省 2.6 倍」只在两两对比时成立**，加入 codex 后 pigo 退居第二。
+4. **方差大于中位数差异**：codex 从 13k 到 78k（一次多跑了 5 次 command_execution），claude 从 75k 到 140k（多抓网页 + 副模型）。opencode 最稳（61–67k）但基数高。
+5. **pigo 相对 claude code 省约 3–4 倍**（按 6 次中位），但差距主要来自 tool_profile 与工具返回体积，不是编排本身。
+6. **3 次抽样对高方差 harness 不够**：首轮 claude 中位 79k 被第二轮证伪为 121.7k（6 次中位）。**改结论前先看是否复现。**
 
 ## 边界与陷阱
 
-- **样本量 n=3、单一极简任务**，不足以支撑普适结论；方差极大时必须扩样本。
+- **样本量 n=3 已被实测证伪为不足**：第二轮复核对 pigo / codex / opencode 复现误差 ≤1%，但 claude code 偏了 +64%（79,003 → 129,910）。高方差 harness 至少 5–10 次，且必须用两轮交叉验证后才能写结论。
 - **工具集不对称，且这是差距的主要来源**：pigo `bash-only`（curl 拿小 JSON）、codex 服务端 web_search、claude WebSearch/WebFetch+副模型、opencode webfetch/websearch。要比较「harness 本身」，需统一到同一工具集（例如都只给 bash）。
 - **结果依赖各家全局配置**：`~/.config/pigo/config.toml`（tool_profile）、`~/.claude/settings.json`（env、allowed tools）、`~/.codex/config.toml`（model、reasoning effort）。换机器跑会不同，务必记录版本号。
 - **模型别名差异**：claude code 内部还会调 `group/smart-nacn[1m]`；opencode 用 `magpie/group/smart-nacn` 这个 provider 前缀。网关需支持这些别名。
@@ -163,7 +206,7 @@ noncached_in = total_prompt - cache_read
 
 ## 后续怎么把结论做扎实
 
-1. 扩到 **10 个任务 × 5 次**，任务覆盖：纯问答、单文件读、跨文件检索、多步编辑，避免「极简单任务」偏差。
+1. 扩到 **10 个任务 × 5 次**，任务覆盖：纯问答、单文件读、跨文件检索、多步编辑，避免「极简单任务」偏差；至少跑两轮，只有两轮中位数互相落在对方区间内才采信。
 2. **统一工具集**（都只给 bash/curl，禁用 WebFetch/WebSearch），把变量收敛到 harness 编排本身。
 3. 增加 **成本** 列（用各家 `costUSD` / 计费口径），因为 token 量 ≠ 费用。
 4. 记录每次 pigo 的 `tool_profile`、`model`、`contextWindow`（`/status` 可见）与各家版本号，写进结果文件。
