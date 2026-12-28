@@ -11,6 +11,38 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.29] - 2026-12-28
+
+### Added
+- **Tool profiles (`--tool-profile` / `tool_profile`)**: named presets to cut
+  per-turn tool-schema token overhead — `full` (default, no restriction),
+  `coding` (`read`, `write`, `edit`, `grep`, `find`, `bash`, `bash_output`,
+  `kill_bash`), `minimal` (alias `four-tools`: `read`, `write`, `edit`, `bash`)
+  and `bash-only` (alias `bash`). The CLI flag overrides `config.toml`, an
+  explicit `--allowed-tools` overrides the preset allowlist, and
+  `--disallowed-tools` always applies on top (deny wins). An unknown profile is
+  a usage error (exit code 2), and `pigo doctor` flags an invalid `tool_profile`.
+- **Toolset evaluation harness** (`internal/eval/toolset_bench.go`): deterministic
+  file-editing scenarios run across tool-availability arms (default/full,
+  coding, four-tools, bash-only), reporting pass/fail, protected-file checks,
+  token usage and indicative cost estimates.
+
+### Changed
+- **Slimmer tool schemas and system prompt**: tool descriptions and JSON schemas
+  for `read`, `write`, `edit`, `bash`, `grep`, `find`, `webfetch`, `websearch`,
+  `memory`, `schedule`, `task` and `swarm` were tightened to reduce prompt
+  tokens. The default base instruction now includes only the guidance for tools
+  actually present in the run's tool set (`EnabledTools`), and skills are
+  advertised whenever either `read` or `bash` can load them (with bash loading
+  instructions when only `bash` is available).
+
+### Removed
+- **Breaking: the `todo` tool, `todoGuide` prompt text and
+  `TodoReminderProvider` were removed.** The `coding` profile no longer lists
+  `todo`, and existing `--allowed-tools` / `--disallowed-tools` / `allowed_tools`
+  / `disallowed_tools` entries naming `todo` now fail tool-policy validation as
+  an unknown tool.
+
 ## [0.5.28] - 2026-12-25
 
 ### Added
@@ -594,7 +626,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.28...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.29...HEAD
+[0.5.29]: https://github.com/smallnest/pigo/compare/v0.5.28...v0.5.29
 [0.5.28]: https://github.com/smallnest/pigo/compare/v0.5.27...v0.5.28
 [0.5.27]: https://github.com/smallnest/pigo/compare/v0.5.26...v0.5.27
 [0.5.26]: https://github.com/smallnest/pigo/compare/v0.5.25...v0.5.26
