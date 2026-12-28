@@ -754,3 +754,169 @@ func TestResponsesDriverReasoning(t *testing.T) {
 		t.Errorf("thinking content = %q, want %q", thinking, "let me think")
 	}
 }
+
+// nativeFakeTool is a provider-side tool (agentcore.NativeTool) used to confirm
+// the driver declares it as a native Responses tool rather than a function tool.
+type nativeFakeTool struct {
+	name       string
+	nativeType string
+}
+
+func (t nativeFakeTool) Name() string        { return t.name }
+func (t nativeFakeTool) Description() string { return "provider-side tool" }
+func (t nativeFakeTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{}}`)
+}
+func (t nativeFakeTool) ExecutionMode() agentcore.ToolExecutionMode {
+	return agentcore.ToolExecutionParallel
+}
+func (t nativeFakeTool) NativeType() string { return t.nativeType }
+func (t nativeFakeTool) Execute(ctx context.Context, id string, args json.RawMessage, onUpdate agentcore.ToolUpdateFunc) (agentcore.AgentToolResult, error) {
+	return agentcore.AgentToolResult{}, nil
+}
+
+// A NativeTool must reach the wire as the provider-side tool its NativeType
+// names: {"type":"web_search_preview"} with no parameters/description, so the
+// backend runs the search itself instead of returning a function_call.
+func TestResponsesDriverSendsNativeTool(t *testing.T) {
+	var gotBody string
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Body != nil {
+			b, _ := io.ReadAll(r.Body)
+			gotBody = string(b)
+		}
+		return sseResponse(completedFrame("ok", "resp_1", "gpt-4o", 1, 1)), nil
+	})
+	d := newResponsesTestDriver("https://api.openai.test/v1", rt)
+
+	stream, err := d.StreamCompletion(context.Background(), CompletionRequest{
+		Model: "gpt-4o",
+		Context: LlmContext{
+			Messages: agentcore.MessageList{userMsg("search the web")},
+			Tools:    []agentcore.AgentTool{nativeFakeTool{name: "web_search", nativeType: "web_search_preview"}},
+		},
+		Config: StreamConfig{APIKey: "sk-test"},
+	})
+	if err != nil {
+		t.Fatalf("StreamCompletion returned early error: %v", err)
+	}
+	drain(t, stream)
+
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(gotBody), &payload); err != nil {
+		t.Fatalf("request body not valid JSON: %v", err)
+	}
+	tools, ok := payload["tools"].([]any)
+	if !ok || len(tools) != 1 {
+		t.Fatalf("tools = %v, want a single-element array", payload["tools"])
+	}
+	tool0 := tools[0].(map[string]any)
+	if tool0["type"] != "web_search_preview" {
+		t.Errorf("tool type = %v, want web_search_preview", tool0["type"])
+	}
+	if _, isFunction := tool0["parameters"]; isFunction {
+		t.Errorf("native tool must not carry function parameters: %v", tool0)
+	}
+	if _, hasName := tool0["name"]; hasName {
+		t.Errorf("native tool must not carry a function name: %v", tool0)
+	}
+}
+
+// A NativeTool whose NativeType this driver cannot express must be skipped, not
+// downgraded into a function tool the model would call and pigo could not run.
+func TestResponsesDriverSkipsUnknownNativeTool(t *testing.T) {
+	var gotBody string
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Body != nil {
+			b, _ := io.ReadAll(r.Body)
+			gotBody = string(b)
+		}
+		return sseResponse(completedFrame("ok", "resp_1", "gpt-4o", 1, 1)), nil
+	})
+	d := newResponsesTestDriver("https://api.openai.test/v1", rt)
+
+	stream, err := d.StreamCompletion(context.Background(), CompletionRequest{
+		Model: "gpt-4o",
+		Context: LlmContext{
+			Messages: agentcore.MessageList{userMsg("hi")},
+			Tools:    []agentcore.AgentTool{nativeFakeTool{name: "code_interp", nativeType: "code_interpreter"}},
+		},
+		Config: StreamConfig{APIKey: "sk-test"},
+	})
+	if err != nil {
+		t.Fatalf("StreamCompletion returned early error: %v", err)
+	}
+	drain(t, stream)
+
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(gotBody), &payload); err != nil {
+		t.Fatalf("request body not valid JSON: %v", err)
+	}
+	if _, present := payload["tools"]; present {
+		t.Errorf("unknown native tool must be skipped, got tools=%v", payload["tools"])
+	}
+}
+
+// A web_search_call output item is provider-executed: it must NOT be parsed into
+// a pigo tool call (which would cost an extra round), so the answer stops at
+// end_turn with the model's text and an empty ToolCalls().
+func TestResponsesDriverIgnoresWebSearchCall(t *testing.T) {
+	frame := `{"type":"response.completed","sequence_number":99,"response":{` +
+		`"id":"resp_9","model":"gpt-4o","output":[` +
+		`{"type":"web_search_call","id":"ws_1","status":"completed",` +
+		`"action":{"type":"search","query":"beijing weather"}},` +
+		`{"type":"message","role":"assistant","status":"completed",` +
+		`"content":[{"type":"output_text","text":"北京今天晴，12 度。"}]}],` +
+		`"usage":{"input_tokens":100,"output_tokens":20,` +
+		`"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}}}`
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return sseResponse(frame), nil
+	})
+	d := newResponsesTestDriver("https://api.openai.test/v1", rt)
+
+	stream, err := d.StreamCompletion(context.Background(), CompletionRequest{
+		Model: "gpt-4o",
+		Context: LlmContext{
+			Messages: agentcore.MessageList{userMsg("当前北京的天气")},
+			Tools:    []agentcore.AgentTool{nativeFakeTool{name: "web_search", nativeType: "web_search_preview"}},
+		},
+		Config: StreamConfig{APIKey: "sk-test"},
+	})
+	if err != nil {
+		t.Fatalf("StreamCompletion returned early error: %v", err)
+	}
+	msg := drain(t, stream)
+
+	if calls := msg.ToolCalls(); len(calls) != 0 {
+		t.Errorf("web_search_call must not become a pigo tool call, got %+v", calls)
+	}
+	if msg.StopReason != agentcore.StopReasonEndTurn {
+		t.Errorf("stop reason = %q, want end_turn", msg.StopReason)
+	}
+	var answer string
+	for _, c := range msg.Content {
+		if tc, ok := c.(agentcore.TextContent); ok {
+			answer += tc.Text
+		}
+	}
+	if !strings.Contains(answer, "北京") {
+		t.Errorf("assistant text lost: %q", answer)
+	}
+}
+
+// The chat-completions and Anthropic encoders have no native tool vocabulary, so
+// a NativeTool must be skipped there rather than encoded as an empty-schema
+// function tool.
+func TestNonResponsesEncodersSkipNativeTools(t *testing.T) {
+	native := nativeFakeTool{name: "web_search", nativeType: "web_search_preview"}
+	local := fakeTool{name: "read", desc: "reads", schema: json.RawMessage(`{"type":"object","properties":{}}`)}
+
+	gotOpenAI := encodeOpenAITools([]agentcore.AgentTool{native, local})
+	if len(gotOpenAI) != 1 || gotOpenAI[0].Function.Name != "read" {
+		t.Errorf("encodeOpenAITools = %+v, want only the local tool", gotOpenAI)
+	}
+	gotAnthropic := encodeAnthropicTools([]agentcore.AgentTool{native, local})
+	if len(gotAnthropic) != 1 || gotAnthropic[0].Name != "read" {
+		t.Errorf("encodeAnthropicTools = %+v, want only the local tool", gotAnthropic)
+	}
+}

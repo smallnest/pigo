@@ -35,6 +35,11 @@ OUT_DIR="${OUT_DIR:-/tmp/token-bench}"
 # Claude Code 在 headless 下默认无权限，显式放行这三个工具（与文档记录一致）
 CLAUDE_ALLOWED_TOOLS=(Bash WebFetch WebSearch)
 
+# pigo 的 ~/.config/pigo/config.toml 里 tool_profile = "bash-only" 只给 bash；
+# --allowed-tools 会覆盖 profile allowlist。这里显式给出与 claude 对等的最小工具集：
+# bash + 服务端 web_search（Responses 内置工具，一轮内答完，不额外往返）。
+PIGO_ALLOWED_TOOLS="${PIGO_ALLOWED_TOOLS:-bash,web_search}"
+
 die() { echo "error: $*" >&2; exit 1; }
 
 command -v jq >/dev/null || die "jq not found"
@@ -49,7 +54,8 @@ log() { echo "[bench] $*" >&2; }
 
 run_pigo() {
   local i="$1" log_file="$2"
-  ( cd "$OUT_DIR/pigo" && pigo -p "$PROMPT" -m "$PIGO_MODEL" -o stream-json ) \
+  ( cd "$OUT_DIR/pigo" && pigo -p "$PROMPT" -m "$PIGO_MODEL" \
+      --allowed-tools "$PIGO_ALLOWED_TOOLS" -o stream-json ) \
     > "$log_file" 2>&1
 }
 

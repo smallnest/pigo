@@ -451,6 +451,11 @@ func BuiltinTools(cwd string, disabled bool) []agentcore.AgentTool {
 		&agenttool.BashKillTool{Jobs: jobs},
 		&agenttool.WebFetchTool{},
 		&agenttool.WebSearchTool{},
+		// web_search rides the same registry and tool policy as the local tools
+		// but is executed by the provider: on the OpenAI Responses wire it lets
+		// the model search and answer in a single round instead of paying a whole
+		// extra turn for a pigo-dispatched search. Other wires skip it.
+		&agenttool.NativeWebSearchTool{},
 	}
 }
 

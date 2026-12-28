@@ -85,7 +85,7 @@ func TestSetupEnvDenyWinsOverAllow(t *testing.T) {
 // means the full built-in set, including the side-effect tools.
 func TestSetupEnvUnconstrainedIsUnchanged(t *testing.T) {
 	got := setupToolNames(t, ToolPolicy{})
-	for _, want := range []string{"read", "write", "edit", "grep", "find", "bash", "webfetch", "websearch", "task", "swarm"} {
+	for _, want := range []string{"read", "write", "edit", "grep", "find", "bash", "webfetch", "websearch", "web_search", "task", "swarm"} {
 		if !contains(got, want) {
 			t.Errorf("unconstrained run is missing %q: %q", want, got)
 		}

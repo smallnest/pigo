@@ -337,12 +337,25 @@ func buildResponsesParams(req CompletionRequest) responses.ResponseNewParams {
 // not a JSON object falls back to an empty object schema so the wire stays
 // valid. Strict mode is off: pigo schemas are not authored against the Responses
 // strict-function contract (which requires additionalProperties:false etc.).
+//
+// A tool implementing agentcore.NativeTool is declared as the provider-side tool
+// its NativeType names instead of a function tool. The provider then executes it
+// itself and folds the result into the same response, so the model answers in
+// one round trip with no function_call for pigo to dispatch. The Responses wire
+// only knows web_search_preview as a typed construct today; any other native
+// type is skipped rather than silently downgraded to a useless function tool.
 func buildResponsesTools(tools []agentcore.AgentTool) []responses.ToolUnionParam {
 	if len(tools) == 0 {
 		return nil
 	}
 	out := make([]responses.ToolUnionParam, 0, len(tools))
 	for _, t := range tools {
+		if nt, ok := t.(agentcore.NativeTool); ok {
+			if native, ok := nativeResponsesTool(nt.NativeType()); ok {
+				out = append(out, native)
+			}
+			continue
+		}
 		params := map[string]any{}
 		if raw := t.Schema(); len(raw) > 0 {
 			if err := json.Unmarshal(raw, &params); err != nil {
@@ -356,6 +369,20 @@ func buildResponsesTools(tools []agentcore.AgentTool) []responses.ToolUnionParam
 		out = append(out, tool)
 	}
 	return out
+}
+
+// nativeResponsesTool maps an agentcore.NativeTool.NativeType value onto the
+// Responses API tool construct that carries it. The second result is false for a
+// type this driver cannot express, which the caller skips: advertising a native
+// tool the wire does not understand would either be rejected by the API or
+// silently dropped, and dropping it here keeps the request valid.
+func nativeResponsesTool(nativeType string) (responses.ToolUnionParam, bool) {
+	switch nativeType {
+	case string(responses.WebSearchToolTypeWebSearchPreview):
+		return responses.ToolParamOfWebSearchPreview(responses.WebSearchToolTypeWebSearchPreview), true
+	default:
+		return responses.ToolUnionParam{}, false
+	}
 }
 
 // appendInputItems replays one pigo message as its Responses input item(s).

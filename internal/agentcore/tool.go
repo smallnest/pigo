@@ -60,3 +60,20 @@ type AgentToolResult struct {
 	Terminate *bool       `json:"terminate,omitempty"`
 	IsError   bool        `json:"isError,omitempty"`
 }
+
+// NativeTool marks a tool as provider-side: it is declared to the model so the
+// provider executes it itself (e.g. Responses API web_search), and pigo never
+// dispatches it locally. NativeType reports the wire type the provider should
+// emit for it; only providers with a native tool vocabulary (Responses API)
+// encode it, and every other wire skips it entirely.
+//
+// The AgentTool methods are still required so a native tool can ride the same
+// registry, tool policy, and profile machinery as local tools with zero special
+// cases. Execute exists only as a defensive backstop: if a model hallucinates a
+// function_call for a native tool on a wire that skipped it, the call resolves
+// to an explicit error result rather than a panic or a silent no-op.
+type NativeTool interface {
+	AgentTool
+	// NativeType returns the provider-side tool type, e.g. "web_search_preview".
+	NativeType() string
+}
