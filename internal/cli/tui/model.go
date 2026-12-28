@@ -167,8 +167,9 @@ type Model struct {
 	// ordered block (by pointer), so mutating one here re-renders it inline on the
 	// next reflow.
 	toolCards map[string]*toolCard
-	// lastToolCard points at the most recently started card; Ctrl+O toggles its
-	// expanded state and re-flows the transcript.
+	// lastToolCard points at the most recently started card (used by tests to
+	// observe card state transitions; Ctrl+O toggles every collapsible block in
+	// the transcript).
 	lastToolCard *toolCard
 
 	// pendingClearScreen requests a primary-screen clear before flushing the next

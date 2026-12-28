@@ -273,8 +273,24 @@ func TestSeedTranscriptRebuildsToolCards(t *testing.T) {
 		t.Errorf("card[1] = %+v response=%+v", cards[1], cards[1].response)
 	}
 	out := stripANSI(tr.renderAll())
-	if !strings.Contains(out, "bash(ls -la)") || !strings.Contains(out, "a.go") {
-		t.Errorf("rendered replay missing bash card content:\n%s", out)
+	if !strings.Contains(out, "bash(ls -la)") {
+		t.Errorf("rendered replay missing bash card header:\n%s", out)
+	}
+	if strings.Contains(out, "a.go") || !strings.Contains(out, "... (ctrl+o to expand)") {
+		t.Errorf("replayed success card should hide its output behind the Ctrl+O hint:\n%s", out)
+	}
+	if strings.Contains(out, "not found") {
+		t.Errorf("replayed failed card should hide its output until expanded:\n%s", out)
+	}
+	for _, card := range cards {
+		card.expanded = true
+	}
+	tr.reflow()
+	expanded := stripANSI(tr.renderAll())
+	for _, want := range []string{"a.go", "not found"} {
+		if !strings.Contains(expanded, want) {
+			t.Errorf("expanded replay missing %q:\n%s", want, expanded)
+		}
 	}
 	if strings.Contains(out, "· bash") {
 		t.Errorf("rendered replay still has empty bash system line:\n%s", out)

@@ -13,10 +13,10 @@ import (
 // This file implements the compact tool-call transcript component (US-006, SPEC
 // 3.2, FR-6/7/8). A toolCard renders a single tool invocation as compact
 // transcript rows: a status-colored marker with the tool name and primary
-// argument, followed by the tool's response and - for tools that report a diff
-// (edit, #560) - a colored diff block under the same ⎿ result gutter. Cards are
-// created on toolStartMsg, completed on toolEndMsg, and toggled between a
-// capped and a full output view with Ctrl+O (see model.go). All width math goes
+// argument, followed - when expanded - by the tool's response and, for tools
+// that report a diff (edit, #560), a colored diff block under the same ⎿ result
+// gutter. Collapsed cards hide their output behind a one-line hint; Ctrl+O
+// expands or collapses them together (see model.go). All width math goes
 // through ui.Width / WrapToWidth / TruncateToWidth so CJK and emoji (two
 // columns) never split.
 
@@ -42,8 +42,8 @@ type respNode struct {
 // object); response is the parsed result tree, populated on completion; diff
 // holds a unified diff the tool reported in its result metadata (edit today),
 // rendered as its own colored result block instead of plain response text.
-// expanded flips this tool's response and diff between a capped preview and
-// the full output.
+// expanded reveals the response and diff: collapsed cards hide them behind a
+// one-line hint, expanded cards render every line.
 type toolCard struct {
 	id       string
 	name     string
@@ -61,11 +61,6 @@ type compactOutputRow struct {
 	depth int
 	style lipgloss.Style
 }
-
-// maxToolOutputLines is the maximum number of physical output lines shown for
-// each collapsed tool card, including the ellipsis row when content is
-// truncated.
-const maxToolOutputLines = 10
 
 // maxToolHeaderLines caps the invocation header (name + primary argument) at
 // three physical rows, including the ellipsis row when a multi-line argument
@@ -104,14 +99,19 @@ func (c toolCard) styledIcon(theme Theme) string {
 }
 
 // render draws the card at the given content width as compact transcript rows:
-// a status-colored marker with the tool name and primary argument, then the
-// response tree under a ⎿ result gutter and - when the tool reported a diff
-// (edit) - a colored diff block under the same gutter. When not expanded the
-// response and diff are capped together to maxToolOutputLines with an
-// ellipsis; when expanded every line is shown. Each tool card has its own
-// budget.
+// a status-colored marker with the tool name and primary argument, then, when
+// the card is expanded, the response tree under a ⎿ result gutter and - when
+// the tool reported a diff (edit) - a colored diff block under the same gutter.
+// A collapsed card shows no output: when there is any it appends a single hint
+// row pointing at the Ctrl+O toggle. The header is always rendered.
 func (c toolCard) render(theme Theme, width int) string {
 	lines := c.renderHeader(theme, width)
+	if !c.expanded {
+		if c.hasOutput() {
+			lines = append(lines, collapsedToolHint(theme, width))
+		}
+		return strings.Join(lines, "\n")
+	}
 
 	var output []string
 	if len(c.response) > 0 {
@@ -131,12 +131,38 @@ func (c toolCard) render(theme Theme, width int) string {
 		output = append(output, renderCompactOutput(theme, width, rows)...)
 	}
 
-	if !c.expanded && len(output) > maxToolOutputLines {
-		output = append(output[:maxToolOutputLines-1], toolResultHang+theme.System.Render("..."))
-	}
 	lines = append(lines, output...)
 
 	return strings.Join(lines, "\n")
+}
+
+// hasOutput reports whether the card has any response or diff lines that
+// expanding it would reveal.
+func (c toolCard) hasOutput() bool {
+	return len(c.response) > 0 || c.diff != ""
+}
+
+// collapsedToolHint renders the single dim row a collapsed card shows in place
+// of its hidden response/diff output. It uses the same ⎿ result gutter as the
+// expanded output so the hint reads as part of the card.
+func collapsedToolHint(theme Theme, width int) string {
+	const hint = "(ctrl+o to expand)"
+	prefix := "  " + theme.ToolBody.Render("⎿") + " "
+	if width <= 0 {
+		return prefix + theme.System.Render("... "+hint)
+	}
+	avail := width - ui.Width(toolResultPrefix)
+	if avail < 3 {
+		return theme.System.Render(TruncateToWidth("...", width))
+	}
+	if avail == 3 {
+		return prefix + theme.System.Render("...")
+	}
+	rest := TruncateToWidth(hint, avail-4)
+	if rest == "" {
+		return prefix + theme.System.Render("...")
+	}
+	return prefix + theme.System.Render("... "+rest)
 }
 
 // renderHeader lays out the invocation header (status marker + tool name and

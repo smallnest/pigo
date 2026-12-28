@@ -336,6 +336,11 @@ func (t *transcript) collapseActivities() {
 	for i := range t.blocks {
 		if t.blocks[i].role == roleActivity && t.blocks[i].activity != nil {
 			t.blocks[i].activity.expanded = false
+			for _, card := range t.blocks[i].activity.tools {
+				if card != nil {
+					card.expanded = false
+				}
+			}
 		}
 	}
 }
@@ -383,23 +388,37 @@ func (t *transcript) update(msg tea.Msg) tea.Cmd {
 
 // toggleCollapsibles expands or collapses every collapsible transcript block
 // together. If any block is collapsed, one Ctrl+O reveals all of them; once all
-// are expanded, the next press collapses them again. This keeps earlier activity
-// summaries reachable even when a run produced several tool rounds.
+// are expanded, the next press collapses them again. An activity group's tool
+// cards toggle with it, so expanding the group also reveals each card's full
+// output. This keeps earlier activity summaries reachable even when a run
+// produced several tool rounds.
 func (t *transcript) toggleCollapsibles() bool {
 	expand := false
 	found := false
 	for i := range t.blocks {
 		switch t.blocks[i].role {
 		case roleActivity:
-			if t.blocks[i].activity == nil {
+			if t.blocks[i].activity == nil ||
+				activitySummary(t.blocks[i].activity, t.showThinking, t.showTools) == "" {
 				continue
 			}
 			found = true
 			if !t.blocks[i].activity.expanded {
 				expand = true
 			}
+			if t.showTools && t.blocks[i].activity.expanded {
+				for _, card := range t.blocks[i].activity.tools {
+					if card == nil || !card.hasOutput() {
+						continue
+					}
+					found = true
+					if !card.expanded {
+						expand = true
+					}
+				}
+			}
 		case roleTool:
-			if t.blocks[i].card == nil {
+			if !t.showTools || t.blocks[i].card == nil || !t.blocks[i].card.hasOutput() {
 				continue
 			}
 			found = true
@@ -407,6 +426,9 @@ func (t *transcript) toggleCollapsibles() bool {
 				expand = true
 			}
 		case roleThought:
+			if !t.showThinking {
+				continue
+			}
 			found = true
 			if !t.blocks[i].expanded {
 				expand = true
@@ -421,12 +443,22 @@ func (t *transcript) toggleCollapsibles() bool {
 		case roleActivity:
 			if t.blocks[i].activity != nil {
 				t.blocks[i].activity.expanded = expand
+				if t.showTools {
+					for _, card := range t.blocks[i].activity.tools {
+						if card != nil {
+							card.expanded = expand
+						}
+					}
+				}
 			}
 		case roleTool:
-			if t.blocks[i].card != nil {
+			if t.showTools && t.blocks[i].card != nil {
 				t.blocks[i].card.expanded = expand
 			}
 		case roleThought:
+			if !t.showThinking {
+				continue
+			}
 			t.blocks[i].expanded = expand
 			t.blocks[i].invalidateRender()
 		}
@@ -469,7 +501,13 @@ func (t *transcript) toggleBlock(index int) bool {
 		if t.blocks[index].activity == nil {
 			return false
 		}
-		t.blocks[index].activity.expanded = !t.blocks[index].activity.expanded
+		a := t.blocks[index].activity
+		a.expanded = !a.expanded
+		for _, card := range a.tools {
+			if card != nil {
+				card.expanded = a.expanded
+			}
+		}
 	case roleTool:
 		if t.blocks[index].card == nil {
 			return false
