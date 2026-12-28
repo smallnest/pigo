@@ -11,6 +11,14 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.32] - 2026-12-28
+
+### Changed
+- **Activity groups stay expanded**: `Ctrl+O` now only expands or collapses
+  tool-card output (and standalone thought blocks) within the latest prompt.
+  Collapsed cards keep their command headers and `... (ctrl+o to expand)` hint
+  visible, and activity groups no longer collapse to a summary-only line.
+
 ## [0.5.31] - 2026-12-28
 
 ### Changed
@@ -676,7 +684,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.31...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.32...HEAD
+[0.5.32]: https://github.com/smallnest/pigo/compare/v0.5.31...v0.5.32
 [0.5.31]: https://github.com/smallnest/pigo/compare/v0.5.30...v0.5.31
 [0.5.30]: https://github.com/smallnest/pigo/compare/v0.5.29...v0.5.30
 [0.5.29]: https://github.com/smallnest/pigo/compare/v0.5.28...v0.5.29
