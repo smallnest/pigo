@@ -424,7 +424,7 @@ func (t *transcript) update(msg tea.Msg) tea.Cmd {
 // prompts are left untouched. When the latest prompt has no collapsible blocks
 // (e.g. a slash-command echo), the search falls back to the previous prompt so
 // Ctrl+O is not a dead key. An activity group's tool cards toggle with it, so
-// expanding the group also reveals each card's full output.
+// expanding the group also reveals each card's capped output.
 func (t *transcript) toggleCollapsibles() bool {
 	starts := t.turnStarts()
 	for s := len(starts) - 1; s >= 0; s-- {

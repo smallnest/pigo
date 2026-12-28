@@ -43,7 +43,8 @@ type respNode struct {
 // holds a unified diff the tool reported in its result metadata (edit today),
 // rendered as its own colored result block instead of plain response text.
 // expanded reveals the response and diff: collapsed cards hide them behind a
-// one-line hint, expanded cards render every line.
+// one-line hint, expanded cards render up to maxToolOutputLines physical rows
+// with a trailing ellipsis when truncated.
 type toolCard struct {
 	id       string
 	name     string
@@ -61,6 +62,10 @@ type compactOutputRow struct {
 	depth int
 	style lipgloss.Style
 }
+
+// maxToolOutputLines is the maximum number of physical output rows an expanded
+// card shows, including the ellipsis row when truncated.
+const maxToolOutputLines = 10
 
 // maxToolHeaderLines caps the invocation header (name + primary argument) at
 // three physical rows, including the ellipsis row when a multi-line argument
@@ -102,8 +107,9 @@ func (c toolCard) styledIcon(theme Theme) string {
 // a status-colored marker with the tool name and primary argument, then, when
 // the card is expanded, the response tree under a ⎿ result gutter and - when
 // the tool reported a diff (edit) - a colored diff block under the same gutter.
-// A collapsed card shows no output: when there is any it appends a single hint
-// row pointing at the Ctrl+O toggle. The header is always rendered.
+// Expanded output is capped at maxToolOutputLines physical rows with an
+// ellipsis. A collapsed card shows no output: when there is any it appends a
+// single hint row pointing at the Ctrl+O toggle. The header is always rendered.
 func (c toolCard) render(theme Theme, width int) string {
 	lines := c.renderHeader(theme, width)
 	if !c.expanded {
@@ -131,6 +137,13 @@ func (c toolCard) render(theme Theme, width int) string {
 		output = append(output, renderCompactOutput(theme, width, rows)...)
 	}
 
+	if len(output) > maxToolOutputLines {
+		ellipsis := toolResultHang + theme.System.Render("...")
+		if width > 0 && ui.Width(toolResultHang)+3 > width {
+			ellipsis = theme.System.Render(TruncateToWidth("...", width))
+		}
+		output = append(output[:maxToolOutputLines-1], ellipsis)
+	}
 	lines = append(lines, output...)
 
 	return strings.Join(lines, "\n")

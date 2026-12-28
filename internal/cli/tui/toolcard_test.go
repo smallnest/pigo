@@ -139,7 +139,7 @@ func TestToolCardRender(t *testing.T) {
 
 // TestToolCardCollapsedHidesOutputUntilExpanded verifies a collapsed card shows
 // only its header and a one-line Ctrl+O hint, while an expanded card reveals
-// every output line.
+// up to maxToolOutputLines rows with an ellipsis when truncated.
 func TestToolCardCollapsedHidesOutputUntilExpanded(t *testing.T) {
 	theme := DefaultTheme()
 	var b strings.Builder
@@ -170,12 +170,17 @@ func TestToolCardCollapsedHidesOutputUntilExpanded(t *testing.T) {
 	if strings.Contains(expanded, "ctrl+o") {
 		t.Errorf("expanded card should not show the Ctrl+O hint\n%s", expanded)
 	}
-	lastLine := "resp-line-m"
-	if !strings.Contains(expanded, lastLine) {
-		t.Errorf("expanded card should show %q\n%s", lastLine, expanded)
+	if !strings.Contains(expanded, "resp-line-i") {
+		t.Errorf("expanded card should show output up to the cap\n%s", expanded)
 	}
-	if got := strings.Count(expanded, "resp-line-"); got != 13 {
-		t.Errorf("expanded card shows %d output lines, want 13\n%s", got, expanded)
+	if strings.Contains(expanded, "resp-line-j") {
+		t.Errorf("expanded card should hide output past the cap\n%s", expanded)
+	}
+	if got := strings.Count(expanded, "resp-line-"); got != maxToolOutputLines-1 {
+		t.Errorf("expanded card shows %d output lines, want %d\n%s", got, maxToolOutputLines-1, expanded)
+	}
+	if !strings.HasSuffix(expanded, "    ...") {
+		t.Errorf("expanded card should end with an ellipsis when truncated\n%s", expanded)
 	}
 }
 
@@ -207,7 +212,8 @@ func TestToolCardWrappedOutputHang(t *testing.T) {
 }
 
 // TestToolCardCollapsedHidesWrappedOutput verifies a collapsed card hides even
-// output that would wrap, while an expanded card renders every wrapped row.
+// output that would wrap, while an expanded card renders wrapped rows up to
+// the cap.
 func TestToolCardCollapsedHidesWrappedOutput(t *testing.T) {
 	theme := DefaultTheme()
 	card := toolCard{
@@ -235,6 +241,13 @@ func TestToolCardCollapsedHidesWrappedOutput(t *testing.T) {
 	}
 	if strings.Contains(expanded, "ctrl+o") {
 		t.Errorf("expanded card should not show the Ctrl+O hint\n%s", expanded)
+	}
+	expandedLines := strings.Split(expanded, "\n")
+	if len(expandedLines) != maxToolOutputLines+1 {
+		t.Fatalf("expanded card has %d lines, want %d including header\n%s", len(expandedLines), maxToolOutputLines+1, expanded)
+	}
+	if expandedLines[len(expandedLines)-1] != "    ..." {
+		t.Errorf("expanded card last line = %q, want %q", expandedLines[len(expandedLines)-1], "    ...")
 	}
 }
 
@@ -326,7 +339,8 @@ func TestToolCardDiffSection(t *testing.T) {
 }
 
 // TestToolCardDiffCollapseExpand verifies the response and diff stay hidden
-// behind the Ctrl+O hint when collapsed, then fully render once expanded.
+// behind the Ctrl+O hint when collapsed, then render up to maxToolOutputLines
+// rows with an ellipsis once expanded.
 func TestToolCardDiffCollapseExpand(t *testing.T) {
 	theme := DefaultTheme()
 	var b strings.Builder
@@ -361,8 +375,13 @@ func TestToolCardDiffCollapseExpand(t *testing.T) {
 	if !strings.Contains(expanded, "  ⎿ --- a/f.txt") {
 		t.Errorf("expanded card should render the diff under the ⎿ gutter\n%s", expanded)
 	}
-	if got := strings.Count(expanded, "+line"); got != 13 {
-		t.Errorf("expanded card shows %d additions, want 13\n%s", got, expanded)
+	// The response summary and two diff headers take three rows; the cap leaves
+	// seven rows, the last of which is the ellipsis, so six additions show.
+	if got := strings.Count(expanded, "+line"); got != maxToolOutputLines-4 {
+		t.Errorf("expanded card shows %d additions, want %d\n%s", got, maxToolOutputLines-4, expanded)
+	}
+	if !strings.HasSuffix(expanded, "    ...") {
+		t.Errorf("expanded card should end with an ellipsis when truncated\n%s", expanded)
 	}
 	if strings.Contains(expanded, "ctrl+o") {
 		t.Errorf("expanded card should not show the Ctrl+O hint\n%s", expanded)

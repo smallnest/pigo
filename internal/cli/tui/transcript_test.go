@@ -382,7 +382,7 @@ func TestTranscriptFinalizeTurnWithTextCollapsesAllActivities(t *testing.T) {
 
 // TestTranscriptToolOutputsCollapseUntilExpanded verifies tool cards keep their
 // output hidden behind a one-line Ctrl+O hint inside an expanded activity and
-// reveal every line once toggleCollapsibles expands the transcript.
+// reveal their capped output once toggleCollapsibles expands the transcript.
 func TestTranscriptToolOutputsCollapseUntilExpanded(t *testing.T) {
 	tr := newTranscript(DefaultTheme())
 	tr.setSize(120, 80)
@@ -419,12 +419,19 @@ func TestTranscriptToolOutputsCollapseUntilExpanded(t *testing.T) {
 	}
 	expanded := stripANSI(tr.renderAll())
 	for _, prefix := range []string{"one", "two"} {
-		for i := 0; i < 13; i++ {
+		for i := 0; i < maxToolOutputLines-1; i++ {
 			want := fmt.Sprintf("%s-line-%02d", prefix, i)
 			if !strings.Contains(expanded, want) {
 				t.Errorf("expanded transcript missing %q:\n%s", want, expanded)
 			}
 		}
+		hidden := fmt.Sprintf("%s-line-%02d", prefix, maxToolOutputLines-1)
+		if strings.Contains(expanded, hidden) {
+			t.Errorf("expanded transcript should hide %q past the cap:\n%s", hidden, expanded)
+		}
+	}
+	if got := strings.Count(expanded, "\n    ..."); got != 2 {
+		t.Errorf("each expanded tool should have its own ellipsis row, got %d:\n%s", got, expanded)
 	}
 	if strings.Contains(expanded, "ctrl+o to expand") {
 		t.Errorf("expanded transcript should not show the collapsed hint:\n%s", expanded)
