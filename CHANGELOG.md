@@ -11,6 +11,8 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.41] - 2026-12-31
+
 ### Added
 - **pigo identifies itself to providers with a `pigo/<version>` User-Agent**:
   every request pigo makes to a model endpoint — Chat Completions, Anthropic
@@ -884,7 +886,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.40...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.41...HEAD
+[0.5.41]: https://github.com/smallnest/pigo/compare/v0.5.40...v0.5.41
 [0.5.40]: https://github.com/smallnest/pigo/compare/v0.5.39...v0.5.40
 [0.5.39]: https://github.com/smallnest/pigo/compare/v0.5.38...v0.5.39
 [0.5.38]: https://github.com/smallnest/pigo/compare/v0.5.37...v0.5.38
