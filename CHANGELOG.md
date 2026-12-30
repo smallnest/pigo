@@ -11,6 +11,26 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.40] - 2026-12-31
+
+### Added
+- **`tool_profile` is now editable from `/config`**: the Config tab leads with a
+  `Tool profile` row whose value is picked from `full`, `coding`, `minimal`, and
+  `bash-only` — Enter expands the option list, ↑/↓ move the highlight, and Enter
+  persists the preset to `config.toml` (taking effect on the next launch, like
+  the other boundary settings). `/config tool_profile [<preset>]` sets it
+  directly or advances to the next preset, `/config list` reports it, and an
+  unknown preset is rejected without touching the file.
+
+### Fixed
+- **Startup banner no longer prints twice on terminals that answer the OSC 11
+  background probe**: the banner is now held in the live inline region until the
+  reply (or a 500ms safety valve) lands, so a dark→light theme flip repaints it
+  in place instead of clearing the frame and replaying it — an inline-mode
+  `ClearScreen` never erases scrollback, so the replay used to leave two banners
+  on screen. Reproduced in a pty with an injected `OSC 11` reply: 2 scrollback
+  prints before, 1 after.
+
 ## [0.5.39] - 2026-12-30
 
 ### Changed
@@ -854,7 +874,10 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.37...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.40...HEAD
+[0.5.40]: https://github.com/smallnest/pigo/compare/v0.5.39...v0.5.40
+[0.5.39]: https://github.com/smallnest/pigo/compare/v0.5.38...v0.5.39
+[0.5.38]: https://github.com/smallnest/pigo/compare/v0.5.37...v0.5.38
 [0.5.37]: https://github.com/smallnest/pigo/compare/v0.5.36...v0.5.37
 [0.5.36]: https://github.com/smallnest/pigo/compare/v0.5.35...v0.5.36
 [0.5.32]: https://github.com/smallnest/pigo/compare/v0.5.31...v0.5.32
