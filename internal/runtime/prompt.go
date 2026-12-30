@@ -82,8 +82,23 @@ const coreBaseInstruction = "You are pigo, a helpful coding agent. " +
 // DefaultBaseInstruction is the leading system-prompt text used when
 // PromptConfig.BaseInstruction is empty.
 const DefaultBaseInstruction = coreBaseInstruction + "\n\n" +
+	parallelToolsGuide + "\n\n" +
 	taskGuide + "\n\n" +
 	swarmGuide
+
+// parallelToolsGuide tells the model to batch tool calls that do not depend on
+// one another into a single assistant message. A batch is dispatched as one
+// unit — a tool that declares sequential execution (bash) still runs in order
+// inside the batch, other tools may run concurrently — so batching saves model
+// round trips without changing semantics, provided the calls do not need each
+// other's output. It complements the explicit parallel_tool_calls request field
+// by stating the preference in the prompt as well, which is what actually
+// changes model behavior on gateways that ignore the field.
+const parallelToolsGuide = "Batch independent tool calls: when you need several facts and none " +
+	"depends on another call's result, request them together — emit multiple tool calls in one " +
+	"assistant message, or chain shell commands with && inside one bash call — instead of one call " +
+	"per turn. A batch costs one round trip; bash calls inside a batch still run in order. Never " +
+	"batch a call whose arguments depend on an earlier call's output."
 
 // taskGuide instructs the model on how to use the generic `task` tool (US-008,
 // #458). The task tool dispatches an independent sub-agent that runs its own
@@ -186,6 +201,11 @@ func defaultBaseForTools(enabled []string) string {
 		set[strings.ToLower(strings.TrimSpace(n))] = struct{}{}
 	}
 	parts := []string{coreBaseInstruction}
+	if len(set) > 0 {
+		// Any tool at all can be batched, so the guidance travels with the tool
+		// set rather than with a specific tool name.
+		parts = append(parts, parallelToolsGuide)
+	}
 	if _, ok := set["task"]; ok {
 		parts = append(parts, taskGuide)
 	}

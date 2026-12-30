@@ -86,3 +86,24 @@ func TestAnthropicRecapCapStaysAtLimitWithThinkingOff(t *testing.T) {
 		t.Fatalf("thinking will lift the cap and must stay off: %v", body)
 	}
 }
+
+func TestReasoningModel(t *testing.T) {
+	tests := []struct {
+		model string
+		want  bool
+	}{
+		{model: "o1", want: true},
+		{model: "o3-mini", want: true},
+		{model: "openai/o4-mini", want: true},
+		{model: "gpt-5", want: true},
+		{model: "azure/gpt-5-mini", want: true},
+		{model: "deepseek-chat", want: false},
+		{model: "claude-sonnet-4-6", want: false},
+		{model: "gpt-4o", want: false},
+	}
+	for _, tt := range tests {
+		if got := ReasoningModel(tt.model); got != tt.want {
+			t.Errorf("ReasoningModel(%q) = %v, want %v", tt.model, got, tt.want)
+		}
+	}
+}

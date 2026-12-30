@@ -44,6 +44,64 @@ func TestBuildSystemPromptBaseAndEnv(t *testing.T) {
 	}
 }
 
+// TestBuildSystemPromptAdvertisesParallelToolCalls verifies the default prompt
+// asks the model to batch independent tool calls instead of spending one model
+// round trip per call, and states the dependency caveat so it does not batch a
+// call whose arguments need an earlier result.
+func TestBuildSystemPromptAdvertisesParallelToolCalls(t *testing.T) {
+	got, err := BuildSystemPrompt(PromptConfig{
+		WorkingDir: "/work/proj",
+		Now:        fixedTime,
+		ReadFile:   func(string) ([]byte, error) { return nil, os.ErrNotExist },
+	})
+	if err != nil {
+		t.Fatalf("BuildSystemPrompt: %v", err)
+	}
+	if !strings.Contains(got, parallelToolsGuide) {
+		t.Fatalf("default prompt must carry the parallel tool call guidance, got:\n%s", got)
+	}
+	lower := strings.ToLower(got)
+	for _, want := range []string{"multiple tool calls in one", "&&", "depend"} {
+		if !strings.Contains(lower, want) {
+			t.Errorf("parallel tool call guidance missing %q:\n%s", want, got)
+		}
+	}
+	if !strings.Contains(DefaultBaseInstruction, parallelToolsGuide) {
+		t.Error("DefaultBaseInstruction must include parallelToolsGuide")
+	}
+}
+
+// TestBuildSystemPromptPrunesParallelToolCallsGuide verifies the batching
+// guidance follows the tool set: with no tools enabled it is pruned, and with
+// any tool enabled it is present.
+func TestBuildSystemPromptPrunesParallelToolCallsGuide(t *testing.T) {
+	noTools, err := BuildSystemPrompt(PromptConfig{
+		WorkingDir:   "/w",
+		Now:          fixedTime,
+		ReadFile:     func(string) ([]byte, error) { return nil, os.ErrNotExist },
+		EnabledTools: []string{},
+	})
+	if err != nil {
+		t.Fatalf("BuildSystemPrompt: %v", err)
+	}
+	if strings.Contains(noTools, parallelToolsGuide) {
+		t.Errorf("empty EnabledTools must omit the parallel tool call guidance:\n%s", noTools)
+	}
+
+	bashOnly, err := BuildSystemPrompt(PromptConfig{
+		WorkingDir:   "/w",
+		Now:          fixedTime,
+		ReadFile:     func(string) ([]byte, error) { return nil, os.ErrNotExist },
+		EnabledTools: []string{"bash"},
+	})
+	if err != nil {
+		t.Fatalf("BuildSystemPrompt: %v", err)
+	}
+	if !strings.Contains(bashOnly, parallelToolsGuide) {
+		t.Errorf("any enabled tool should keep the parallel tool call guidance:\n%s", bashOnly)
+	}
+}
+
 // TestBuildSystemPromptAdvertisesTaskFanout verifies the base instruction tells
 // the model about the generic task tool: that it dispatches an independent
 // sub-agent (delegation) and that multiple task calls in one message run in

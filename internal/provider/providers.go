@@ -116,6 +116,11 @@ type openAIRequestBody struct {
 	MaxTokens       int                 `json:"max_tokens,omitempty"`
 	MaxCompletion   int                 `json:"max_completion_tokens,omitempty"`
 	Tools           []openAITool        `json:"tools,omitempty"`
+	// ParallelToolCalls asks the model to emit independent tool calls together
+	// in one assistant message instead of one call per turn. It is only sent
+	// when tools are present (OpenAI rejects the field otherwise) and only for
+	// models known to accept it; see SupportsParallelToolCalls.
+	ParallelToolCalls bool `json:"parallel_tool_calls,omitempty"`
 	// PromptCacheKey routes requests that share a conversation prefix to the
 	// same backend cache node (OpenAI prompt caching); the loop passes the
 	// session ID, so it stays identical across turns.
@@ -187,6 +192,13 @@ func encodeOpenAIRequest(req CompletionRequest) ([]byte, error) {
 	}
 	if tools := encodeOpenAITools(req.Context.Tools); len(tools) > 0 {
 		body.Tools = tools
+		// Relying on the provider default is not enough: several
+		// OpenAI-compatible gateways default parallel tool calls off, so the
+		// model is nudged into one call per turn. Ask explicitly where the wire
+		// accepts the field.
+		if SupportsParallelToolCalls(req.Model) {
+			body.ParallelToolCalls = true
+		}
 	}
 	body.PromptCacheKey = promptCacheKeyFor(req)
 	return json.Marshal(body)
@@ -196,17 +208,53 @@ func encodeOpenAIRequest(req CompletionRequest) ([]byte, error) {
 // models reject the legacy max_tokens field and expect max_completion_tokens;
 // other models and most OpenAI-compatible gateways expect max_tokens.
 func openAIMaxTokensField(model string) string {
+	if ReasoningModel(model) {
+		return "max_completion_tokens"
+	}
+	return "max_tokens"
+}
+
+// ReasoningModel reports whether model is a reasoning-first model (o-series,
+// gpt-5) whose output budget also covers a hidden reasoning channel — the
+// OpenAI wire therefore uses max_completion_tokens, and a low cap can be spent
+// entirely on reasoning before any visible text is emitted. The provider prefix
+// (e.g. "openai/gpt-5", "azure/o3-mini") is ignored.
+func ReasoningModel(model string) bool {
+	id := modelBaseID(model)
+	for _, prefix := range []string{"o1", "o3", "o4", "gpt-5"} {
+		if strings.HasPrefix(id, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// SupportsParallelToolCalls reports whether model's vendor accepts the OpenAI
+// `parallel_tool_calls` request field, letting pigo ask for parallel tool calls
+// explicitly instead of hoping the gateway default is on. Only OpenAI's own
+// tool-capable families are listed: an unrecognized (often OpenAI-compatible)
+// gateway may reject the field outright, so anything else keeps relying on the
+// provider default. The provider prefix (e.g. "openai/gpt-4o",
+// "azure/o3-mini") is ignored.
+func SupportsParallelToolCalls(model string) bool {
+	id := modelBaseID(model)
+	for _, prefix := range []string{"gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "chatgpt-4o", "o3", "o4"} {
+		if strings.HasPrefix(id, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// modelBaseID strips a leading provider/vendor prefix ("openai/gpt-5" →
+// "gpt-5") and lowercases the result, so model-family checks work the same for
+// first-party ids and gateway-style ones.
+func modelBaseID(model string) string {
 	id := model
 	if i := strings.LastIndex(id, "/"); i >= 0 {
 		id = id[i+1:]
 	}
-	id = strings.ToLower(id)
-	for _, prefix := range []string{"o1", "o3", "o4", "gpt-5"} {
-		if strings.HasPrefix(id, prefix) {
-			return "max_completion_tokens"
-		}
-	}
-	return "max_tokens"
+	return strings.ToLower(id)
 }
 
 // openAIReasoningEffort maps the unified ThinkingLevel onto the OpenAI
