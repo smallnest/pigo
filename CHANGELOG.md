@@ -11,6 +11,26 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.35] - 2026-12-30
+
+### Added
+- **Automatic session recaps are configurable and fire sooner**: `[recap] idle_seconds`
+  (default 60) sets how long the terminal must stay unfocused before pigo requests
+  a background recap, replacing the hardcoded three-minute delay. Automatic recaps
+  now also need only one completed turn instead of three, so returning to a fresh
+  session produces a recap as well.
+
+### Fixed
+- **`/compact` now works in the TUI**: the status bar hinted `→ /compact` once the
+  context passed 90%, but the TUI never intercepted the command — it fell through to
+  the shared registry's placeholder builtin, whose action is a no-op, so typing it
+  did nothing at all. `/compact` is now intercepted like `/rebuild`: the
+  summarization runs off the tea loop under the pinned "Compacting conversation…"
+  spinner, replaces the context with the summary plus the retained tail, reports the
+  before/after token counts, and flags the session so `persist()` re-saves the
+  flattened context linearly (resetting the branch cursor). A failure is reported and
+  leaves the context unchanged, matching the REPL's `runManualCompact`.
+
 ## [0.5.34] - 2026-12-28
 
 ### Fixed
