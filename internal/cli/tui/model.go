@@ -817,6 +817,31 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case dreamDoneMsg:
 		return m.handleDreamDone(msg)
 
+	case compactDoneMsg:
+		// A manual /compact finished: clear the pinned "Compacting conversation…"
+		// spinner (no run is pumping, so stop it and drop out of the running
+		// state) and report the outcome. compact() already applied the compacted
+		// messages and set session.compacted on success.
+		m.spinner.unpin()
+		m.spinner.stop()
+		m.spinner.setSteers(0)
+		if m.session != nil && m.session.steer != nil {
+			m.session.steer.Clear()
+		}
+		m.running = false
+		var status, autoRecap tea.Cmd
+		if msg.err != nil {
+			m.transcript.addSystem("compaction failed: " + msg.err.Error() + " (context left unchanged)")
+			status = m.statusCmd(programstatus.Root(programstatus.StateError, msg.err.Error()))
+		} else {
+			m.recap.conversationRev++
+			m.transcript.addSystem(msg.summary)
+			status = m.statusCmd(programstatus.Root(programstatus.StateDone, "Conversation compacted"))
+			autoRecap = m.scheduleAutoRecap()
+		}
+		m.relayout()
+		return m, tea.Batch(status, autoRecap)
+
 	case rebuildDoneMsg:
 		// A manual /rebuild finished: clear the pinned "Preparing conversation
 		// context…" spinner (no run is pumping, so stop it and drop out of the
@@ -1357,6 +1382,27 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	// persisting the session.
 	if line == "/recap" {
 		return m.runRecapCommand()
+	}
+	// /compact is intercepted before registry resolution (like /rebuild): it runs
+	// the summarization stream and replaces the message list in place — work a
+	// slash Action closure cannot do. It reuses the compacting indicator: the
+	// spinner is pinned to "Compacting conversation…" while the summarization
+	// runs off the tea loop, and compactDoneMsg clears it and reports the result.
+	if line == "/compact" {
+		m.transcript.addUser(line)
+		m.input.Clear()
+		m.menu.close()
+		m.invalidateRecap()
+		if m.session == nil {
+			m.transcript.addSystem("(compact unavailable: no active session)")
+			m.relayout()
+			return m, nil
+		}
+		m.spinner.begin(time.Now(), m.thinkingLabel())
+		m.spinner.pin("Compacting conversation")
+		m.running = true
+		m.relayout()
+		return m, tea.Batch(m.session.compactCmd(), m.tickSpinner(), m.workingStatus("Compacting conversation"))
 	}
 	// /rebuild is intercepted before registry resolution (like /exit): it
 	// reconstructs the shared context from a persisted checkpoint (or falls back

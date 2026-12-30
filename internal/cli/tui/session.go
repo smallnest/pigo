@@ -573,6 +573,59 @@ func (s *runSession) wireSteering(cfg *runtime.RunConfig, ch chan tea.Msg) {
 	}
 }
 
+// compactDoneMsg reports the outcome of a manual /compact to the model: summary
+// is the status line to show in the transcript, err is set when the compaction
+// failed (the context is then left unchanged).
+type compactDoneMsg struct {
+	summary string
+	err     error
+}
+
+// compactCmd runs a manual /compact off the tea loop (summarization is an LLM
+// call, so it must not block the UI goroutine) and yields a compactDoneMsg the
+// model folds into the transcript. It mirrors the REPL's runManualCompact.
+func (s *runSession) compactCmd() tea.Cmd {
+	return func() tea.Msg {
+		summary, err := s.compact()
+		return compactDoneMsg{summary: summary, err: err}
+	}
+}
+
+// compact summarizes the live context on an explicit /compact request: it runs
+// the summarization stream, replaces the context with the summary + retained
+// tail, and reports the before/after token counts. A failure is non-fatal — the
+// original context is kept unchanged. Like rebuild, it flags compacted so
+// persist() re-saves the flattened context linearly and resets the branch
+// cursor. It mirrors the REPL's runManualCompact.
+func (s *runSession) compact() (string, error) {
+	msgs := s.agentCtx.Messages
+	before := compaction.EstimateContextTokens(msgs).Tokens
+	live := *s.live
+	stream := provider.StreamFnFromProvider(live.Provider)
+	model := provider.Model{Provider: live.ProviderName, ID: live.Model, ContextWindow: live.ContextWindow}
+	// Resolve the API key like a normal turn so summarization authenticates
+	// against auth-requiring providers.
+	scfg := provider.StreamConfig{}
+	if s.creds != nil {
+		scfg.APIKey = s.creds.GetAPIKey(context.Background(), live.ProviderName)
+	}
+	res, err := compaction.Compact(context.Background(), stream, model, msgs,
+		compaction.DefaultCompactionSettings, -1, nil, "", scfg)
+	if err != nil {
+		return "", err
+	}
+	if res == nil {
+		return fmt.Sprintf("nothing to compact (%d tokens, %d messages)", before, len(msgs)), nil
+	}
+	rebuilt := res.RebuildContext(msgs, time.Now().UnixMilli())
+	s.agentCtx.Messages = rebuilt
+	s.compacted = true
+	after := compaction.EstimateContextTokens(rebuilt).Tokens
+	summarized := len(msgs) - (len(rebuilt) - 1)
+	return fmt.Sprintf("compacted: %d → %d tokens, summarized %d messages, kept %d",
+		before, after, summarized, len(rebuilt)-1), nil
+}
+
 // rebuildDoneMsg reports the outcome of a manual /rebuild to the model: summary
 // is the status line to show in the transcript, err is set when the rebuild
 // failed (the context is then left unchanged).
