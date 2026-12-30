@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/smallnest/pigo/internal/cli/config"
+	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/cli/ui"
 )
 
@@ -111,6 +112,66 @@ var boolConfigSettings = []boolSetting{
 	},
 }
 
+// configChoiceSetting describes one enumerated (string) config.toml setting:
+// /config renders it as a row whose value comes from a fixed option list, and
+// picking an option persists the canonical name.
+type configChoiceSetting struct {
+	Key         string
+	Label       string
+	Description string
+	Options     []string
+	Get         func(config.FileConfig) string
+}
+
+// lookupChoiceSetting resolves an enumerated setting by key (case-insensitive).
+func lookupChoiceSetting(key string) (configChoiceSetting, bool) {
+	key = strings.TrimSpace(key)
+	for _, s := range choiceConfigSettings {
+		if strings.EqualFold(s.Key, key) {
+			return s, true
+		}
+	}
+	return configChoiceSetting{}, false
+}
+
+// effectiveOption is the value a choice setting currently shows: the persisted
+// name, or its first option when the key is absent.
+func (s configChoiceSetting) effectiveOption(cfg config.FileConfig) string {
+	v := strings.TrimSpace(s.Get(cfg))
+	if v == "" && len(s.Options) > 0 {
+		return s.Options[0]
+	}
+	return v
+}
+
+var choiceConfigSettings = []configChoiceSetting{
+	{
+		Key:         "tool_profile",
+		Label:       "Tool profile",
+		Description: "Built-in tool preset: full, coding, minimal or bash-only (next launch)",
+		Options:     run.ValidToolProfiles(),
+		Get:         func(c config.FileConfig) string { return c.ToolProfile },
+	},
+}
+
+func optionIndex(options []string, value string) int {
+	for i, opt := range options {
+		if strings.EqualFold(opt, value) {
+			return i
+		}
+	}
+	return 0
+}
+
+func matchOption(options []string, value string) (string, bool) {
+	for _, opt := range options {
+		if strings.EqualFold(opt, strings.TrimSpace(value)) {
+			return opt, true
+		}
+	}
+	return "", false
+}
+
 func lookupBoolSetting(key string) (boolSetting, bool) {
 	key = strings.TrimSpace(key)
 	for _, s := range boolConfigSettings {
@@ -128,9 +189,47 @@ func (m Model) userConfigPath() string {
 	return defaultConfigPath()
 }
 
+// configPickerEntry is one row of the Config tab: either a boolean switch
+// (value) or an enumerated setting whose options are picked from a list (text).
 type configPickerEntry struct {
-	setting boolSetting
-	value   bool
+	setting  boolSetting
+	choice   configChoiceSetting
+	isChoice bool
+	value    bool
+	text     string
+}
+
+// key is the config.toml key the row edits.
+func (e configPickerEntry) key() string {
+	if e.isChoice {
+		return e.choice.Key
+	}
+	return e.setting.Key
+}
+
+// label is the human-facing row title.
+func (e configPickerEntry) label() string {
+	if e.isChoice {
+		return e.choice.Label
+	}
+	return e.setting.Label
+}
+
+// description is the one-line explanation searched by the filter.
+func (e configPickerEntry) description() string {
+	if e.isChoice {
+		return e.choice.Description
+	}
+	return e.setting.Description
+}
+
+// choiceValue is the option currently shown for an enumerated row.
+func (e configPickerEntry) choiceValue() string {
+	v := strings.TrimSpace(e.text)
+	if v == "" && len(e.choice.Options) > 0 {
+		return e.choice.Options[0]
+	}
+	return v
 }
 
 const (
@@ -152,6 +251,11 @@ type configPicker struct {
 	query     string
 	searching bool
 	notice    string
+	hint      string
+	// optionOpen expands the option list of the selected enumerated row so an
+	// option can be picked with ↑/↓ + enter instead of typed.
+	optionOpen bool
+	optionSel  int
 }
 
 func newConfigPicker(path string) configPicker {
@@ -159,6 +263,9 @@ func newConfigPicker(path string) configPicker {
 	cfg, err := config.LoadFileConfig(path)
 	if err != nil {
 		p.notice = "read config: " + err.Error()
+	}
+	for _, s := range choiceConfigSettings {
+		p.entries = append(p.entries, configPickerEntry{choice: s, isChoice: true, text: strings.TrimSpace(s.Get(cfg))})
 	}
 	for _, s := range boolConfigSettings {
 		p.entries = append(p.entries, configPickerEntry{setting: s, value: s.Get(cfg)})
@@ -171,9 +278,9 @@ func (p configPicker) filteredIndices() []int {
 	out := make([]int, 0, len(p.entries))
 	for i, e := range p.entries {
 		if q == "" ||
-			strings.Contains(strings.ToLower(e.setting.Label), q) ||
-			strings.Contains(strings.ToLower(e.setting.Key), q) ||
-			strings.Contains(strings.ToLower(e.setting.Description), q) {
+			strings.Contains(strings.ToLower(e.label()), q) ||
+			strings.Contains(strings.ToLower(e.key()), q) ||
+			strings.Contains(strings.ToLower(e.description()), q) {
 			out = append(out, i)
 		}
 	}
@@ -198,6 +305,19 @@ func (m Model) handleConfigPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	key := msg.String()
+	if m.configPicker.optionOpen {
+		switch key {
+		case "up":
+			m.moveConfigOption(-1)
+		case "down":
+			m.moveConfigOption(1)
+		case "enter", "space", " ":
+			m.confirmConfigOption()
+		case "esc", "ctrl+c":
+			m.configPicker.optionOpen = false
+		}
+		return m, nil
+	}
 	if m.configPicker.searching {
 		switch key {
 		case "esc":
@@ -239,6 +359,7 @@ func (m Model) handleConfigPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case "/":
 		m.configPicker.tab = configTabConfig
+		m.configPicker.optionOpen = false
 		m.configPicker.searching = true
 	case "esc", "ctrl+c":
 		if m.configPicker.query != "" {
@@ -261,6 +382,7 @@ func (m *Model) switchConfigTab(delta int) {
 	}
 	m.configPicker.tab = (m.configPicker.tab + delta + n) % n
 	m.configPicker.searching = false
+	m.configPicker.optionOpen = false
 }
 
 func (m *Model) moveConfigPicker(delta int) {
@@ -279,23 +401,29 @@ func (m *Model) moveConfigPicker(delta int) {
 	m.configPicker.selected = idxs[pos]
 }
 
-func (m *Model) toggleConfigPicker() {
-	idxs := m.configPicker.filteredIndices()
-	if len(idxs) == 0 {
-		return
-	}
-	found := false
-	for _, idx := range idxs {
+// selectedConfigEntry returns the highlighted row, or nil when the highlight is
+// not on a currently visible row (e.g. filtered out).
+func (m *Model) selectedConfigEntry() *configPickerEntry {
+	for _, idx := range m.configPicker.filteredIndices() {
 		if idx == m.configPicker.selected {
-			found = true
-			break
+			return &m.configPicker.entries[idx]
 		}
 	}
-	if !found {
+	return nil
+}
+
+// toggleConfigPicker flips a boolean row, or expands the option list of an
+// enumerated row so one of its options can be picked.
+func (m *Model) toggleConfigPicker() {
+	entry := m.selectedConfigEntry()
+	if entry == nil {
 		return
 	}
-	idx := m.configPicker.selected
-	entry := &m.configPicker.entries[idx]
+	if entry.isChoice {
+		m.configPicker.optionOpen = true
+		m.configPicker.optionSel = optionIndex(entry.choice.Options, entry.choiceValue())
+		return
+	}
 	next := !entry.value
 	if err := config.UpdateBool(m.configPicker.path, entry.setting.Key, next); err != nil {
 		m.configPicker.notice = fmt.Sprintf("save %s: %v", entry.setting.Key, err)
@@ -303,7 +431,40 @@ func (m *Model) toggleConfigPicker() {
 	}
 	entry.value = next
 	m.configPicker.notice = ""
+	m.configPicker.hint = ""
 	m.applyBoolSettingLive(entry.setting.Key, next)
+}
+
+// moveConfigOption moves the highlight inside the expanded option list.
+func (m *Model) moveConfigOption(delta int) {
+	entry := m.selectedConfigEntry()
+	if entry == nil || !entry.isChoice || len(entry.choice.Options) == 0 {
+		return
+	}
+	n := len(entry.choice.Options)
+	m.configPicker.optionSel = (m.configPicker.optionSel + delta + n) % n
+}
+
+// confirmConfigOption persists the highlighted option and collapses the list.
+func (m *Model) confirmConfigOption() {
+	p := &m.configPicker
+	entry := m.selectedConfigEntry()
+	if entry == nil || !entry.isChoice || len(entry.choice.Options) == 0 {
+		p.optionOpen = false
+		return
+	}
+	if p.optionSel < 0 || p.optionSel >= len(entry.choice.Options) {
+		p.optionSel = 0
+	}
+	opt := entry.choice.Options[p.optionSel]
+	if err := config.UpdateString(p.path, entry.choice.Key, opt); err != nil {
+		p.notice = fmt.Sprintf("save %s: %v", entry.choice.Key, err)
+		return
+	}
+	entry.text = opt
+	p.optionOpen = false
+	p.notice = ""
+	p.hint = fmt.Sprintf("%s = %s saved — applies to the next launch", entry.choice.Key, opt)
 }
 
 func (m *Model) applyBoolSettingLive(key string, value bool) {
@@ -440,11 +601,14 @@ func (m Model) configPickerView(width, height int) []string {
 		}
 		lines = append(lines, m.configInfoLines(width, rows)...)
 	}
+	if p.hint != "" {
+		lines = append(lines, "", base+subtitle.Render(p.hint))
+	}
 	if p.notice != "" {
 		lines = append(lines, "", base+theme.Warn.Render(p.notice))
 	}
 
-	footer := base + subtitle.Render("←/→ tabs · ↑/↓ to navigate · space to toggle · / to search · esc to close")
+	footer := base + subtitle.Render("←/→ tabs · ↑/↓ to navigate · space to toggle/pick · / to search · esc to close")
 	if height > 0 {
 		maxContent := height - 2
 		if maxContent < 0 {
@@ -515,6 +679,9 @@ func (m Model) configBoolLines(width, height int) []string {
 		return []string{base + "  " + subtitle.Render("No settings match")}
 	}
 	budget := height - 8
+	if p.optionOpen {
+		budget -= len(choiceConfigSettings) + 3
+	}
 	if budget < 1 {
 		budget = 1
 	}
@@ -549,7 +716,7 @@ func (m Model) configBoolLines(width, height int) []string {
 			cursor = accent.Render("❯ ")
 			labelStyle = accent
 		}
-		labelText := entry.setting.Label
+		labelText := entry.label()
 		maxLabel := valueCol - 5
 		if maxLabel < 1 {
 			maxLabel = 1
@@ -562,7 +729,26 @@ func (m Model) configBoolLines(width, height int) []string {
 		if pad < 1 {
 			pad = 1
 		}
-		lines = append(lines, base+cursor+labelStyle.Render(labelText)+strings.Repeat(" ", pad)+subtitle.Render(onOff(entry.value)))
+		valueText := onOff(entry.value)
+		if entry.isChoice {
+			valueText = entry.choiceValue()
+		}
+		lines = append(lines, base+cursor+labelStyle.Render(labelText)+strings.Repeat(" ", pad)+subtitle.Render(valueText))
+		if entry.isChoice && idx == p.selected && p.optionOpen {
+			for oi, opt := range entry.choice.Options {
+				ocursor := "  "
+				ostyle := subtitle
+				if oi == p.optionSel {
+					ocursor = accent.Render("❯ ")
+					ostyle = accent
+				}
+				mark := "  "
+				if strings.EqualFold(opt, entry.choiceValue()) {
+					mark = "• "
+				}
+				lines = append(lines, base+"    "+ocursor+subtitle.Render(mark)+ostyle.Render(opt))
+			}
+		}
 	}
 	if end < len(idxs) {
 		lines = append(lines, base+subtitle.Render(fmt.Sprintf("↓ %d more", len(idxs)-end)))
@@ -601,7 +787,12 @@ func (m Model) runConfigCommand(line string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if len(fields) == 0 || len(fields) > 2 {
-		m.transcript.addSystem("usage: /config [<key> [on|off]] | /config list")
+		m.transcript.addSystem("usage: /config [<key> [<value>]] | /config list")
+		m.relayout()
+		return m, nil
+	}
+	if choice, ok := lookupChoiceSetting(fields[0]); ok {
+		m = m.setChoiceSetting(path, choice, fields[1:])
 		m.relayout()
 		return m, nil
 	}
@@ -650,9 +841,41 @@ func parseConfigBool(s string) (bool, bool) {
 	}
 }
 
+// setChoiceSetting persists an enumerated setting: with an argument it must
+// name one of the options; without one the value advances to the next option,
+// mirroring how a bare /config <bool-key> toggles.
+func (m Model) setChoiceSetting(path string, choice configChoiceSetting, args []string) Model {
+	cfg, err := config.LoadFileConfig(path)
+	if err != nil {
+		m.transcript.addSystem(fmt.Sprintf("cannot read config %s: %v", path, err))
+		return m
+	}
+	var value string
+	if len(args) == 1 {
+		opt, ok := matchOption(choice.Options, args[0])
+		if !ok {
+			m.transcript.addSystem(fmt.Sprintf("invalid %s %q (use %s)", choice.Key, args[0], strings.Join(choice.Options, "|")))
+			return m
+		}
+		value = opt
+	} else {
+		idx := optionIndex(choice.Options, choice.effectiveOption(cfg))
+		value = choice.Options[(idx+1)%len(choice.Options)]
+	}
+	if err := config.UpdateString(path, choice.Key, value); err != nil {
+		m.transcript.addSystem(fmt.Sprintf("config save failed: %v", err))
+		return m
+	}
+	m.transcript.addSystem(fmt.Sprintf("%s = %s (saved to %s; applies to the next launch)", choice.Key, value, path))
+	return m
+}
+
 func configListMessage(cfg config.FileConfig, path string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "config file: %s\n", path)
+	for _, s := range choiceConfigSettings {
+		fmt.Fprintf(&b, "  %-28s = %s\n", s.Key, s.effectiveOption(cfg))
+	}
 	for _, s := range boolConfigSettings {
 		fmt.Fprintf(&b, "  %-28s = %t\n", s.Key, s.Get(cfg))
 	}
@@ -662,7 +885,10 @@ func configListMessage(cfg config.FileConfig, path string) string {
 
 func configKeysMessage() string {
 	var b strings.Builder
-	b.WriteString("available boolean keys:")
+	b.WriteString("available keys:")
+	for _, s := range choiceConfigSettings {
+		fmt.Fprintf(&b, "\n  %-28s %s (%s)", s.Key, s.Label, strings.Join(s.Options, "|"))
+	}
 	for _, s := range boolConfigSettings {
 		fmt.Fprintf(&b, "\n  %-28s %s", s.Key, s.Label)
 	}
