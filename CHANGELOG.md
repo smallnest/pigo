@@ -11,6 +11,33 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.38] - 2026-12-30
+
+### Changed
+- **A batch of tool calls renders as one merged row, in source order**: one
+  assistant message that asks for several independent calls used to produce one
+  full card per call in arrival order — a parallel batch starts its calls from
+  concurrent goroutines, so the rows shuffled from run to run, and a many-call
+  batch pushed the height-bounded live frame past its cap. Consecutive
+  same-tool calls of one batch now collapse into a single `bash × N` row with
+  the arguments previewed, the count kept, and Ctrl+O expanding every call in
+  full; a run containing a failure is never merged. Cards of a batch whose
+  calls have not all reported stay compact and out of scrollback, since a
+  card's final form is not settled until the batch completes.
+- **Tool cards that fail keep their error visible while collapsed**: the status
+  marker alone was too little to act on, so a failed card now shows the first
+  row of its error. The todo checklist ignores the collapse preference, and a
+  card carrying a diff gets its own row budget (20 rows) instead of competing
+  with the plain response rows for the ten-line cap.
+
+### Fixed
+- **`OneLine` truncates by display width instead of byte count**: a long CJK or
+  emoji tool argument could be cut mid-rune and garble the terminal; it now
+  counts display columns and cuts on a rune boundary.
+- **A `diff --git` preamble is dimmed like the `---`/`+++` file headers**, and
+  unified-diff line classification now lives in one place shared by the REPL
+  printer and the TUI tool card instead of two drifting copies.
+
 ## [0.5.37] - 2026-12-30
 
 ### Changed
