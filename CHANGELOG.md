@@ -11,6 +11,8 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.36] - 2026-12-30
+
 ### Changed
 - **Collapsed tool cards no longer print a `⎿ ... (ctrl+o to expand)` row**: every
   collapsed card used to add a dim hint row under its header, which flooded the
@@ -774,7 +776,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.32...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.36...HEAD
+[0.5.36]: https://github.com/smallnest/pigo/compare/v0.5.35...v0.5.36
 [0.5.32]: https://github.com/smallnest/pigo/compare/v0.5.31...v0.5.32
 [0.5.31]: https://github.com/smallnest/pigo/compare/v0.5.30...v0.5.31
 [0.5.30]: https://github.com/smallnest/pigo/compare/v0.5.29...v0.5.30
