@@ -110,16 +110,12 @@ func (c toolCard) styledIcon(theme Theme) string {
 // Expanded output is capped at maxToolOutputLines physical rows with an
 // ellipsis. A collapsed card shows no output at all: hidden output adds no row
 // of its own, so a collapsed card is exactly its header (Ctrl+O expands the
-// latest prompt's cards without needing a per-card reminder). Completed cards
-// with no output show a dim "(no output)" row in both collapsed and expanded
-// states so every finished card has a result line. The header is always
-// rendered.
+// latest prompt's cards without needing a per-card reminder). A card whose
+// result is empty renders its header alone — no placeholder row — in both
+// collapsed and expanded states. The header is always rendered.
 func (c toolCard) render(theme Theme, width int) string {
 	lines := c.renderHeader(theme, width)
 	if !c.expanded {
-		if !c.hasOutput() && c.state != cardRunning {
-			lines = append(lines, emptyOutputHint(theme, width))
-		}
 		return strings.Join(lines, "\n")
 	}
 
@@ -148,9 +144,6 @@ func (c toolCard) render(theme Theme, width int) string {
 		}
 		output = append(output[:maxToolOutputLines-1], ellipsis)
 	}
-	if len(output) == 0 && c.state != cardRunning {
-		output = append(output, emptyOutputHint(theme, width))
-	}
 	lines = append(lines, output...)
 
 	return strings.Join(lines, "\n")
@@ -160,16 +153,6 @@ func (c toolCard) render(theme Theme, width int) string {
 // expanding it would reveal.
 func (c toolCard) hasOutput() bool {
 	return len(c.response) > 0 || c.diff != ""
-}
-
-// emptyOutputHint renders the dim row shown under a completed tool card whose
-// result had no output, in both collapsed and expanded states.
-func emptyOutputHint(theme Theme, width int) string {
-	const text = "(no output)"
-	if width > 0 && width < ui.Width(toolResultPrefix)+ui.Width(text) {
-		return theme.System.Render(TruncateToWidth(text, width))
-	}
-	return "  " + theme.ToolBody.Render("⎿") + " " + theme.System.Render(text)
 }
 
 // renderHeader lays out the invocation header (status marker + tool name and
