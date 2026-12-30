@@ -16,9 +16,17 @@ package agenttool
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	"github.com/smallnest/pigo/internal/agentcore"
 )
+
+// batchSeq numbers the batches executed in this process. Every call of one
+// ExecuteToolCalls batch carries the same BatchID plus its own Index in the
+// assistant message's call list, so a consumer can tell which calls were
+// dispatched together and can sort a parallel batch back into source order
+// (see agentcore.ToolExecutionStartEvent).
+var batchSeq atomic.Int64
 
 // ForceSequential, when true, makes the whole batch run serially regardless of
 // per-tool ExecutionMode.
@@ -38,6 +46,24 @@ func ExecuteToolCalls(ctx context.Context, cfg BatchConfig, calls []agentcore.Ag
 	results := make([]agentcore.ToolResultMessage, len(calls))
 	terminates := make([]bool, len(calls))
 
+	batchID := int(batchSeq.Add(1))
+	// emitFor tags each call's start event with the batch id and its source
+	// index. The tag is applied here rather than inside the executor so the
+	// three-phase executor stays batch-agnostic and every caller (parallel or
+	// sequential) gets the same accounting.
+	emitFor := func(index int) agentcore.EmitFunc {
+		if emit == nil {
+			return nil
+		}
+		return func(ctx context.Context, ev agentcore.AgentEvent) error {
+			if start, ok := ev.(agentcore.ToolExecutionStartEvent); ok {
+				start.BatchID, start.BatchSize, start.Index = batchID, len(calls), index
+				ev = start
+			}
+			return emit(ctx, ev)
+		}
+	}
+
 	if cfg.ForceSequential || batchRequiresSequential(cfg.Registry, calls) {
 		for i, call := range calls {
 			if ctx.Err() != nil {
@@ -49,7 +75,7 @@ func ExecuteToolCalls(ctx context.Context, cfg BatchConfig, calls []agentcore.Ag
 				}
 				break
 			}
-			results[i], terminates[i] = executeToolCall(ctx, cfg.ToolExecutorConfig, call, emit)
+			results[i], terminates[i] = executeToolCall(ctx, cfg.ToolExecutorConfig, call, emitFor(i))
 		}
 	} else {
 		var wg sync.WaitGroup
@@ -57,7 +83,7 @@ func ExecuteToolCalls(ctx context.Context, cfg BatchConfig, calls []agentcore.Ag
 			wg.Add(1)
 			go func(i int, call agentcore.AgentToolCall) {
 				defer wg.Done()
-				results[i], terminates[i] = executeToolCall(ctx, cfg.ToolExecutorConfig, call, emit)
+				results[i], terminates[i] = executeToolCall(ctx, cfg.ToolExecutorConfig, call, emitFor(i))
 			}(i, call)
 		}
 		wg.Wait()

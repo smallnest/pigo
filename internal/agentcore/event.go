@@ -70,10 +70,23 @@ type MessageEndEvent struct {
 }
 
 // ToolExecutionStartEvent is emitted before a tool runs.
+//
+// BatchID, BatchSize and Index place the call inside the batch it was dispatched
+// with: one assistant message's tool calls are executed together by
+// ExecuteToolCalls, so BatchID is unique per batch (0 when the call did not come
+// from one), BatchSize is how many calls the batch holds and Index is the call's
+// position in the message's call list. A parallel batch emits its start events
+// from concurrent goroutines, so a consumer that renders in arrival order would
+// show the cards in an arbitrary order; Index restores the source order, and
+// BatchSize is what tells a consumer that the batch's calls have all arrived so
+// their rows are settled (see the TUI transcript).
 type ToolExecutionStartEvent struct {
 	ToolCallID string
 	ToolName   string
 	Args       any
+	BatchID    int
+	BatchSize  int
+	Index      int
 }
 
 // ToolExecutionUpdateEvent carries a partial result during tool execution.
