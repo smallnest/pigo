@@ -43,6 +43,12 @@ type Model struct {
 	// terminalDark records the terminal background reported by bubbletea, used
 	// to resolve the "auto" theme.
 	terminalDark bool
+	// awaitingBackground is true while the "auto" theme has not yet heard back
+	// from the terminal-background probe (OSC 11, requested in Init). Until it
+	// resolves, the banner is pinned in the live region (see
+	// transcript.bannerPinned) so a dark→light flip repaints it in place instead
+	// of printing a second copy into scrollback.
+	awaitingBackground bool
 	// picker is the interactive /theme chooser modal.
 	picker themePicker
 	// configPicker is the interactive /config boolean-settings modal.
@@ -264,26 +270,32 @@ func NewModel(opts Options) Model {
 	transcript := newTranscript(theme)
 	transcript.showThinking = !opts.HideThinking
 	transcript.showTools = !opts.HideToolCalls
+	// The "auto" theme assumes a dark terminal until the OSC 11 reply lands, so
+	// keep the banner in the live region until then: it can repaint in place,
+	// whereas a banner already printed into scrollback cannot be erased.
+	awaitingBackground := theme.Name == "auto"
+	transcript.bannerPinned = awaitingBackground
 	return Model{
-		opts:          opts,
-		theme:         theme,
-		configPath:    defaultConfigPath(),
-		terminalDark:  true,
-		transcript:    transcript,
-		input:         newInputWithTheme(theme),
-		cwd:           cwd,
-		statusBar:     newStatusBar(theme, opts, cwd),
-		statusLine:    newStatusLineState(opts),
-		toolCards:     make(map[string]*toolCard),
-		slash:         newSlashRegistry(opts, live),
-		live:          live,
-		menu:          newSlashMenu(theme),
-		spinner:       newSpinner(theme),
-		pastes:        make(map[int]string),
-		images:        make(map[int]string),
-		statusEnabled: programstatus.IsTerminal(os.Stdout),
-		recap:         newRecapState(opts.AutoRecap, opts.AutoRecapIdle),
-		prediction:    newPredictionState(opts.PredictPrompt),
+		opts:               opts,
+		theme:              theme,
+		configPath:         defaultConfigPath(),
+		terminalDark:       true,
+		awaitingBackground: awaitingBackground,
+		transcript:         transcript,
+		input:              newInputWithTheme(theme),
+		cwd:                cwd,
+		statusBar:          newStatusBar(theme, opts, cwd),
+		statusLine:         newStatusLineState(opts),
+		toolCards:          make(map[string]*toolCard),
+		slash:              newSlashRegistry(opts, live),
+		live:               live,
+		menu:               newSlashMenu(theme),
+		spinner:            newSpinner(theme),
+		pastes:             make(map[int]string),
+		images:             make(map[int]string),
+		statusEnabled:      programstatus.IsTerminal(os.Stdout),
+		recap:              newRecapState(opts.AutoRecap, opts.AutoRecapIdle),
+		prediction:         newPredictionState(opts.PredictPrompt),
 	}
 }
 
@@ -324,6 +336,13 @@ func (m Model) Init() tea.Cmd {
 	if tick := m.statusLineTick(); tick != nil {
 		cmds = append(cmds, tick)
 	}
+	if m.awaitingBackground {
+		// Safety valve: terminals that never answer the OSC 11 probe must not
+		// keep the banner pinned in the live region forever.
+		cmds = append(cmds, tea.Tick(backgroundProbeTimeout, func(time.Time) tea.Msg {
+			return backgroundProbeTimeoutMsg{}
+		}))
+	}
 	if cmd := m.maybeStartBackgroundDreamCmd(); cmd != nil {
 		cmds = append(cmds, cmd)
 	}
@@ -348,6 +367,24 @@ func batchCmds(a, b tea.Cmd) tea.Cmd {
 }
 
 const scrollbackDeferDelay = 35 * time.Millisecond
+
+// backgroundProbeTimeout bounds how long the startup banner waits for the OSC 11
+// reply before it is allowed into scrollback anyway. Terminals that never answer
+// the probe (some tmux / CI setups) would otherwise keep the banner pinned in the
+// live region forever.
+const backgroundProbeTimeout = 500 * time.Millisecond
+
+// backgroundProbeTimeoutMsg reports that the terminal-background probe went
+// unanswered, so startup stops waiting for it.
+type backgroundProbeTimeoutMsg struct{}
+
+// releaseBanner ends the wait for the terminal background probe, unpinning the
+// startup banner so the next Update flushes it into scrollback exactly once (in
+// whichever palette is current). Safe to call after it already ran.
+func (m *Model) releaseBanner() {
+	m.awaitingBackground = false
+	m.transcript.bannerPinned = false
+}
 
 func deferScrollbackCmd() tea.Cmd {
 	return tea.Tick(scrollbackDeferDelay, func(time.Time) tea.Msg {
@@ -540,17 +577,20 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// bubbletea, avoiding glamour's own OSC query leak.
 		m.terminalDark = msg.IsDark()
 		if m.theme.Name == "auto" {
-			prevDark := m.theme.Dark
 			m.applyTheme(ResolveTheme("auto", m.terminalDark))
-			if m.theme.Dark != prevDark && m.transcript.flushed == 1 &&
-				len(m.transcript.blocks) == 1 && m.transcript.blocks[0].role == roleBanner {
-				m.transcript.flushed = 0
-				m.pendingClearScreen = true
-			}
+			// The probe has answered, so release the banner pin: the banner was
+			// held in the live region precisely so this flip repaints it in place
+			// instead of printing a second copy into scrollback (an inline-mode
+			// ClearScreen only clears the live frame, never scrollback).
+			m.releaseBanner()
 			return m, nil
 		}
 		SetMarkdownDark(m.theme.Dark)
 		m.transcript.reflow()
+		return m, nil
+
+	case backgroundProbeTimeoutMsg:
+		m.releaseBanner()
 		return m, nil
 
 	case recapTimerMsg:

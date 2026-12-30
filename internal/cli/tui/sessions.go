@@ -33,6 +33,9 @@ func (m Model) resetSessionView(history []agentcore.Message) Model {
 		m.opts.ThinkingLevel = live.ThinkingLevel
 	}
 	m.transcript = newTranscript(m.theme)
+	// Keep the startup-banner pin in sync: a session switch resets the transcript
+	// but must not release the wait for the terminal background probe early.
+	m.transcript.bannerPinned = m.awaitingBackground
 	m.transcript.addBanner(renderBanner(m.theme, m.opts, m.cwd))
 	seedTranscript(&m.transcript, history)
 	m.toolCards = make(map[string]*toolCard)

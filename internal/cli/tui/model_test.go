@@ -113,9 +113,11 @@ func TestModelNewlineKeys(t *testing.T) {
 
 // TestModelInlineFlushesCommittedBlocksToScrollback verifies inline mode
 // flushes finalized blocks (banner, user turn, finalized assistant turn) via
-// tea.Println while keeping streaming deltas in the live View().
+// tea.Println while keeping streaming deltas in the live View(). A fixed (non
+// "auto") theme is used so the banner is not pinned waiting for the OSC 11
+// terminal-background reply.
 func TestModelInlineFlushesCommittedBlocksToScrollback(t *testing.T) {
-	m := NewModel(Options{})
+	m := NewModel(Options{Theme: "dark"})
 	m.transcript.addBanner("BANNER LINE")
 	next, cmd := m.Update(tea.WindowSizeMsg{Width: 60, Height: 12})
 	m = next.(Model)
@@ -832,24 +834,71 @@ func TestModelCtrlORedrawsFlushedCollapsible(t *testing.T) {
 	}
 }
 
-func TestModelBackgroundColorMsgRepaintsFlushedBanner(t *testing.T) {
+func TestModelBackgroundColorMsgRepaintsPinnedBanner(t *testing.T) {
 	m := NewModel(Options{Theme: "auto"})
 	m.transcript.addBanner("STARTUP BANNER")
 	m = apply(t, m, tea.WindowSizeMsg{Width: 80, Height: 20})
-	if m.transcript.flushed != 1 {
-		t.Fatalf("expected banner flushed, got %d", m.transcript.flushed)
+	if !m.awaitingBackground || !m.transcript.bannerPinned {
+		t.Fatal("auto theme should keep the banner pinned until the OSC 11 reply")
 	}
+	if m.transcript.flushed != 0 {
+		t.Fatalf("pinned banner must not be flushed before the probe resolves, flushed = %d", m.transcript.flushed)
+	}
+	if !strings.Contains(stripANSI(m.View().Content), "STARTUP BANNER") {
+		t.Fatal("pinned banner should render in the live inline view")
+	}
+
 	// Flip dark -> light via BackgroundColorMsg (white background).
-	next, cmd := m.Update(tea.BackgroundColorMsg{Color: lipgloss.Color("#ffffff")})
+	next, _ := m.Update(tea.BackgroundColorMsg{Color: lipgloss.Color("#ffffff")})
 	m = next.(Model)
 	if m.theme.Dark {
 		t.Fatal("expected auto theme to switch to light palette")
 	}
-	if cmd == nil {
-		t.Fatal("expected clear+reprint cmd after auto theme flipped on flushed banner")
+	if m.awaitingBackground || m.transcript.bannerPinned {
+		t.Fatal("background reply must release the banner pin")
 	}
-	if m.transcript.flushed != 1 {
-		t.Fatalf("expected banner re-flushed after theme flip, got %d", m.transcript.flushed)
+	if m.pendingClearScreen {
+		t.Fatal("banner repaint must not request a clear screen; inline ClearScreen cannot erase scrollback")
+	}
+	if m.transcript.flushed != 1 || len(m.pendingPrint) != 1 {
+		t.Fatalf("expected the banner drained once after release, flushed=%d pending=%d",
+			m.transcript.flushed, len(m.pendingPrint))
+	}
+	if strings.Contains(stripANSI(m.View().Content), "STARTUP BANNER") {
+		t.Fatal("released banner should leave the live inline view")
+	}
+	if m.printDeferred {
+		next, flushCmd := m.Update(flushScrollbackMsg{})
+		m = next.(Model)
+		if flushCmd == nil {
+			t.Fatal("expected deferred banner flush on flushScrollbackMsg")
+		}
+		if len(m.pendingPrint) != 0 {
+			t.Fatalf("expected pendingPrint drained by the flush, got %d chunks", len(m.pendingPrint))
+		}
+	}
+}
+
+// TestModelBackgroundProbeTimeoutReleasesBanner guards the safety valve: a
+// terminal that never answers OSC 11 must still get its banner into scrollback.
+func TestModelBackgroundProbeTimeoutReleasesBanner(t *testing.T) {
+	m := NewModel(Options{Theme: "auto"})
+	m.transcript.addBanner("STARTUP BANNER")
+	m = apply(t, m, tea.WindowSizeMsg{Width: 80, Height: 20})
+	if m.transcript.flushed != 0 {
+		t.Fatalf("pinned banner flushed early: flushed = %d", m.transcript.flushed)
+	}
+	next, _ := m.Update(backgroundProbeTimeoutMsg{})
+	m = next.(Model)
+	if m.awaitingBackground || m.transcript.bannerPinned {
+		t.Fatal("probe timeout must release the banner pin")
+	}
+	if m.transcript.flushed != 1 || len(m.pendingPrint) != 1 {
+		t.Fatalf("expected the banner drained once after timeout, flushed=%d pending=%d",
+			m.transcript.flushed, len(m.pendingPrint))
+	}
+	if m.pendingClearScreen {
+		t.Fatal("timeout release must not request a clear screen")
 	}
 }
 
@@ -906,5 +955,52 @@ func TestModelCtrlOExpandsTallActivityGroupWithoutClipping(t *testing.T) {
 		if !strings.Contains(all, fmt.Sprintf("cmd-%02d row08", i)) {
 			t.Errorf("expanded card cmd-%02d output missing from the transcript", i)
 		}
+	}
+}
+
+// TestModelLateBackgroundReplyDoesNotReprintBanner covers a terminal that
+// answers the OSC 11 probe only after the 500ms safety valve already released
+// the pin: the banner is then in scrollback, and the dark→light flip must not
+// put a second copy on screen. The pre-pin code did exactly that — it reset the
+// flush cursor and requested ClearScreen, which in inline mode clears only the
+// live frame and never scrollback.
+func TestModelLateBackgroundReplyDoesNotReprintBanner(t *testing.T) {
+	m := NewModel(Options{Theme: "auto"})
+	m.transcript.addBanner("STARTUP BANNER")
+	m = apply(t, m, tea.WindowSizeMsg{Width: 80, Height: 20})
+
+	// The probe never answered in time, so the timeout released the pin and the
+	// banner was flushed once.
+	next, _ := m.Update(backgroundProbeTimeoutMsg{})
+	m = next.(Model)
+	if m.transcript.flushed != 1 {
+		t.Fatalf("timeout should flush the banner once, flushed = %d", m.transcript.flushed)
+	}
+	if m.printDeferred {
+		next, flushCmd := m.Update(flushScrollbackMsg{})
+		m = next.(Model)
+		if flushCmd == nil {
+			t.Fatal("expected the deferred banner flush on flushScrollbackMsg")
+		}
+	}
+	if len(m.pendingPrint) != 0 {
+		t.Fatalf("banner should already be printed, pending = %d", len(m.pendingPrint))
+	}
+
+	// The slow reply finally lands with a light background.
+	next, _ = m.Update(tea.BackgroundColorMsg{Color: lipgloss.Color("#ffffff")})
+	m = next.(Model)
+	if m.theme.Dark {
+		t.Fatal("expected the auto theme to flip to light")
+	}
+	if m.transcript.flushed != 1 || len(m.pendingPrint) != 0 {
+		t.Fatalf("late reply must not queue a second banner: flushed=%d pending=%d",
+			m.transcript.flushed, len(m.pendingPrint))
+	}
+	if m.pendingClearScreen {
+		t.Fatal("late reply must not request a clear screen")
+	}
+	if strings.Contains(stripANSI(m.View().Content), "STARTUP BANNER") {
+		t.Fatal("late reply must not put the banner back into the live view")
 	}
 }

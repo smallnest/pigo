@@ -152,6 +152,15 @@ type transcript struct {
 	// re-render can tell that a clear screen and a full replay are needed.
 	spilledAny bool
 
+	// bannerPinned holds the startup banner in the live inline region instead of
+	// letting drainCommitted print it into native scrollback. The model sets it
+	// while the terminal background probe (OSC 11) is still outstanding: the
+	// "auto" theme resolves to dark until the reply arrives, and once the banner
+	// is in scrollback it cannot be erased — a later dark→light flip would print
+	// a second banner. Pinned, the banner repaints in place and lands in the
+	// scrollback once, with the right palette.
+	bannerPinned bool
+
 	// cardsExpanded is the current prompt's Ctrl+O tool-output preference. New
 	// tool cards created while a run is still in flight inherit it (expanded or
 	// collapsed), and a new prompt resets it to collapsed.
@@ -697,6 +706,11 @@ func (t transcript) blockMutable(index int) bool {
 		return false
 	case roleTool:
 		return blk.card != nil && blk.card.state == cardRunning
+	case roleBanner:
+		// The startup banner stays mutable (live) while the terminal background
+		// probe is outstanding so it can repaint in place instead of being
+		// printed into scrollback twice. See bannerPinned.
+		return t.bannerPinned
 	default:
 		return false
 	}
