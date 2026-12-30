@@ -862,7 +862,9 @@ func TestModelCtrlOExpandsTallActivityGroupWithoutClipping(t *testing.T) {
 	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 100, Height: 45})
 	m.running = true
 	m.transcript.startActivity()
-	for i := 0; i < 13; i++ {
+	// Collapsed cards are a header row each, so it takes a few more of them for
+	// the group to overflow the inline frame and force a spill.
+	for i := 0; i < 20; i++ {
 		rows := make([]respNode, 0, 12)
 		for j := 0; j < 12; j++ {
 			rows = append(rows, respNode{text: fmt.Sprintf("cmd-%02d row%02d", i, j)})
@@ -900,7 +902,7 @@ func TestModelCtrlOExpandsTallActivityGroupWithoutClipping(t *testing.T) {
 		t.Fatalf("expanded frame is %d rows, taller than the %d-row terminal", got, m.height)
 	}
 	all := stripANSI(m.transcript.renderAll())
-	for i := 0; i < 13; i++ {
+	for i := 0; i < 20; i++ {
 		if !strings.Contains(all, fmt.Sprintf("cmd-%02d row08", i)) {
 			t.Errorf("expanded card cmd-%02d output missing from the transcript", i)
 		}

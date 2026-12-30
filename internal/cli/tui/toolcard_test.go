@@ -152,17 +152,17 @@ func TestToolCardCollapsedHidesOutputUntilExpanded(t *testing.T) {
 
 	collapsed := stripANSI(card.render(theme, 60))
 	collapsedLines := strings.Split(collapsed, "\n")
-	if len(collapsedLines) != 2 {
-		t.Fatalf("collapsed card has %d lines, want header + hint\n%s", len(collapsedLines), collapsed)
+	if len(collapsedLines) != 1 {
+		t.Fatalf("collapsed card has %d lines, want the header alone\n%s", len(collapsedLines), collapsed)
 	}
 	if collapsedLines[0] != "⏺ grep" {
 		t.Errorf("collapsed header = %q, want %q", collapsedLines[0], "⏺ grep")
 	}
-	if collapsedLines[1] != "  ⎿ ... (ctrl+o to expand)" {
-		t.Errorf("collapsed hint = %q, want %q", collapsedLines[1], "  ⎿ ... (ctrl+o to expand)")
-	}
 	if strings.Contains(collapsed, "resp-line-") {
 		t.Errorf("collapsed card should hide output\n%s", collapsed)
+	}
+	if strings.Contains(collapsed, "ctrl+o") {
+		t.Errorf("collapsed card should not carry a Ctrl+O hint row\n%s", collapsed)
 	}
 
 	card.expanded = true
@@ -224,14 +224,14 @@ func TestToolCardCollapsedHidesWrappedOutput(t *testing.T) {
 	}
 	out := stripANSI(card.render(theme, 20))
 	lines := strings.Split(out, "\n")
-	if len(lines) != 2 {
-		t.Fatalf("render produced %d lines, want header + hint\n%s", len(lines), out)
+	if len(lines) != 1 {
+		t.Fatalf("render produced %d lines, want the header alone\n%s", len(lines), out)
 	}
-	if !strings.HasPrefix(lines[1], "  ⎿ ...") {
-		t.Errorf("collapsed hint = %q, want the ⎿ ... prefix", lines[1])
+	if strings.Contains(out, "ctrl+o") || strings.Contains(out, "0123456789abcdef") {
+		t.Errorf("collapsed card should hide both the hint and the output\n%s", out)
 	}
-	if got := ui.Width(lines[1]); got > 20 {
-		t.Errorf("collapsed hint width = %d, want <= 20: %q", got, lines[1])
+	if got := ui.Width(lines[0]); got > 20 {
+		t.Errorf("collapsed header width = %d, want <= 20: %q", got, lines[0])
 	}
 
 	card.expanded = true
@@ -357,11 +357,11 @@ func TestToolCardDiffCollapseExpand(t *testing.T) {
 
 	collapsed := stripANSI(card.render(theme, 60))
 	lines := strings.Split(collapsed, "\n")
-	if len(lines) != 2 {
-		t.Fatalf("collapsed card has %d lines, want header + hint\n%s", len(lines), collapsed)
+	if len(lines) != 1 {
+		t.Fatalf("collapsed card has %d lines, want the header alone\n%s", len(lines), collapsed)
 	}
-	if lines[1] != "  ⎿ ... (ctrl+o to expand)" {
-		t.Errorf("collapsed hint = %q, want %q", lines[1], "  ⎿ ... (ctrl+o to expand)")
+	if strings.Contains(collapsed, "ctrl+o") {
+		t.Errorf("collapsed card should not carry a Ctrl+O hint row\n%s", collapsed)
 	}
 	if strings.Contains(collapsed, "Edited f.txt") || strings.Contains(collapsed, "+line") {
 		t.Errorf("collapsed card should hide response and diff\n%s", collapsed)

@@ -15,8 +15,8 @@ import (
 // transcript rows: a status-colored marker with the tool name and primary
 // argument, followed - when expanded - by the tool's response and, for tools
 // that report a diff (edit, #560), a colored diff block under the same ⎿ result
-// gutter. Collapsed cards hide their output behind a one-line hint; Ctrl+O
-// expands or collapses them together (see model.go). All width math goes
+// gutter. Collapsed cards hide their output entirely; Ctrl+O expands or
+// collapses them together (see model.go). All width math goes
 // through ui.Width / WrapToWidth / TruncateToWidth so CJK and emoji (two
 // columns) never split.
 
@@ -108,16 +108,16 @@ func (c toolCard) styledIcon(theme Theme) string {
 // the card is expanded, the response tree under a ⎿ result gutter and - when
 // the tool reported a diff (edit) - a colored diff block under the same gutter.
 // Expanded output is capped at maxToolOutputLines physical rows with an
-// ellipsis. A collapsed card shows no output: when there is any it appends a
-// single hint row pointing at the Ctrl+O toggle. Completed cards with no output
-// show a dim "(no output)" row in both collapsed and expanded states so every
-// finished card has a result line. The header is always rendered.
+// ellipsis. A collapsed card shows no output at all: hidden output adds no row
+// of its own, so a collapsed card is exactly its header (Ctrl+O expands the
+// latest prompt's cards without needing a per-card reminder). Completed cards
+// with no output show a dim "(no output)" row in both collapsed and expanded
+// states so every finished card has a result line. The header is always
+// rendered.
 func (c toolCard) render(theme Theme, width int) string {
 	lines := c.renderHeader(theme, width)
 	if !c.expanded {
-		if c.hasOutput() {
-			lines = append(lines, collapsedToolHint(theme, width))
-		} else if c.state != cardRunning {
+		if !c.hasOutput() && c.state != cardRunning {
 			lines = append(lines, emptyOutputHint(theme, width))
 		}
 		return strings.Join(lines, "\n")
@@ -162,9 +162,6 @@ func (c toolCard) hasOutput() bool {
 	return len(c.response) > 0 || c.diff != ""
 }
 
-// collapsedToolHint renders the single dim row a collapsed card shows in place
-// of its hidden response/diff output. It uses the same ⎿ result gutter as the
-// expanded output so the hint reads as part of the card.
 // emptyOutputHint renders the dim row shown under a completed tool card whose
 // result had no output, in both collapsed and expanded states.
 func emptyOutputHint(theme Theme, width int) string {
@@ -173,26 +170,6 @@ func emptyOutputHint(theme Theme, width int) string {
 		return theme.System.Render(TruncateToWidth(text, width))
 	}
 	return "  " + theme.ToolBody.Render("⎿") + " " + theme.System.Render(text)
-}
-
-func collapsedToolHint(theme Theme, width int) string {
-	const hint = "(ctrl+o to expand)"
-	prefix := "  " + theme.ToolBody.Render("⎿") + " "
-	if width <= 0 {
-		return prefix + theme.System.Render("... "+hint)
-	}
-	avail := width - ui.Width(toolResultPrefix)
-	if avail < 3 {
-		return theme.System.Render(TruncateToWidth("...", width))
-	}
-	if avail == 3 {
-		return prefix + theme.System.Render("...")
-	}
-	rest := TruncateToWidth(hint, avail-4)
-	if rest == "" {
-		return prefix + theme.System.Render("...")
-	}
-	return prefix + theme.System.Render("... "+rest)
 }
 
 // renderHeader lays out the invocation header (status marker + tool name and

@@ -11,6 +11,14 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+### Changed
+- **Collapsed tool cards no longer print a `⎿ ... (ctrl+o to expand)` row**: every
+  collapsed card used to add a dim hint row under its header, which flooded the
+  transcript once a turn ran a handful of tools. A collapsed card is now exactly
+  its header line — hidden output adds no row, and `Ctrl+O` still expands the
+  latest prompt's cards (the toggle is unchanged, it just is not advertised on
+  every card).
+
 ## [0.5.35] - 2026-12-30
 
 ### Added

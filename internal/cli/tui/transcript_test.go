@@ -325,11 +325,13 @@ func TestTranscriptActivitySummaryAndExpansion(t *testing.T) {
 		"choose the next step",
 		"bash(pwd)",
 		"bash(ls)",
-		"... (ctrl+o to expand)",
 	} {
 		if !strings.Contains(initial, want) {
 			t.Fatalf("activity should start expanded and include %q:\n%s", want, initial)
 		}
+	}
+	if strings.Contains(initial, "ctrl+o") {
+		t.Fatalf("collapsed cards should not carry a Ctrl+O hint row:\n%s", initial)
 	}
 	for _, hidden := range []string{"first", "second", "third"} {
 		if strings.Contains(initial, "  ⎿ "+hidden) {
@@ -373,11 +375,13 @@ func TestTranscriptActivitySummaryAndExpansion(t *testing.T) {
 		"inspect the response",
 		"bash(pwd)",
 		"bash(ls)",
-		"... (ctrl+o to expand)",
 	} {
 		if !strings.Contains(collapsed, want) {
 			t.Fatalf("collapsed transcript should keep the group and headers, missing %q:\n%s", want, collapsed)
 		}
+	}
+	if strings.Contains(collapsed, "ctrl+o") {
+		t.Fatalf("collapsed transcript should not carry a Ctrl+O hint row:\n%s", collapsed)
 	}
 	for _, hidden := range []string{"  ⎿ first", "    second", "  ⎿ third"} {
 		if strings.Contains(collapsed, hidden) {
@@ -460,8 +464,8 @@ func TestTranscriptToolOutputsCollapseUntilExpanded(t *testing.T) {
 			t.Errorf("collapsed tool card should hide %q output\n%s", prefix, collapsed)
 		}
 	}
-	if got := strings.Count(collapsed, "  ⎿ ... (ctrl+o to expand)"); got != 2 {
-		t.Errorf("each collapsed tool card should show its hint, got %d:\n%s", got, collapsed)
+	if strings.Contains(collapsed, "ctrl+o") {
+		t.Errorf("collapsed tool cards should not show a hint row:\n%s", collapsed)
 	}
 
 	if !tr.toggleCollapsibles() {
@@ -491,10 +495,13 @@ func TestTranscriptToolOutputsCollapseUntilExpanded(t *testing.T) {
 		t.Fatal("second toggleCollapsibles should collapse the tool outputs")
 	}
 	reCollapsed := stripANSI(tr.renderAll())
-	for _, want := range []string{"bash(one)", "bash(two)", "... (ctrl+o to expand)"} {
+	for _, want := range []string{"bash(one)", "bash(two)"} {
 		if !strings.Contains(reCollapsed, want) {
-			t.Errorf("collapsed transcript should keep tool headers and hints, missing %q:\n%s", want, reCollapsed)
+			t.Errorf("collapsed transcript should keep tool headers, missing %q:\n%s", want, reCollapsed)
 		}
+	}
+	if strings.Contains(reCollapsed, "ctrl+o") {
+		t.Errorf("re-collapsed transcript should not show a hint row:\n%s", reCollapsed)
 	}
 	if strings.Contains(reCollapsed, "one-line-") || strings.Contains(reCollapsed, "two-line-") {
 		t.Errorf("second toggle should hide tool outputs:\n%s", reCollapsed)
@@ -585,7 +592,7 @@ func TestTranscriptCtrlOScopesToLatestPrompt(t *testing.T) {
 	if strings.Contains(reCollapsed, "second detail") {
 		t.Fatalf("latest prompt tool output should collapse again:\n%s", reCollapsed)
 	}
-	for _, want := range []string{"second thought", "second-cmd", "... (ctrl+o to expand)"} {
+	for _, want := range []string{"second thought", "second-cmd"} {
 		if !strings.Contains(reCollapsed, want) {
 			t.Fatalf("latest prompt group should stay expanded, missing %q:\n%s", want, reCollapsed)
 		}

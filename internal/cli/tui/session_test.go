@@ -276,8 +276,11 @@ func TestSeedTranscriptRebuildsToolCards(t *testing.T) {
 	if !strings.Contains(out, "bash(ls -la)") {
 		t.Errorf("rendered replay missing bash card header:\n%s", out)
 	}
-	if strings.Contains(out, "a.go") || !strings.Contains(out, "... (ctrl+o to expand)") {
-		t.Errorf("replayed success card should hide its output behind the Ctrl+O hint:\n%s", out)
+	if strings.Contains(out, "a.go") {
+		t.Errorf("replayed success card should hide its output until expanded:\n%s", out)
+	}
+	if strings.Contains(out, "ctrl+o") {
+		t.Errorf("replayed card should not carry a Ctrl+O hint row:\n%s", out)
 	}
 	if strings.Contains(out, "not found") {
 		t.Errorf("replayed failed card should hide its output until expanded:\n%s", out)
