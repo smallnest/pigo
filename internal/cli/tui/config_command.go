@@ -32,7 +32,7 @@ var boolConfigSettings = []boolSetting{
 	{
 		Key:         "recap.enabled",
 		Label:       "Auto recap",
-		Description: "Generate a background recap when the terminal loses focus (live)",
+		Description: "Generate a background recap after each finished turn (live)",
 		Get:         func(c config.FileConfig) bool { return c.Recap.IsEnabled() },
 	},
 	{

@@ -150,10 +150,12 @@ no_skills = false
 # recall = 1200
 
 # [recap] controls the TUI's background session recap. A recap is one plain
-# text session summary; it never rewrites history or persists anything.
+# text session summary; it never rewrites history or persists anything. The
+# recap is generated once a finished turn has sat idle for idle_seconds — no
+# terminal focus change is needed.
 # [recap]
 # enabled = true       # false disables automatic recaps (manual /recap still works)
-# idle_seconds = 60    # how long the terminal must stay unfocused before a recap is requested
+# idle_seconds = 60    # idle time after a finished turn before a recap is requested
 
 # [compaction] tunes auto-compaction.
 # [compaction]

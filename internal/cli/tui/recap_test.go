@@ -50,6 +50,20 @@ func newRecapModel(t *testing.T, turns int, autoRecap bool) Model {
 	return NewModel(Options{AutoRecap: autoRecap}).withSession(s, nil)
 }
 
+// armRecap drives the model through a successful run end, which is the event
+// that arms an automatic recap. It asserts exactly one timer generation was
+// scheduled and returns the armed model.
+func armRecap(t *testing.T, m Model) Model {
+	t.Helper()
+	m.running = true
+	before := m.recap.timerSeq
+	m = apply(t, m, runEndMsg{})
+	if m.recap.timerSeq != before+1 {
+		t.Fatalf("successful run end should arm one automatic recap timer (seq %d -> %d)", before, m.recap.timerSeq)
+	}
+	return m
+}
+
 func TestRecapManualRunsIsolatedRequest(t *testing.T) {
 	m := newRecapModel(t, 2, false)
 	messagesBefore := len(m.session.agentCtx.Messages)
@@ -135,7 +149,7 @@ func TestRecapManualErrorVisible(t *testing.T) {
 	}
 }
 
-func TestRecapAutoTriggersOnBlurAndDeduplicates(t *testing.T) {
+func TestRecapAutoTriggersAfterTurnEndWithoutFocusEvents(t *testing.T) {
 	m := newRecapModel(t, 3, true)
 	var calls []recapCall
 	m.startRecapFn = func(turns int, auto bool, reqSeq int) tea.Cmd {
@@ -145,13 +159,10 @@ func TestRecapAutoTriggersOnBlurAndDeduplicates(t *testing.T) {
 		}
 	}
 
-	next, timerCmd := m.Update(tea.BlurMsg{})
-	m = next.(Model)
-	if timerCmd == nil {
-		t.Fatal("blur with three completed turns should arm an auto-recap timer")
-	}
+	// No FocusMsg/BlurMsg: a finished turn alone arms the timer.
+	m = armRecap(t, m)
 	if len(calls) != 0 {
-		t.Fatal("blur should arm the timer, not start the request immediately")
+		t.Fatal("the turn end should arm the timer, not start the request immediately")
 	}
 
 	next, doneCmd := m.Update(recapTimerMsg{seq: m.recap.timerSeq, turns: 3, rev: m.recap.conversationRev})
@@ -166,31 +177,26 @@ func TestRecapAutoTriggersOnBlurAndDeduplicates(t *testing.T) {
 	if joined := strings.Join(blockTexts(m.transcript), "\n"); !strings.Contains(joined, "recap: auto summary") {
 		t.Fatalf("transcript missing automatic recap:\n%s", joined)
 	}
-	next, timerCmd = m.Update(tea.BlurMsg{})
-	m = next.(Model)
-	if timerCmd != nil {
-		t.Fatal("same turn count must not arm a second automatic recap")
+	if cmd := m.scheduleAutoRecap(); cmd != nil {
+		t.Fatal("the same conversation revision must not arm a second automatic recap")
 	}
 
-	m.session.agentCtx.Messages = recapConversation(4)
-	beforeSeq := m.recap.timerSeq
-	m.running = true
-	m = apply(t, m, runEndMsg{})
-	if m.recap.timerSeq <= beforeSeq {
-		t.Fatal("successful run end while blurred should arm a fresh automatic recap timer")
-	}
-	next, doneCmd = m.Update(recapTimerMsg{seq: m.recap.timerSeq, turns: 4, rev: m.recap.conversationRev})
+	m.session.agentCtx.Messages = recapConversation(5)
+	m = armRecap(t, m)
+	next, doneCmd = m.Update(recapTimerMsg{seq: m.recap.timerSeq, turns: 5, rev: m.recap.conversationRev})
 	m = next.(Model)
-	if doneCmd == nil || len(calls) != 2 || calls[1].turns != 4 {
+	if doneCmd == nil || len(calls) != 2 || calls[1].turns != 5 {
 		t.Fatalf("new turn should start one more recap, calls=%v", calls)
 	}
 }
 
 func TestRecapAutoNeedsOneTurn(t *testing.T) {
-	if _, cmd := newRecapModel(t, 0, true).Update(tea.BlurMsg{}); cmd != nil {
+	empty := newRecapModel(t, 0, true)
+	if cmd := empty.scheduleAutoRecap(); cmd != nil {
 		t.Fatal("an empty conversation should not arm automatic recap")
 	}
-	if _, cmd := newRecapModel(t, 1, true).Update(tea.BlurMsg{}); cmd == nil {
+	one := newRecapModel(t, 1, true)
+	if cmd := one.scheduleAutoRecap(); cmd == nil {
 		t.Fatal("one completed turn should arm automatic recap")
 	}
 }
@@ -213,13 +219,19 @@ func TestRecapIdleDelayConfigurable(t *testing.T) {
 
 func TestRecapAutoDisabled(t *testing.T) {
 	m := newRecapModel(t, 3, false)
-	_, cmd := m.Update(tea.BlurMsg{})
-	if cmd != nil {
+	if cmd := m.scheduleAutoRecap(); cmd != nil {
 		t.Fatal("[recap] disabled should suppress automatic recap timers")
+	}
+	// A finished turn must not arm a timer either.
+	m.running = true
+	before := m.recap.timerSeq
+	m = apply(t, m, runEndMsg{})
+	if m.recap.timerSeq != before {
+		t.Fatal("[recap] disabled should not arm a timer at turn end")
 	}
 }
 
-func TestRecapFocusCancelsPendingTimer(t *testing.T) {
+func TestRecapFocusEventsDoNotAffectPendingTimer(t *testing.T) {
 	m := newRecapModel(t, 3, true)
 	called := false
 	m.startRecapFn = func(int, bool, int) tea.Cmd {
@@ -227,22 +239,22 @@ func TestRecapFocusCancelsPendingTimer(t *testing.T) {
 		return nil
 	}
 
-	next, timerCmd := m.Update(tea.BlurMsg{})
-	m = next.(Model)
-	if timerCmd == nil {
-		t.Fatal("blur should arm a timer")
-	}
-	staleSeq := m.recap.timerSeq
-	next, _ = m.Update(tea.FocusMsg{})
-	m = next.(Model)
+	m = armRecap(t, m)
+	seq := m.recap.timerSeq
+	turns := 3 // the armed conversation's completed turns
 
-	next, cmd := m.Update(recapTimerMsg{seq: staleSeq, turns: 3, rev: m.recap.conversationRev})
+	next, _ := m.Update(tea.FocusMsg{})
 	m = next.(Model)
-	if cmd != nil || called {
-		t.Fatal("focus must invalidate a pending auto-recap timer")
+	next, _ = m.Update(tea.BlurMsg{})
+	m = next.(Model)
+	if m.recap.timerSeq != seq {
+		t.Fatalf("focus events changed the timer generation: %d -> %d", seq, m.recap.timerSeq)
 	}
-	if !m.recap.focused {
-		t.Fatal("model should be marked focused after FocusMsg")
+
+	next, _ = m.Update(recapTimerMsg{seq: seq, turns: turns, rev: m.recap.conversationRev})
+	m = next.(Model)
+	if !called {
+		t.Fatal("terminal focus changes must not cancel a pending auto-recap timer")
 	}
 }
 
@@ -254,11 +266,7 @@ func TestRecapStaleResultDiscarded(t *testing.T) {
 		}
 	}
 
-	next, timerCmd := m.Update(tea.BlurMsg{})
-	m = next.(Model)
-	if timerCmd == nil {
-		t.Fatal("blur should arm a timer")
-	}
+	m = armRecap(t, m)
 	next, doneCmd := m.Update(recapTimerMsg{seq: m.recap.timerSeq, turns: 3, rev: m.recap.conversationRev})
 	m = next.(Model)
 	if doneCmd == nil {
@@ -295,11 +303,9 @@ func TestRecapAutoErrorSilent(t *testing.T) {
 	}
 }
 
-func TestRecapRunEndSchedulesWhenBlurred(t *testing.T) {
+func TestRecapRunEndSchedules(t *testing.T) {
 	m := newRecapModel(t, 3, true)
 	m.running = true
-	next, _ := m.Update(tea.BlurMsg{})
-	m = next.(Model)
 	before := m.recap.timerSeq
 	revBefore := m.recap.conversationRev
 	m = apply(t, m, runEndMsg{})
@@ -307,13 +313,11 @@ func TestRecapRunEndSchedulesWhenBlurred(t *testing.T) {
 		t.Fatal("successful run end should advance the conversation revision")
 	}
 	if m.recap.timerSeq != before+1 {
-		t.Fatal("successful run end while blurred should arm automatic recap")
+		t.Fatal("successful run end should arm automatic recap")
 	}
 
 	errored := newRecapModel(t, 3, true)
 	errored.running = true
-	next, _ = errored.Update(tea.BlurMsg{})
-	errored = next.(Model)
 	before = errored.recap.timerSeq
 	revBefore = errored.recap.conversationRev
 	errored = apply(t, errored, runEndMsg{err: errors.New("run failed")})
@@ -335,8 +339,7 @@ func TestRecapCompactionDoesNotSuppressNextAutoRecap(t *testing.T) {
 		}
 	}
 
-	next, _ := m.Update(tea.BlurMsg{})
-	m = next.(Model)
+	m = armRecap(t, m)
 	next, doneCmd := m.Update(recapTimerMsg{seq: m.recap.timerSeq, turns: 10, rev: m.recap.conversationRev})
 	m = next.(Model)
 	if doneCmd == nil {
@@ -346,8 +349,7 @@ func TestRecapCompactionDoesNotSuppressNextAutoRecap(t *testing.T) {
 
 	// Compaction rewrites the message list so a derived turn count shrinks.
 	m.session.agentCtx.Messages = recapConversation(3)
-	m.running = true
-	m = apply(t, m, runEndMsg{})
+	m = armRecap(t, m)
 	next, doneCmd = m.Update(recapTimerMsg{seq: m.recap.timerSeq, turns: 3, rev: m.recap.conversationRev})
 	m = next.(Model)
 	if doneCmd == nil || len(calls) != 2 {
@@ -363,8 +365,7 @@ func TestRecapStaleResultDiscardedAfterRebuild(t *testing.T) {
 		}
 	}
 
-	next, _ := m.Update(tea.BlurMsg{})
-	m = next.(Model)
+	m = armRecap(t, m)
 	next, doneCmd := m.Update(recapTimerMsg{seq: m.recap.timerSeq, turns: 3, rev: m.recap.conversationRev})
 	m = next.(Model)
 	if doneCmd == nil {
@@ -377,12 +378,6 @@ func TestRecapStaleResultDiscardedAfterRebuild(t *testing.T) {
 	m = apply(t, m, stale)
 	if joined := strings.Join(blockTexts(m.transcript), "\n"); strings.Contains(joined, "stale after rebuild") {
 		t.Fatalf("recap result from before /rebuild should be discarded, got:\n%s", joined)
-	}
-}
-
-func TestRecapViewReportsFocus(t *testing.T) {
-	if !NewModel(Options{}).View().ReportFocus {
-		t.Fatal("TUI must request terminal focus reports for auto recap")
 	}
 }
 

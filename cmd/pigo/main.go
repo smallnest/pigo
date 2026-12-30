@@ -183,12 +183,12 @@ type cliOptions struct {
 	// fileCfg retains the loaded config.toml so dream model overrides can resolve
 	// named connections, providers, and [swarm.models] aliases.
 	fileCfg config.FileConfig
-	// autoRecap enables background session recaps in the TUI after the terminal
-	// loses focus. It is populated by applyFileConfig from [recap] enabled and
-	// defaults to true; manual /recap is unaffected.
+	// autoRecap enables background session recaps in the TUI after each finished
+	// turn. It is populated by applyFileConfig from [recap] enabled and defaults
+	// to true; manual /recap is unaffected.
 	autoRecap bool
-	// autoRecapIdle is how long the terminal must stay unfocused before an
-	// automatic recap fires. It is populated by applyFileConfig from
+	// autoRecapIdle is how long the model must stay idle after a finished turn
+	// before an automatic recap fires. It is populated by applyFileConfig from
 	// [recap] idle_seconds and defaults to config.DefaultRecapIdleSeconds.
 	autoRecapIdle time.Duration
 	// theme selects the TUI color theme (auto|dark|light|dark-colorblind|

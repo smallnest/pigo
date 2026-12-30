@@ -87,8 +87,8 @@
         </tbody>
       </table>
 
-      <p data-en="In the TUI, pigo also generates a background recap once at least one turn has completed and the terminal has stayed unfocused for <code>[recap] idle_seconds</code> (default 60). Disable automatic recaps with <code>[recap] enabled = false</code>; manual <code>/recap</code> remains available."
-         data-zh="在 TUI 中，会话至少完成一轮、且终端持续失焦达到 <code>[recap] idle_seconds</code>（默认 60 秒）后，pigo 会在后台生成 recap。可用 <code>[recap] enabled = false</code> 关闭自动 recap；手动 <code>/recap</code> 始终可用。"></p>
+      <p data-en="In the TUI, pigo also generates a background recap once at least one turn has completed and has then sat idle for <code>[recap] idle_seconds</code> (default 60) — no terminal focus change is needed. Disable automatic recaps with <code>[recap] enabled = false</code>; manual <code>/recap</code> remains available."
+         data-zh="在 TUI 中，会话至少完成一轮、且这一轮结束后静置达到 <code>[recap] idle_seconds</code>（默认 60 秒）后，pigo 会在后台生成 recap，无需终端失焦。可用 <code>[recap] enabled = false</code> 关闭自动 recap；手动 <code>/recap</code> 始终可用。"></p>
 
       <h2 data-en="Skill commands" data-zh="技能命令"></h2>
       <p data-en="Every installed skill is exposed as <code>/skill-name</code>. Typing it loads that skill's instructions into the run. Skills come from built-ins, your <code>~/.pigo</code> directory, plugins, and packages — <code>/help</code> lists whatever is currently available."

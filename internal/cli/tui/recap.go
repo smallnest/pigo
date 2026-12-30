@@ -13,12 +13,11 @@ import (
 	"github.com/smallnest/pigo/internal/recap"
 )
 
-// recapState owns the automatic recap lifecycle: terminal focus, timer and
-// request generations, plus a monotonic conversation version so compaction
-// shrinking the message count cannot suppress future recaps.
+// recapState owns the automatic recap lifecycle: timer and request
+// generations, plus a monotonic conversation version so compaction shrinking
+// the message count cannot suppress future recaps.
 type recapState struct {
 	enabled         bool
-	focused         bool
 	idle            time.Duration
 	timerSeq        int
 	requestSeq      int
@@ -35,17 +34,17 @@ func newRecapState(enabled bool, idle time.Duration) recapState {
 	}
 	return recapState{
 		enabled:     enabled,
-		focused:     true,
 		idle:        idle,
 		lastAutoRev: -1,
 	}
 }
 
 func (r recapState) timerEligible(turns int) bool {
-	return r.enabled && !r.focused && turns >= recap.MinAutoTurns && r.conversationRev > r.lastAutoRev
+	return r.enabled && turns >= recap.MinAutoTurns && r.conversationRev > r.lastAutoRev
 }
 
-// recapTimerMsg fires after the terminal has stayed unfocused long enough.
+// recapTimerMsg fires once the model has stayed idle long enough after the
+// turn that armed it.
 type recapTimerMsg struct {
 	seq   int
 	turns int
@@ -68,9 +67,11 @@ func (m *Model) invalidateRecap() {
 	m.recap.requestSeq++
 }
 
-// scheduleAutoRecap arms a one-shot timer when the model is idle, unfocused,
-// and has enough completed turns. Calling it again replaces the prior timer by
-// advancing the generation.
+// scheduleAutoRecap arms a one-shot timer when the model is idle and has enough
+// completed turns. It is called as a turn finishes (and after a compaction or
+// rebuild rewrites the context), so the recap follows the conversation without
+// waiting for the terminal to lose focus. Calling it again replaces the prior
+// timer by advancing the generation.
 func (m *Model) scheduleAutoRecap() tea.Cmd {
 	if m.running || m.session == nil || m.startRecapFn == nil {
 		return nil

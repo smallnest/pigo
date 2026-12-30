@@ -108,8 +108,8 @@ type Model struct {
 	// generation, and the currently prefilled prediction).
 	prediction predictionState
 
-	// recap owns auto-recap focus tracking, timer/request generations, and the
-	// monotonic conversation revision that was last recapped.
+	// recap owns the auto-recap timer/request generations and the monotonic
+	// conversation revision that was last recapped.
 	recap recapState
 
 	// session is the assembled run/persistence state (store, header, growing
@@ -552,17 +552,6 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		SetMarkdownDark(m.theme.Dark)
 		m.transcript.reflow()
 		return m, nil
-
-	case tea.FocusMsg:
-		// Returning to the terminal cancels a pending focus timer, but an
-		// already-started recap is allowed to finish so the user can see it.
-		m.recap.focused = true
-		m.recap.timerSeq++
-		return m, nil
-
-	case tea.BlurMsg:
-		m.recap.focused = false
-		return m, m.scheduleAutoRecap()
 
 	case recapTimerMsg:
 		return m.handleRecapTimer(msg)
@@ -2007,10 +1996,9 @@ func (m Model) View() tea.View {
 		return tea.View{}
 	}
 	return tea.View{
-		Content:     m.renderContent(),
-		AltScreen:   m.modalActive(),
-		MouseMode:   tea.MouseModeNone,
-		ReportFocus: true,
+		Content:   m.renderContent(),
+		AltScreen: m.modalActive(),
+		MouseMode: tea.MouseModeNone,
 	}
 }
 

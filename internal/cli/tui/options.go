@@ -84,13 +84,14 @@ type Options struct {
 	// --no-skills.
 	NoPromptTemplates bool
 
-	// AutoRecap enables background session recaps while the terminal is
-	// unfocused. cmd/pigo sets it from [recap] enabled (default true); manual
-	// /recap works regardless.
+	// AutoRecap enables background session recaps after each finished turn.
+	// cmd/pigo sets it from [recap] enabled (default true); manual /recap works
+	// regardless.
 	AutoRecap bool
-	// AutoRecapIdle is how long the terminal must stay unfocused before an
-	// automatic recap fires. cmd/pigo sets it from [recap] idle_seconds; zero
-	// or negative falls back to config.DefaultRecapIdleSeconds.
+	// AutoRecapIdle is how long the model must stay idle after a finished turn
+	// before an automatic recap fires. cmd/pigo sets it from [recap]
+	// idle_seconds; zero or negative falls back to
+	// config.DefaultRecapIdleSeconds.
 	AutoRecapIdle time.Duration
 
 	// Theme selects the TUI palette: auto|dark|light|dark-colorblind|

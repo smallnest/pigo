@@ -11,6 +11,15 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+### Changed
+- **Automatic session recaps no longer wait for the terminal to lose focus**: a
+  recap used to be armed only by `BlurMsg`, so anyone who kept the TUI in front of
+  them never saw one. The timer is now armed when a turn finishes (and after a
+  `/compact` or `/rebuild` rewrites the context) and fires once the model has sat
+  idle for `[recap] idle_seconds` (default 60), printing the recap line right in
+  the transcript; terminal focus events neither arm nor cancel it. The TUI also
+  stops requesting focus reports, since nothing reads them anymore.
+
 ## [0.5.38] - 2026-12-30
 
 ### Changed
