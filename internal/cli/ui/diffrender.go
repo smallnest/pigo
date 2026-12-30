@@ -34,26 +34,67 @@ func DiffFromDetails(details any) (string, bool) {
 	return diff, true
 }
 
-// RenderDiffLine renders one line of a unified diff with ANSI colors:
-// ---/+++ file headers dim, @@ hunk markers cyan, removals red, additions
-// green, unchanged context dim, and elision notices (leading ellipsis) dim.
-// Anything else (including empty lines) passes through unchanged. enabled
-// gates the codes as usual.
-func RenderDiffLine(line string, enabled bool) string {
+// DiffLineKind classifies one line of a unified diff. It is the single
+// classification every diff renderer shares - the compact REPL printer here and
+// the TUI tool card, which only maps the kind onto its own theme styles - so a
+// rule change (for example dimming a diff --git preamble) cannot drift between
+// the two.
+type DiffLineKind int
+
+const (
+	// DiffLineContext is an unchanged context line, an elision notice, or any
+	// line the classifier does not recognize.
+	DiffLineContext DiffLineKind = iota
+	// DiffLineMeta is a ---/+++ file header or a diff --git preamble.
+	DiffLineMeta
+	// DiffLineHunk is an @@ hunk marker.
+	DiffLineHunk
+	// DiffLineAdd is an added line.
+	DiffLineAdd
+	// DiffLineDel is a removed line.
+	DiffLineDel
+)
+
+// ClassifyDiffLine reports how one unified-diff line should be colored.
+func ClassifyDiffLine(line string) DiffLineKind {
 	switch {
-	case strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "+++ "):
-		return Colorize(enabled, Dim, line)
+	case strings.HasPrefix(line, "--- "),
+		strings.HasPrefix(line, "+++ "),
+		strings.HasPrefix(line, "diff --git "):
+		return DiffLineMeta
 	case strings.HasPrefix(line, "@@"):
-		return Colorize(enabled, Cyan, line)
+		return DiffLineHunk
 	case strings.HasPrefix(line, "-"):
-		return Colorize(enabled, Red, line)
+		return DiffLineDel
 	case strings.HasPrefix(line, "+"):
-		return Colorize(enabled, Green, line)
-	case strings.HasPrefix(line, " ") || strings.HasPrefix(line, "…"):
-		return Colorize(enabled, Dim, line)
+		return DiffLineAdd
 	default:
-		return line
+		return DiffLineContext
 	}
+}
+
+// RenderDiffLine renders one line of a unified diff with ANSI colors:
+// ---/+++ file headers and a diff --git preamble dim, @@ hunk markers cyan,
+// removals red, additions green, unchanged context dim, and elision notices
+// (leading ellipsis) dim. Anything else (including empty lines) passes through
+// unchanged. enabled gates the codes as usual.
+func RenderDiffLine(line string, enabled bool) string {
+	switch ClassifyDiffLine(line) {
+	case DiffLineMeta:
+		return Colorize(enabled, Dim, line)
+	case DiffLineHunk:
+		return Colorize(enabled, Cyan, line)
+	case DiffLineDel:
+		return Colorize(enabled, Red, line)
+	case DiffLineAdd:
+		return Colorize(enabled, Green, line)
+	}
+	// Context lines carry a leading space and elision notices a leading
+	// ellipsis; any other line is passed through uncolored.
+	if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "…") {
+		return Colorize(enabled, Dim, line)
+	}
+	return line
 }
 
 // DiffPreviewLines splits a unified diff into at most MaxDiffPreviewLines

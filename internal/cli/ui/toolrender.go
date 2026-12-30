@@ -12,8 +12,14 @@ import (
 	"io"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/smallnest/pigo/internal/agentcore"
 )
+
+// OneLineMaxWidth is the display-column budget of a collapsed single-line tool
+// status (`→ tool:`, `← result:`, `← error:`).
+const OneLineMaxWidth = 120
 
 // RenderToolResult prints a tool result to out: the todo tool's result is shown
 // in full (indented) so the live checklist stays visible; a result carrying a
@@ -64,15 +70,18 @@ func ToolCallLabel(c agentcore.ToolCallContent) string {
 }
 
 // OneLine collapses a possibly multi-line string into a single trimmed line,
-// truncating very long values, for the compact tool-activity statuses.
+// truncating very long values, for the compact tool-activity statuses. The
+// budget is measured in display columns (CJK and emoji count as two) and the
+// cut lands on a rune boundary, so a truncated CJK or emoji value can never
+// emit half a rune and garble the terminal.
 func OneLine(s string) string {
 	s = strings.TrimSpace(s)
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i] + " …"
 	}
-	const max = 120
-	if len(s) > max {
-		s = s[:max] + " …"
+	s = strings.ReplaceAll(s, "\t", "    ")
+	if Width(s) > OneLineMaxWidth {
+		s = ansi.Truncate(s, OneLineMaxWidth, "…")
 	}
 	return s
 }
