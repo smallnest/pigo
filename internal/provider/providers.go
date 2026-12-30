@@ -96,6 +96,7 @@ func (d *openAICompatDriver) StreamCompletion(ctx context.Context, req Completio
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
 		httpReq.Header.Set("Accept", "text/event-stream")
+		httpReq.Header.Set("User-Agent", UserAgent())
 		if d.requiresAuth {
 			httpReq.Header.Set("Authorization", "Bearer "+req.Config.APIKey)
 		}
@@ -438,6 +439,7 @@ func (d *anthropicCompatDriver) StreamCompletion(ctx context.Context, req Comple
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
 		httpReq.Header.Set("Accept", "text/event-stream")
+		httpReq.Header.Set("User-Agent", UserAgent())
 		if d.authHeader != nil {
 			d.authHeader(httpReq, req.Config.APIKey)
 		}

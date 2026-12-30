@@ -321,6 +321,11 @@ func printSubcommandHelp(w io.Writer) {
 }
 
 func main() {
+	// Tell providers and the gateways in front of them who is asking: pigo
+	// sends "pigo/<version>" as its User-Agent (magpie names the agent in its
+	// usage by it). Recorded before any subcommand so every path sends it.
+	provider.SetVersion(version)
+
 	// Session subcommands (pigo session export|list, issue #570) dispatch early
 	// like the package-management ones: they are standalone actions that never
 	// touch the interactive/headless flag surface.

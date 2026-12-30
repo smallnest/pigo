@@ -11,6 +11,16 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+### Added
+- **pigo identifies itself to providers with a `pigo/<version>` User-Agent**:
+  every request pigo makes to a model endpoint — Chat Completions, Anthropic
+  Messages, the Responses API, and the `/models` discovery call — now carries it
+  instead of Go's blank `Go-http-client/1.1` (and instead of the OpenAI SDK's own
+  on the Responses path). A gateway in front of the provider (magpie, a LiteLLM
+  proxy, a coding plan that serves only the agents it names, a relay of your own)
+  can then name the agent that asked, and magpie's usage numbers attribute the
+  calls to pigo. A build from source reports `pigo/dev`.
+
 ## [0.5.40] - 2026-12-31
 
 ### Added

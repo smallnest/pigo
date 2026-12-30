@@ -74,13 +74,16 @@ func (d *responsesDriver) StreamCompletion(ctx context.Context, req CompletionRe
 		return nil, fmt.Errorf("%s: missing API key (set %s)", d.name, APIKeyEnvHint(d.name))
 	}
 
-	opts := make([]option.RequestOption, 0, len(d.clientOpts)+2)
+	opts := make([]option.RequestOption, 0, len(d.clientOpts)+3)
 	if d.baseURL != "" {
 		opts = append(opts, option.WithBaseURL(d.baseURL))
 	}
 	if key := strings.TrimSpace(req.Config.APIKey); key != "" {
 		opts = append(opts, option.WithAPIKey(key))
 	}
+	// The SDK sends its own User-Agent ("OpenAI/Go <version>"); it overrides none
+	// of what a gateway needs to name the agent, so pigo's goes in its place.
+	opts = append(opts, option.WithHeader("User-Agent", UserAgent()))
 	opts = append(opts, d.clientOpts...)
 	client := openai.NewClient(opts...)
 
