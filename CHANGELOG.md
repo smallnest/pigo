@@ -11,6 +11,8 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.39] - 2026-12-30
+
 ### Changed
 - **Automatic session recaps no longer wait for the terminal to lose focus**: a
   recap used to be armed only by `BlurMsg`, so anyone who kept the TUI in front of
