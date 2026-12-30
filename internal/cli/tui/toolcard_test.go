@@ -179,7 +179,7 @@ func TestToolCardCollapsedHidesOutputUntilExpanded(t *testing.T) {
 	if got := strings.Count(expanded, "resp-line-"); got != maxToolOutputLines-1 {
 		t.Errorf("expanded card shows %d output lines, want %d\n%s", got, maxToolOutputLines-1, expanded)
 	}
-	if !strings.HasSuffix(expanded, "    ...") {
+	if !strings.HasSuffix(expanded, "    …") {
 		t.Errorf("expanded card should end with an ellipsis when truncated\n%s", expanded)
 	}
 }
@@ -246,8 +246,8 @@ func TestToolCardCollapsedHidesWrappedOutput(t *testing.T) {
 	if len(expandedLines) != maxToolOutputLines+1 {
 		t.Fatalf("expanded card has %d lines, want %d including header\n%s", len(expandedLines), maxToolOutputLines+1, expanded)
 	}
-	if expandedLines[len(expandedLines)-1] != "    ..." {
-		t.Errorf("expanded card last line = %q, want %q", expandedLines[len(expandedLines)-1], "    ...")
+	if expandedLines[len(expandedLines)-1] != "    …" {
+		t.Errorf("expanded card last line = %q, want %q", expandedLines[len(expandedLines)-1], "    …")
 	}
 }
 
@@ -343,18 +343,21 @@ func TestToolCardDiffSection(t *testing.T) {
 // rows with an ellipsis once expanded.
 func TestToolCardDiffCollapseExpand(t *testing.T) {
 	theme := DefaultTheme()
-	var b strings.Builder
-	b.WriteString("--- a/f.txt\n+++ b/f.txt\n")
-	for i := 0; i < 13; i++ {
-		b.WriteString("+line\n")
-	}
-	card := toolCard{
-		name:     "edit",
-		response: parseToolResult("Edited f.txt (1 replacement(s))"),
-		diff:     b.String(),
-		state:    cardSuccess,
+	newCard := func(additions int) toolCard {
+		var b strings.Builder
+		b.WriteString("--- a/f.txt\n+++ b/f.txt\n")
+		for i := 0; i < additions; i++ {
+			b.WriteString("+line\n")
+		}
+		return toolCard{
+			name:     "edit",
+			response: parseToolResult("Edited f.txt (1 replacement(s))"),
+			diff:     b.String(),
+			state:    cardSuccess,
+		}
 	}
 
+	card := newCard(13)
 	collapsed := stripANSI(card.render(theme, 60))
 	lines := strings.Split(collapsed, "\n")
 	if len(lines) != 1 {
@@ -375,16 +378,28 @@ func TestToolCardDiffCollapseExpand(t *testing.T) {
 	if !strings.Contains(expanded, "  ⎿ --- a/f.txt") {
 		t.Errorf("expanded card should render the diff under the ⎿ gutter\n%s", expanded)
 	}
-	// The response summary and two diff headers take three rows; the cap leaves
-	// seven rows, the last of which is the ellipsis, so six additions show.
-	if got := strings.Count(expanded, "+line"); got != maxToolOutputLines-4 {
-		t.Errorf("expanded card shows %d additions, want %d\n%s", got, maxToolOutputLines-4, expanded)
+	// A diff that fits the diff budget renders in full: the ten-line response
+	// cap must not cut a normal edit's change in half.
+	if got := strings.Count(expanded, "+line"); got != 13 {
+		t.Errorf("expanded card shows %d additions, want all 13\n%s", got, expanded)
 	}
-	if !strings.HasSuffix(expanded, "    ...") {
-		t.Errorf("expanded card should end with an ellipsis when truncated\n%s", expanded)
+	if strings.HasSuffix(expanded, "…") {
+		t.Errorf("a diff inside the budget should not be elided\n%s", expanded)
 	}
 	if strings.Contains(expanded, "ctrl+o") {
 		t.Errorf("expanded card should not show the Ctrl+O hint\n%s", expanded)
+	}
+
+	// Past the diff budget the diff is cut with an ellipsis row: the two file
+	// headers plus maxToolDiffLines-3 additions are the visible rows.
+	long := newCard(maxToolDiffLines + 10)
+	long.expanded = true
+	expandedLong := stripANSI(long.render(theme, 60))
+	if got, want := strings.Count(expandedLong, "+line"), maxToolDiffLines-3; got != want {
+		t.Errorf("expanded card shows %d additions, want %d\n%s", got, want, expandedLong)
+	}
+	if !strings.HasSuffix(expandedLong, "    …") {
+		t.Errorf("expanded card should end with an ellipsis when truncated\n%s", expandedLong)
 	}
 }
 
@@ -506,7 +521,7 @@ func TestToolCardBashHeaderCapsAtThreeLines(t *testing.T) {
 	want := []string{
 		"⏺ bash(python3 - <<'PY'",
 		"  import json",
-		"  ...",
+		"  …",
 	}
 	for i, w := range want {
 		if lines[i] != w {

@@ -484,7 +484,7 @@ func TestTranscriptToolOutputsCollapseUntilExpanded(t *testing.T) {
 			t.Errorf("expanded transcript should hide %q past the cap:\n%s", hidden, expanded)
 		}
 	}
-	if got := strings.Count(expanded, "\n    ..."); got != 2 {
+	if got := strings.Count(expanded, "\n    …"); got != 2 {
 		t.Errorf("each expanded tool should have its own ellipsis row, got %d:\n%s", got, expanded)
 	}
 	if strings.Contains(expanded, "ctrl+o to expand") {
@@ -1075,9 +1075,11 @@ func TestTranscriptSpillKeepsEveryCardVisible(t *testing.T) {
 }
 
 // TestTranscriptSpillDoesNotRepeatPrintedContent guards the scrollback
-// bookkeeping: a group that spilled its head while live must not re-print that
-// head or its already-printed cards when it finally closes, and later cards must
-// still follow it in order.
+// bookkeeping: a group that spilled part of itself while live must not re-print
+// those cards when it finally closes, and later cards must still follow them in
+// order. The summary line is the one thing that is deliberately held back until
+// the group closes: it carries the tool counts, so printing it while the group
+// can still grow froze a stale "ran N shell commands" in scrollback.
 func TestTranscriptSpillDoesNotRepeatPrintedContent(t *testing.T) {
 	tr := newTranscript(DefaultTheme())
 	tr.setSize(100, 45)
@@ -1103,15 +1105,16 @@ func TestTranscriptSpillDoesNotRepeatPrintedContent(t *testing.T) {
 		printed = append(printed, chunk)
 	}
 	spilled := stripANSI(strings.Join(printed, "\n"))
-	if !strings.Contains(spilled, "ran 6 shell commands") {
-		t.Fatalf("spilled prefix missing the group summary line:\n%s", spilled)
+	if strings.Contains(spilled, "ran 6 shell commands") {
+		t.Errorf("spill must not freeze the summary line in scrollback:\n%s", spilled)
 	}
-	if strings.Contains(spilled, "first thought") == false {
+	if !strings.Contains(spilled, "first thought") {
 		t.Errorf("spilled prefix dropped the thought body:\n%s", spilled)
 	}
 
 	// A late card joins the same group and the group then closes: the drain must
-	// emit only that card, never the head or the earlier cards again.
+	// emit only that card plus the summary - which now counts it - never the
+	// already-printed cards again.
 	tr.addToolCard(&toolCard{
 		id:       "late",
 		name:     "bash",
@@ -1124,8 +1127,8 @@ func TestTranscriptSpillDoesNotRepeatPrintedContent(t *testing.T) {
 	if !strings.Contains(drained, "cmd-late") {
 		t.Errorf("drain after a late card missed it:\n%s", drained)
 	}
-	if strings.Contains(drained, "ran 6 shell commands") {
-		t.Errorf("drain re-printed the already-spilled summary:\n%s", drained)
+	if !strings.Contains(drained, "ran 7 shell commands") {
+		t.Errorf("drain should print the summary with the late call counted:\n%s", drained)
 	}
 	for i := 0; i < 6; i++ {
 		if strings.Contains(drained, fmt.Sprintf("cmd-%02d", i)) {

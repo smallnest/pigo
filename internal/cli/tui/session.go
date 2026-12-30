@@ -1056,6 +1056,6 @@ func replayToolCard(call agentcore.ToolCallContent, res agentcore.ToolResultMess
 		card.diff = diff
 		result = stripDiffTail(result)
 	}
-	card.response = parseToolResult(result)
+	card.response = parseToolResultFor(call.Name, result)
 	return card
 }

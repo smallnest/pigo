@@ -46,6 +46,15 @@ type toolStartMsg struct {
 	id    string
 	name  string
 	input map[string]any
+	// batchID, batchSize and index identify the call's batch (one assistant
+	// message's tool calls), how many calls it holds and this call's position in
+	// it. A parallel batch starts its calls from concurrent goroutines, so the
+	// messages arrive in an arbitrary order; index lets the transcript restore
+	// the source order, and batchSize tells it when every call has arrived so the
+	// batch's rows are settled (see transcript.addToolCard, cardRuns).
+	batchID   int
+	batchSize int
+	index     int
 }
 
 // toolUpdateMsg carries a partial result streamed during a tool's execution.

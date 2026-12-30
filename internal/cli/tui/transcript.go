@@ -85,17 +85,24 @@ type activityBlock struct {
 	tools    []*toolCard
 	duration time.Duration
 
-	// spilledHead / spilledCards / spilledThoughtLen record how much of the
+	// spilledCards / spilledThoughtLen / spilledSummary record how much of the
 	// group has already been printed into native scrollback. While a group is
 	// live the inline frame is height-bounded, so an expanded group with many
 	// cards cannot fit it; printing the finished prefix instead of hiding it
 	// behind the row cap keeps every card reachable (see spillActivity).
-	// spilledHead freezes the summary line and its thought; a thought that
-	// arrives later (turn-end) is rendered from spilledThoughtLen onward so no
-	// reasoning text is lost to the freeze.
-	spilledHead       bool
+	// spilledThoughtLen tracks a thought that arrived late so no reasoning text
+	// is lost; spilledSummary marks the summary line as printed. The summary is
+	// deliberately NOT printed while the group can still grow: it carries the
+	// tool counts, and a scrollback line can never be revised, so printing it
+	// early froze e.g. "ran 14 shell commands" while later calls kept arriving.
 	spilledCards      int
 	spilledThoughtLen int
+	spilledSummary    bool
+}
+
+// spilled reports whether any part of the group has already gone to scrollback.
+func (a *activityBlock) spilled() bool {
+	return a.spilledCards > 0 || a.spilledThoughtLen > 0 || a.spilledSummary
 }
 
 // transcript is the scrolling message log. It wraps a viewport.Model and keeps
@@ -283,12 +290,40 @@ func (t *transcript) addToolCard(c *toolCard) {
 	}
 	if t.activeActivity >= 0 && t.activeActivity < len(t.blocks) &&
 		t.blocks[t.activeActivity].activity != nil {
-		t.blocks[t.activeActivity].activity.tools = append(t.blocks[t.activeActivity].activity.tools, c)
+		a := t.blocks[t.activeActivity].activity
+		a.tools = insertCardInBatch(a.tools, c)
 		t.reflow()
 		return
 	}
 	t.blocks = append(t.blocks, transcriptBlock{role: roleTool, card: c})
 	t.reflow()
+}
+
+// insertCardInBatch appends c to the group's cards but keeps the calls of one
+// batch in source order. A parallel batch emits its start events from
+// concurrent goroutines, so arrival order is arbitrary and the card rows would
+// otherwise shuffle from run to run. Batches never overlap - ExecuteToolCalls
+// waits for the whole batch before the loop starts the next turn - so scanning
+// back over the trailing cards of c's own batch finds the insertion point.
+func insertCardInBatch(tools []*toolCard, c *toolCard) []*toolCard {
+	if c == nil || c.batch == 0 {
+		return append(tools, c)
+	}
+	at := len(tools)
+	for at > 0 {
+		prev := tools[at-1]
+		if prev == nil || prev.batch != c.batch || prev.index <= c.index {
+			break
+		}
+		at--
+	}
+	if at == len(tools) {
+		return append(tools, c)
+	}
+	tools = append(tools, nil)
+	copy(tools[at+1:], tools[at:])
+	tools[at] = c
+	return tools
 }
 
 func (t *transcript) startActivity() {
@@ -691,7 +726,7 @@ func (t *transcript) drainCommitted() string {
 		// remainder is still owed to scrollback.
 		var rendered string
 		if t.blocks[i].role == roleActivity {
-			rendered = t.spillActivity(t.blocks[i].activity)
+			rendered = t.flushActivity(t.blocks[i].activity)
 		} else {
 			rendered = t.renderBlockCached(i)
 		}
@@ -874,6 +909,8 @@ func (t transcript) renderBlock(blk transcriptBlock, streaming bool) string {
 // visible, while each card's output toggles independently with Ctrl+O. The
 // whole group is rendered here for width reflows and full replays; the live
 // inline frame renders only the unspilled remainder (renderActivityRemainder).
+// Full renders keep the summary above the cards, which is the order a group
+// that never spilled is printed in.
 func (t transcript) renderActivity(activity *activityBlock) string {
 	summary := activitySummary(activity, t.showThinking, t.showTools)
 	if summary == "" {
@@ -881,11 +918,7 @@ func (t transcript) renderActivity(activity *activityBlock) string {
 	}
 	parts := t.activitySummaryParts(activity)
 	parts = append(parts, t.activityThoughtParts(activity, 0)...)
-	if t.showTools {
-		for _, card := range activity.tools {
-			parts = append(parts, card.render(t.theme, t.width))
-		}
-	}
+	parts = append(parts, t.renderActivityCards(activity, 0)...)
 	return strings.Join(parts, "\n\n")
 }
 
@@ -913,25 +946,203 @@ func (t transcript) activityThoughtParts(activity *activityBlock, from int) []st
 	return []string{t.renderMarked(" ", t.theme.Spinner, t.theme.System, rest, false)}
 }
 
-// renderActivityRemainder renders only the part of an activity group that has
-// not been printed to scrollback yet: the summary and thought while the head is
-// still unspilled, a thought that arrived after the head was frozen, and the
-// cards past spilledCards. It is what the height-bounded live inline frame
-// renders, so a spilled group never hides cards behind the row cap.
-func (t transcript) renderActivityRemainder(activity *activityBlock) string {
-	var parts []string
-	if !activity.spilledHead {
-		parts = append(parts, t.activitySummaryParts(activity)...)
-		parts = append(parts, t.activityThoughtParts(activity, 0)...)
-	} else {
-		parts = append(parts, t.activityThoughtParts(activity, activity.spilledThoughtLen)...)
+// cardRun is one rendered unit of an activity group's cards: a single card, or
+// a run of consecutive same-batch, same-tool calls that share one row. start is
+// the card index the run begins at, which is the unit the spill cursor advances
+// by: a merged row is printed once for the whole run, so the cursor has to move
+// past all of its cards.
+type cardRun struct {
+	start int
+	cards []*toolCard
+}
+
+// end reports the card index just past the run.
+func (r cardRun) end() int { return r.start + len(r.cards) }
+
+// batch reports the batch the run came from, or 0 when it carries no batch
+// information (a hand-built card, or a call that no true batch dispatched).
+func (r cardRun) batch() int {
+	for _, c := range r.cards {
+		if c != nil {
+			return c.batch
+		}
 	}
-	if t.showTools {
-		for i := activity.spilledCards; i < len(activity.tools); i++ {
-			if card := activity.tools[i]; card != nil {
-				parts = append(parts, card.render(t.theme, t.width))
+	return 0
+}
+
+// running reports whether any call of the run is still executing.
+func (r cardRun) running() bool {
+	for _, c := range r.cards {
+		if c != nil && c.state == cardRunning {
+			return true
+		}
+	}
+	return false
+}
+
+// cardRuns groups the group's cards into rendered runs. Consecutive cards that
+// one batch dispatched to the same tool merge into a single run, so a
+// fourteen-call parallel bash batch is one "bash × 14" row instead of fourteen
+// rows; a card with no batch information always stands alone, so look-alike
+// calls from different turns are never merged together.
+func cardRuns(tools []*toolCard) []cardRun {
+	runs := make([]cardRun, 0, len(tools))
+	for i := 0; i < len(tools); {
+		card := tools[i]
+		j := i + 1
+		if card != nil && card.batch != 0 {
+			for j < len(tools) {
+				next := tools[j]
+				if next == nil || next.batch != card.batch || !strings.EqualFold(next.name, card.name) {
+					break
+				}
+				j++
 			}
 		}
+		runs = append(runs, cardRun{start: i, cards: tools[i:j]})
+		i = j
+	}
+	return runs
+}
+
+// inFlightBatches reports the batches of this group that are still in flight:
+// at least one of their calls is executing, or not every call the batch holds
+// has reported its start yet. What a card of such a batch will finally show -
+// a merged row, an expanded body, its status marker - is not settled until the
+// batch completes, so its cards render compactly and stay out of scrollback
+// (see renderRun and spillActivityCards).
+func (a *activityBlock) inFlightBatches() map[int]bool {
+	type progress struct {
+		count   int
+		size    int
+		running bool
+	}
+	seen := map[int]*progress{}
+	for _, card := range a.tools {
+		if card == nil || card.batch == 0 {
+			continue
+		}
+		p := seen[card.batch]
+		if p == nil {
+			p = &progress{}
+			seen[card.batch] = p
+		}
+		p.count++
+		if card.batchSize > p.size {
+			p.size = card.batchSize
+		}
+		if card.state == cardRunning {
+			p.running = true
+		}
+	}
+	inFlight := make(map[int]bool, len(seen))
+	for id, p := range seen {
+		if p.running || (p.size > 0 && p.count < p.size) {
+			inFlight[id] = true
+		}
+	}
+	return inFlight
+}
+
+// renderRun renders one run for the live transcript: several look-alike calls
+// of a settled batch collapse into a single "bash × N" row (renderMergedRun),
+// while a single call, a run containing a failure, and an expanded run render
+// card by card. While the run's batch is still in flight it collapses whatever
+// the Ctrl+O preference says, and the bodies of its finished calls are deferred
+// until the batch completes: rendering them now is what pushed a many-call
+// parallel batch past the height-bounded live frame, and they cannot move to
+// scrollback yet because the batch's rows are not settled.
+func (t transcript) renderRun(run cardRun, inFlight map[int]bool) []string {
+	cards := make([]*toolCard, 0, len(run.cards))
+	for _, c := range run.cards {
+		if c != nil {
+			cards = append(cards, c)
+		}
+	}
+	if len(cards) == 0 {
+		return nil
+	}
+	live := false
+	if b := cards[0].batch; b != 0 {
+		live = inFlight[b]
+	}
+	merge := len(cards) > 1 && !runWarns(cards) && (live || !runExpanded(cards))
+	if merge {
+		return []string{renderMergedRun(cards, t.theme, t.width)}
+	}
+	parts := make([]string, 0, len(cards))
+	for _, card := range cards {
+		rendered := card
+		if live && card.expanded {
+			// Suppress only the body: the card's own state stays untouched so
+			// Ctrl+O keeps its meaning once the batch settles.
+			clone := *card
+			clone.expanded = false
+			rendered = &clone
+		}
+		if s := rendered.render(t.theme, t.width); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return parts
+}
+
+// runExpanded reports whether any call of the run is expanded, which is what
+// keeps the run card-by-card instead of collapsed into one row.
+func runExpanded(cards []*toolCard) bool {
+	for _, c := range cards {
+		if c != nil && (c.expanded || c.alwaysExpanded()) {
+			return true
+		}
+	}
+	return false
+}
+
+// runWarns reports whether any call of the run failed. A failed call keeps its
+// own row and its error line, so a run with a failure is never merged.
+func runWarns(cards []*toolCard) bool {
+	for _, c := range cards {
+		if c != nil && c.state == cardWarn {
+			return true
+		}
+	}
+	return false
+}
+
+// renderActivityCards renders the group's cards from card index from onward, one
+// run at a time. from is always a run boundary: the spill cursor only ever moves
+// past a whole run.
+func (t transcript) renderActivityCards(activity *activityBlock, from int) []string {
+	if !t.showTools {
+		return nil
+	}
+	inFlight := activity.inFlightBatches()
+	var parts []string
+	for _, run := range cardRuns(activity.tools) {
+		if run.end() <= from {
+			continue
+		}
+		parts = append(parts, t.renderRun(run, inFlight)...)
+	}
+	return parts
+}
+
+// renderActivityRemainder renders only the part of an activity group that has
+// not been printed to scrollback yet. A group that has spilled nothing renders
+// exactly like the full group (summary, thought, cards); once its finished
+// prefix is in scrollback the remainder is the outstanding thought, the runs
+// past spilledCards (see renderRun), and - until the group closes and
+// flushActivity prints it - the summary line, which stays live so its tool
+// counts keep counting the calls that arrive while the group grows.
+func (t transcript) renderActivityRemainder(activity *activityBlock) string {
+	if !activity.spilled() {
+		return t.renderActivity(activity)
+	}
+	var parts []string
+	parts = append(parts, t.activityThoughtParts(activity, activity.spilledThoughtLen)...)
+	parts = append(parts, t.renderActivityCards(activity, activity.spilledCards)...)
+	if !activity.spilledSummary {
+		parts = append(parts, t.activitySummaryParts(activity)...)
 	}
 	if len(parts) == 0 {
 		return ""
@@ -939,39 +1150,88 @@ func (t transcript) renderActivityRemainder(activity *activityBlock) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// spillActivity prints the group's head and its contiguous prefix of finished
-// cards, recording how far it got so the live frame renders only the remainder.
-// A still-running card stops the prefix: its header icon and output are still
-// changing, so it must stay live. It returns the chunk to write to scrollback,
-// which is empty when there was nothing new to print.
+// spillActivity prints the part of a still-growing group that is finished - the
+// outstanding thought body and the contiguous prefix of finished cards -
+// recording how far it got so the live frame renders only the remainder. A
+// still-running card stops the prefix: its header icon and output are still
+// changing, so it must stay live. The summary line is never spilled here: it
+// carries the group's tool counts and would be frozen at whatever it happened
+// to say, which is the bug that hid later calls behind a stale "ran N shell
+// commands". It is printed once by flushActivity when the group closes.
+// Returns the chunk to write to scrollback, empty when nothing new was due.
 func (t transcript) spillActivity(activity *activityBlock) string {
 	if activity == nil {
 		return ""
 	}
 	var parts []string
-	if !activity.spilledHead {
-		parts = append(parts, t.activitySummaryParts(activity)...)
-		parts = append(parts, t.activityThoughtParts(activity, 0)...)
-		activity.spilledHead = true
-		activity.spilledThoughtLen = len(activity.thought)
-	} else {
-		parts = append(parts, t.activityThoughtParts(activity, activity.spilledThoughtLen)...)
-		activity.spilledThoughtLen = len(activity.thought)
-	}
-	upTo := activity.spilledCards
-	for t.showTools && upTo < len(activity.tools) {
-		card := activity.tools[upTo]
-		if card == nil || card.state == cardRunning {
-			break
-		}
-		parts = append(parts, card.render(t.theme, t.width))
-		upTo++
-	}
-	activity.spilledCards = upTo
+	parts = append(parts, t.activityThoughtParts(activity, activity.spilledThoughtLen)...)
+	activity.spilledThoughtLen = len(activity.thought)
+	parts = append(parts, t.spillActivityCards(activity, false)...)
 	if len(parts) == 0 {
 		return ""
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// flushActivity prints what a closed group still owes to scrollback: the
+// finished cards not yet spilled and its summary line, which is only accuracy-
+// safe to print now that no further call can join the group. Cards come before
+// the summary because they were spilled first; the summary therefore reads as
+// the group's footer for a group tall enough to have spilled, while a group
+// that fit on screen keeps the summary above its cards.
+func (t transcript) flushActivity(activity *activityBlock) string {
+	if activity == nil {
+		return ""
+	}
+	var parts []string
+	parts = append(parts, t.activityThoughtParts(activity, activity.spilledThoughtLen)...)
+	activity.spilledThoughtLen = len(activity.thought)
+	parts = append(parts, t.spillActivityCards(activity, true)...)
+	if !activity.spilledSummary {
+		parts = append(parts, t.activitySummaryParts(activity)...)
+		activity.spilledSummary = true
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// spillActivityCards prints the runs of the group that are settled enough to
+// become scrollback and advances the cursor past them. A run is settled when
+// nothing in it is running and, for a call that came from a batch, when the
+// whole batch has arrived and finished: a card's final rows (merged into a
+// "× N" row or expanded per call) are only decided once its batch is complete,
+// and a scrollback line can never be revised. Because ExecuteToolCalls never
+// overlaps batches, stopping at the first unsettled run stops everything after
+// it too. force prints whatever is left regardless of stability, which is only
+// safe once the group has closed and can no longer grow.
+func (t transcript) spillActivityCards(activity *activityBlock, force bool) []string {
+	if !t.showTools {
+		return nil
+	}
+	var inFlight map[int]bool
+	if !force {
+		inFlight = activity.inFlightBatches()
+	}
+	var parts []string
+	for _, run := range cardRuns(activity.tools) {
+		if run.end() <= activity.spilledCards {
+			continue
+		}
+		if !force {
+			if b := run.batch(); b != 0 {
+				if inFlight[b] {
+					break
+				}
+			} else if run.running() {
+				break
+			}
+		}
+		parts = append(parts, t.renderRun(run, inFlight)...)
+		activity.spilledCards = run.end()
+	}
+	return parts
 }
 
 // hasUnflushedActivity reports whether the live inline region holds an activity
@@ -1064,7 +1324,7 @@ func (t transcript) hasPrinted() bool {
 func (t *transcript) resetSpill() {
 	for i := range t.blocks {
 		if a := t.blocks[i].activity; a != nil {
-			a.spilledHead = false
+			a.spilledSummary = false
 			a.spilledCards = 0
 			a.spilledThoughtLen = 0
 		}

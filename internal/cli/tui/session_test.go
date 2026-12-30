@@ -282,8 +282,10 @@ func TestSeedTranscriptRebuildsToolCards(t *testing.T) {
 	if strings.Contains(out, "ctrl+o") {
 		t.Errorf("replayed card should not carry a Ctrl+O hint row:\n%s", out)
 	}
-	if strings.Contains(out, "not found") {
-		t.Errorf("replayed failed card should hide its output until expanded:\n%s", out)
+	// A failed card keeps the first row of its error visible while collapsed: the
+	// colored marker alone is too little to act on.
+	if !strings.Contains(out, "not found") {
+		t.Errorf("replayed failed card should keep its error row visible:\n%s", out)
 	}
 	for _, card := range cards {
 		card.expanded = true
