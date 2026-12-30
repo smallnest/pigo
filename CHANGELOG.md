@@ -11,6 +11,46 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.37] - 2026-12-30
+
+### Changed
+- **`/recap` now waits up to 3 minutes** (was 60s) before reporting a timeout, so
+  slow reasoning models can finish a recap instead of being abandoned mid-flight.
+  Ctrl-C (REPL) and quitting (TUI) still cancel immediately.
+- **One shared conversation digest for `/recap` and next-prompt prediction**: the
+  bounded transcript rendering, per-role clipping, rune truncation, and tool-call
+  summary used to be duplicated (and already drifting) between `internal/recap`
+  and `internal/predict`; they now live in `internal/digest`.
+- **Independent tool calls are batched into one round trip**: the OpenAI Chat
+  Completions and Responses request encoders now send `parallel_tool_calls: true`
+  explicitly (previously omitted, leaving the gateway default in charge — several
+  OpenAI-compatible gateways default it off) for the model families that accept
+  the field, and only when tools are actually present. The base system prompt
+  gained matching guidance: emit several independent tool calls in one assistant
+  message (or chain commands with `&&` in one bash call) rather than one call per
+  turn, and never batch a call whose arguments depend on an earlier result.
+
+### Fixed
+- **Empty tool results no longer print a `⎿ (no output)` row**: a completed tool
+  card whose result was empty rendered a dim placeholder under its header in
+  both collapsed and expanded states. The header already says which tool ran
+  with what argument, so an empty result is now silent.
+- **Manual `/recap` no longer goes silent when the conversation moves on**: a
+  stale recap result used to be dropped without a word, leaving the user who
+  asked for it with nothing. It now reports that the recap was discarded and
+  clears the working state; automatic recaps stay quiet as before.
+- **`/recap <args>` prints a usage note** instead of falling through to the
+  shared registry's no-op placeholder builtin (which printed nothing at all).
+- **Recaps on reasoning models no longer come back empty**: the 512-token cap was
+  routinely consumed by the hidden reasoning channel on o-series/gpt-5 models
+  (a 512 `max_completion_tokens` budget with no `reasoning_effort`). Reasoning
+  models now get a 4096-token cap, and a `stop_reason=length` reply with no text
+  reports "output truncated before a recap was produced" instead of a vague
+  "produced empty output".
+- **Recap errors are prefixed once**: the recap package dropped its internal
+  `recap: ` prefix, so callers rendering `recap failed: <err>` no longer print
+  `recap failed: recap: ...`.
+
 ## [0.5.36] - 2026-12-30
 
 ### Changed
@@ -776,7 +816,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.36...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.37...HEAD
+[0.5.37]: https://github.com/smallnest/pigo/compare/v0.5.36...v0.5.37
 [0.5.36]: https://github.com/smallnest/pigo/compare/v0.5.35...v0.5.36
 [0.5.32]: https://github.com/smallnest/pigo/compare/v0.5.31...v0.5.32
 [0.5.31]: https://github.com/smallnest/pigo/compare/v0.5.30...v0.5.31
