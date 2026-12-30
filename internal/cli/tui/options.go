@@ -88,6 +88,10 @@ type Options struct {
 	// unfocused. cmd/pigo sets it from [recap] enabled (default true); manual
 	// /recap works regardless.
 	AutoRecap bool
+	// AutoRecapIdle is how long the terminal must stay unfocused before an
+	// automatic recap fires. cmd/pigo sets it from [recap] idle_seconds; zero
+	// or negative falls back to config.DefaultRecapIdleSeconds.
+	AutoRecapIdle time.Duration
 
 	// Theme selects the TUI palette: auto|dark|light|dark-colorblind|
 	// light-colorblind|dark-ansi|light-ansi. cmd/pigo sets it from --theme or

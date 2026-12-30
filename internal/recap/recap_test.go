@@ -77,12 +77,12 @@ func TestTurnCountAndEligibility(t *testing.T) {
 	if got := TurnCount(msgs); got != 2 {
 		t.Fatalf("TurnCount = %d, want 2", got)
 	}
-	if EligibleForAuto(msgs) {
-		t.Fatal("two completed turns should not be eligible")
-	}
-	msgs = append(msgs, agentcore.AssistantMessage{RoleField: agentcore.RoleAssistant})
+	// MinAutoTurns is 1: a single completed turn already justifies a recap.
 	if !EligibleForAuto(msgs) {
-		t.Fatal("three completed turns should be eligible")
+		t.Fatal("completed turns should be eligible for auto recap")
+	}
+	if EligibleForAuto(agentcore.MessageList{agentcore.UserMessage{RoleField: agentcore.RoleUser}}) {
+		t.Fatal("an unanswered prompt must not be eligible for auto recap")
 	}
 }
 
@@ -100,8 +100,11 @@ func TestTurnCountIgnoresIncompleteReplies(t *testing.T) {
 	if got := TurnCount(msgs); got != 1 {
 		t.Fatalf("TurnCount = %d, want 1 successful turn", got)
 	}
-	if EligibleForAuto(msgs) {
-		t.Fatal("one successful turn should not be eligible for auto recap")
+	if !EligibleForAuto(msgs) {
+		t.Fatal("one successful turn should be eligible for auto recap")
+	}
+	if EligibleForAuto(msgs[:6]) {
+		t.Fatal("only errored/aborted/tool-use replies must not be eligible for auto recap")
 	}
 }
 

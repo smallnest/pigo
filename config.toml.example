@@ -149,6 +149,12 @@ no_skills = false
 # memory = 800
 # recall = 1200
 
+# [recap] controls the TUI's background session recap. A recap is one plain
+# text session summary; it never rewrites history or persists anything.
+# [recap]
+# enabled = true       # false disables automatic recaps (manual /recap still works)
+# idle_seconds = 60    # how long the terminal must stay unfocused before a recap is requested
+
 # [compaction] tunes auto-compaction.
 # [compaction]
 # max_context accepts a token count (300000), a K/M suffix ("300K", "1M"), or a

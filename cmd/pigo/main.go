@@ -187,6 +187,10 @@ type cliOptions struct {
 	// loses focus. It is populated by applyFileConfig from [recap] enabled and
 	// defaults to true; manual /recap is unaffected.
 	autoRecap bool
+	// autoRecapIdle is how long the terminal must stay unfocused before an
+	// automatic recap fires. It is populated by applyFileConfig from
+	// [recap] idle_seconds and defaults to config.DefaultRecapIdleSeconds.
+	autoRecapIdle time.Duration
 	// theme selects the TUI color theme (auto|dark|light|dark-colorblind|
 	// light-colorblind|dark-ansi|light-ansi). Precedence: --theme > config.toml
 	// > auto.
@@ -360,6 +364,7 @@ func main() {
 	// malformed (a parse warning must not silently turn it off).
 	opts := cliOptions{
 		autoRecap:     true,
+		autoRecapIdle: config.DefaultRecapIdleSeconds * time.Second,
 		showThinking:  true,
 		showToolCalls: true,
 		features:      config.DefaultResolvedFeatures(),
@@ -564,8 +569,10 @@ func applyFileConfig(opts *cliOptions, cfg config.FileConfig, changed func(strin
 	// Config. NewConfig treats a nil enabled as true, so dream is on by default.
 	opts.dreamCfg = dream.NewConfig(cfg.Dream.Enabled, cfg.Dream.IntervalDays, cfg.Dream.RecentSessions).WithModel(cfg.Dream.Model)
 	// [recap] also has no CLI flag. An absent table or key defaults to on;
-	// enabled = false disables only automatic TUI recaps.
+	// enabled = false disables only automatic TUI recaps. idle_seconds debounces
+	// the trigger and falls back to config.DefaultRecapIdleSeconds.
 	opts.autoRecap = cfg.Recap.IsEnabled()
+	opts.autoRecapIdle = cfg.Recap.IdleDelay()
 	opts.showThinking = cfg.IsShowThinking()
 	opts.showToolCalls = cfg.IsShowToolCalls()
 	opts.predictPrompt = cfg.IsPredictPrompt()
@@ -1048,6 +1055,7 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 				CliPrompts:        opts.promptTemplates,
 				NoPromptTemplates: opts.noPromptTemplates,
 				AutoRecap:         opts.autoRecap,
+				AutoRecapIdle:     opts.autoRecapIdle,
 				Theme:             opts.theme,
 				HideThinking:      !opts.showThinking,
 				HideToolCalls:     !opts.showToolCalls,

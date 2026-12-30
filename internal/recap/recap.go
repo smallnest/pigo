@@ -21,8 +21,9 @@ const (
 	// MaxChars is the maximum length of a recap in Unicode characters.
 	MaxChars = 400
 	// MinAutoTurns is the minimum number of completed user turns before an
-	// automatic recap may be generated.
-	MinAutoTurns = 3
+	// automatic recap may be generated. One completed turn is enough: the first
+	// return to a fresh session is exactly when a recap is most useful.
+	MinAutoTurns = 1
 	// RequestTimeout bounds one recap request.
 	RequestTimeout = 60 * time.Second
 

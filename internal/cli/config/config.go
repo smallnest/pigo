@@ -263,17 +263,36 @@ func (c StatusLineConfig) Timeout() time.Duration {
 	return time.Duration(ms) * time.Millisecond
 }
 
+// DefaultRecapIdleSeconds is how long the terminal must stay unfocused before
+// an automatic recap is requested, unless [recap] idle_seconds overrides it.
+const DefaultRecapIdleSeconds = 60
+
 // RecapConfig is the [recap] TOML table for automatic session recaps.
 // Enabled is a pointer so an absent key (nil) stays distinct from an explicit
 // false: nil is treated as true, only enabled = false turns auto-recap off.
+// IdleSeconds debounces the trigger: automatic recaps only run once the
+// terminal has been unfocused for that long, so a glance at another window
+// does not spend a provider request.
 type RecapConfig struct {
-	Enabled *bool `toml:"enabled"`
+	Enabled     *bool `toml:"enabled"`
+	IdleSeconds *int  `toml:"idle_seconds"`
 }
 
 // IsEnabled reports whether automatic recap is enabled. An absent value
 // defaults to true.
 func (c RecapConfig) IsEnabled() bool {
 	return c.Enabled == nil || *c.Enabled
+}
+
+// IdleDelay returns how long the terminal must stay unfocused before an
+// automatic recap is requested. An absent or non-positive idle_seconds falls
+// back to DefaultRecapIdleSeconds.
+func (c RecapConfig) IdleDelay() time.Duration {
+	secs := DefaultRecapIdleSeconds
+	if c.IdleSeconds != nil && *c.IdleSeconds > 0 {
+		secs = *c.IdleSeconds
+	}
+	return time.Duration(secs) * time.Second
 }
 
 // IsShowThinking reports whether thinking/reasoning blocks should be displayed.

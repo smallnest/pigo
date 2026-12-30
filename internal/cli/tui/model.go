@@ -282,7 +282,7 @@ func NewModel(opts Options) Model {
 		pastes:        make(map[int]string),
 		images:        make(map[int]string),
 		statusEnabled: programstatus.IsTerminal(os.Stdout),
-		recap:         newRecapState(opts.AutoRecap),
+		recap:         newRecapState(opts.AutoRecap, opts.AutoRecapIdle),
 		prediction:    newPredictionState(opts.PredictPrompt),
 	}
 }

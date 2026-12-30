@@ -6,12 +6,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/smallnest/pigo/internal/cli/config"
 	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/recap"
-)
-
-const (
-	autoRecapDelay = 3 * time.Minute
 )
 
 // recapState owns the automatic recap lifecycle: terminal focus, timer and
@@ -20,16 +17,24 @@ const (
 type recapState struct {
 	enabled         bool
 	focused         bool
+	idle            time.Duration
 	timerSeq        int
 	requestSeq      int
 	conversationRev int
 	lastAutoRev     int
 }
 
-func newRecapState(enabled bool) recapState {
+// newRecapState builds the recap lifecycle state. A non-positive idle falls
+// back to the configured default so the timer is always armed with a real
+// delay.
+func newRecapState(enabled bool, idle time.Duration) recapState {
+	if idle <= 0 {
+		idle = config.DefaultRecapIdleSeconds * time.Second
+	}
 	return recapState{
 		enabled:     enabled,
 		focused:     true,
+		idle:        idle,
 		lastAutoRev: -1,
 	}
 }
@@ -75,7 +80,7 @@ func (m *Model) scheduleAutoRecap() tea.Cmd {
 	m.recap.timerSeq++
 	seq := m.recap.timerSeq
 	rev := m.recap.conversationRev
-	return tea.Tick(autoRecapDelay, func(time.Time) tea.Msg {
+	return tea.Tick(m.recap.idle, func(time.Time) tea.Msg {
 		return recapTimerMsg{seq: seq, turns: turns, rev: rev}
 	})
 }

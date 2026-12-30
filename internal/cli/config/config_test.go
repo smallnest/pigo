@@ -293,6 +293,36 @@ func TestLoadFileConfig_RecapTable(t *testing.T) {
 	if !(RecapConfig{Enabled: &enabled}).IsEnabled() {
 		t.Fatal("explicit enabled = true should enable auto recap")
 	}
+	// idle_seconds is optional plumbing here; IdleDelay owns the 60s default.
+	if got := (RecapConfig{}).IdleDelay(); got != DefaultRecapIdleSeconds*time.Second {
+		t.Fatalf("absent idle_seconds = %v, want %ds", got, DefaultRecapIdleSeconds)
+	}
+	zero, negative := 0, -5
+	for _, v := range []*int{&zero, &negative} {
+		if got := (RecapConfig{IdleSeconds: v}).IdleDelay(); got != DefaultRecapIdleSeconds*time.Second {
+			t.Fatalf("non-positive idle_seconds = %v, want default", got)
+		}
+	}
+	if got := cfg.Recap.IdleDelay(); got != DefaultRecapIdleSeconds*time.Second {
+		t.Fatalf("absent idle_seconds in file = %v, want default", got)
+	}
+}
+
+func TestLoadFileConfig_RecapIdleSeconds(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[recap]\nidle_seconds = 45\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFileConfig(path)
+	if err != nil {
+		t.Fatalf("LoadFileConfig: %v", err)
+	}
+	if got := cfg.Recap.IdleDelay(); got != 45*time.Second {
+		t.Fatalf("[recap] idle_seconds = 45 resolved to %v, want 45s", got)
+	}
+	if !cfg.Recap.IsEnabled() {
+		t.Fatal("idle_seconds alone must leave auto recap enabled")
+	}
 }
 
 func TestLoadFileConfig_StatusLine(t *testing.T) {

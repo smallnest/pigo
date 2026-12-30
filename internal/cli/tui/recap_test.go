@@ -4,10 +4,12 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/cli/config"
 )
 
 type recapCall struct {
@@ -183,11 +185,28 @@ func TestRecapAutoTriggersOnBlurAndDeduplicates(t *testing.T) {
 	}
 }
 
-func TestRecapAutoNeedsThreeTurns(t *testing.T) {
-	m := newRecapModel(t, 2, true)
-	_, cmd := m.Update(tea.BlurMsg{})
-	if cmd != nil {
-		t.Fatal("two completed turns should not arm automatic recap")
+func TestRecapAutoNeedsOneTurn(t *testing.T) {
+	if _, cmd := newRecapModel(t, 0, true).Update(tea.BlurMsg{}); cmd != nil {
+		t.Fatal("an empty conversation should not arm automatic recap")
+	}
+	if _, cmd := newRecapModel(t, 1, true).Update(tea.BlurMsg{}); cmd == nil {
+		t.Fatal("one completed turn should arm automatic recap")
+	}
+}
+
+func TestRecapIdleDelayConfigurable(t *testing.T) {
+	if got := newRecapModel(t, 1, true).recap.idle; got != config.DefaultRecapIdleSeconds*time.Second {
+		t.Fatalf("default idle = %v, want %ds", got, config.DefaultRecapIdleSeconds)
+	}
+	if got := newRecapState(true, 0).idle; got != config.DefaultRecapIdleSeconds*time.Second {
+		t.Fatalf("non-positive idle = %v, want default", got)
+	}
+	if got := newRecapState(true, 5*time.Second).idle; got != 5*time.Second {
+		t.Fatalf("configured idle = %v, want 5s", got)
+	}
+	m := NewModel(Options{AutoRecap: true, AutoRecapIdle: 15 * time.Second})
+	if m.recap.idle != 15*time.Second {
+		t.Fatalf("Options.AutoRecapIdle not applied, idle = %v", m.recap.idle)
 	}
 }
 
