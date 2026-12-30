@@ -91,3 +91,18 @@ func TestREPLRecapTimeout(t *testing.T) {
 		t.Fatalf("timed-out recap output = %q", out.String())
 	}
 }
+
+func TestREPLRecapUsageOnArguments(t *testing.T) {
+	p := &replProvider{reply: "should not be called"}
+	deps, _ := newTestDeps(t, p)
+	var out bytes.Buffer
+	if err := runREPL(strings.NewReader("/recap now\n/exit\n"), &out, deps); err != nil {
+		t.Fatalf("runREPL: %v", err)
+	}
+	if p.calls != 0 {
+		t.Fatalf("/recap with arguments called provider %d times, want 0", p.calls)
+	}
+	if !strings.Contains(out.String(), "usage: /recap") {
+		t.Fatalf("/recap with arguments should print usage, got:\n%s", out.String())
+	}
+}

@@ -5,9 +5,11 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/digest"
 	"github.com/smallnest/pigo/internal/provider"
 )
 
@@ -153,7 +155,7 @@ func TestGenerate(t *testing.T) {
 	if p.req.Config.Extra["max_tokens"] != 128 || p.req.Config.Extra["service_tier"] != "fast" {
 		t.Errorf("extra = %#v", p.req.Config.Extra)
 	}
-	prompt := textOf(p.req.Context.Messages[0].(agentcore.UserMessage).Content)
+	prompt := digest.TextOf(p.req.Context.Messages[0].(agentcore.UserMessage).Content)
 	for _, want := range []string{"[User]: fix the failing tests", "[Assistant]: Updated the parser", "under 400 characters"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt missing %q:\n%s", want, prompt)
@@ -182,25 +184,102 @@ func TestGenerateProviderFailure(t *testing.T) {
 	}
 }
 
-func TestBuildTranscriptStaysBounded(t *testing.T) {
-	msgs := make(agentcore.MessageList, 0, 200)
-	for i := 0; i < 100; i++ {
-		msgs = append(msgs,
-			agentcore.UserMessage{
-				RoleField: agentcore.RoleUser,
-				Content:   agentcore.ContentList{agentcore.NewTextContent(strings.Repeat("u", 3000))},
-			},
-			agentcore.AssistantMessage{
-				RoleField: agentcore.RoleAssistant,
-				Content:   agentcore.ContentList{agentcore.NewTextContent(strings.Repeat("a", 3000))},
-			},
-		)
+func TestRequestTimeoutIsThreeMinutes(t *testing.T) {
+	if RequestTimeout != 3*time.Minute {
+		t.Fatalf("RequestTimeout = %v, want 3m", RequestTimeout)
 	}
-	got := buildTranscript(msgs)
-	if n := utf8.RuneCountInString(got); n > maxPromptChars {
-		t.Fatalf("transcript length = %d, want <= %d", n, maxPromptChars)
+}
+
+func TestGenerateErrorsCarryNoPackagePrefix(t *testing.T) {
+	// Callers render their own "recap failed: " label, so a prefixed error would
+	// print the word twice.
+	p := &fakeProvider{reply: "", stop: agentcore.StopReasonError, errText: "bad key"}
+	_, err := Generate(context.Background(), Config{Provider: p, Model: "fake-model"}, agentcore.MessageList{
+		agentcore.UserMessage{RoleField: agentcore.RoleUser, Content: agentcore.ContentList{agentcore.NewTextContent("hi")}},
+	})
+	if err == nil {
+		t.Fatal("expected a provider failure")
 	}
-	if !strings.Contains(got, "[Assistant]: ") || !strings.Contains(got, "[User]: ") {
-		t.Fatal("bounded transcript should retain recent conversation entries")
+	if strings.HasPrefix(err.Error(), "recap:") {
+		t.Fatalf("error = %q, want no package prefix", err.Error())
+	}
+	if !strings.HasPrefix(ErrNothingToRecap.Error(), "nothing") {
+		t.Fatalf("ErrNothingToRecap = %q, want no package prefix", ErrNothingToRecap)
+	}
+	for _, sentinel := range []error{ErrEmptyOutput, ErrTruncated} {
+		if strings.HasPrefix(sentinel.Error(), "recap:") {
+			t.Fatalf("sentinel %q must not carry a package prefix", sentinel)
+		}
+	}
+}
+
+func TestGenerateTruncatedBeforeText(t *testing.T) {
+	// A reasoning model that spent its whole budget on the hidden channel
+	// replies with stop_reason=length and no text; the error must say it was
+	// truncated, not that the model produced nothing.
+	p := &fakeProvider{reply: "", stop: agentcore.StopReasonLength}
+	_, err := Generate(context.Background(), Config{Provider: p, Model: "o3-mini"}, agentcore.MessageList{
+		agentcore.UserMessage{RoleField: agentcore.RoleUser, Content: agentcore.ContentList{agentcore.NewTextContent("hi")}},
+	})
+	if !errors.Is(err, ErrTruncated) {
+		t.Fatalf("error = %v, want ErrTruncated", err)
+	}
+}
+
+func TestGenerateEmptyOutput(t *testing.T) {
+	p := &fakeProvider{reply: "   ", stop: agentcore.StopReasonEndTurn}
+	_, err := Generate(context.Background(), Config{Provider: p, Model: "fake-model"}, agentcore.MessageList{
+		agentcore.UserMessage{RoleField: agentcore.RoleUser, Content: agentcore.ContentList{agentcore.NewTextContent("hi")}},
+	})
+	if !errors.Is(err, ErrEmptyOutput) {
+		t.Fatalf("error = %v, want ErrEmptyOutput", err)
+	}
+}
+
+// TestGenerateTruncatedWithTextStillUsable: a length stop that did emit text
+// (a long but valid recap) is normalized and returned, not rejected.
+func TestGenerateTruncatedWithTextStillUsable(t *testing.T) {
+	p := &fakeProvider{reply: "working on the parser", stop: agentcore.StopReasonLength}
+	got, err := Generate(context.Background(), Config{Provider: p, Model: "fake-model"}, agentcore.MessageList{
+		agentcore.UserMessage{RoleField: agentcore.RoleUser, Content: agentcore.ContentList{agentcore.NewTextContent("hi")}},
+	})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if got != "working on the parser" {
+		t.Fatalf("recap = %q", got)
+	}
+}
+
+func TestGenerateOutputCapByModelKind(t *testing.T) {
+	msgs := agentcore.MessageList{
+		agentcore.UserMessage{RoleField: agentcore.RoleUser, Content: agentcore.ContentList{agentcore.NewTextContent("hi")}},
+	}
+	tests := []struct {
+		name       string
+		model      string
+		liveMax    int
+		wantMaxTok int
+	}{
+		{name: "plain model", model: "deepseek-chat", wantMaxTok: maxRecapTokens},
+		{name: "reasoning model", model: "gpt-5", wantMaxTok: maxRecapReasoningTokens},
+		{name: "reasoning model with provider prefix", model: "openai/o3-mini", wantMaxTok: maxRecapReasoningTokens},
+		{name: "live cap below the floor wins", model: "gpt-5", liveMax: 256, wantMaxTok: 256},
+		{name: "live cap above the floor is ignored", model: "deepseek-chat", liveMax: 8192, wantMaxTok: maxRecapTokens},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &fakeProvider{reply: "a recap"}
+			if _, err := Generate(context.Background(), Config{
+				Provider:        p,
+				Model:           tt.model,
+				MaxOutputTokens: tt.liveMax,
+			}, msgs); err != nil {
+				t.Fatalf("Generate: %v", err)
+			}
+			if got := p.req.Config.Extra["max_tokens"]; got != tt.wantMaxTok {
+				t.Fatalf("max_tokens = %v, want %d", got, tt.wantMaxTok)
+			}
+		})
 	}
 }

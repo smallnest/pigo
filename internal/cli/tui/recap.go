@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -85,11 +87,19 @@ func (m *Model) scheduleAutoRecap() tea.Cmd {
 	})
 }
 
-// runRecapCommand handles manual /recap in the TUI.
-func (m Model) runRecapCommand() (tea.Model, tea.Cmd) {
-	m.transcript.addUser("/recap")
+// runRecapCommand handles manual /recap in the TUI. The command takes no
+// arguments: anything after "/recap" gets a usage note rather than falling
+// through to the registry's placeholder builtin, which would silently do
+// nothing.
+func (m Model) runRecapCommand(line string) (tea.Model, tea.Cmd) {
+	m.transcript.addUser(line)
 	m.input.Clear()
 	m.menu.close()
+	if arg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "/recap")); arg != "" {
+		m.transcript.addSystem("usage: /recap (no arguments — it summarizes the whole conversation)")
+		m.relayout()
+		return m, nil
+	}
 	if m.session == nil {
 		m.transcript.addSystem("(recap unavailable: no active session)")
 		m.relayout()
@@ -133,11 +143,19 @@ func (m Model) handleRecapTimer(msg recapTimerMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleRecapDone(msg recapDoneMsg) (tea.Model, tea.Cmd) {
-	if msg.reqSeq != m.recap.requestSeq || m.session == nil {
+	if m.session == nil {
 		return m, nil
 	}
-	if msg.turns != recap.TurnCount(m.session.agentCtx.Messages) {
-		return m, nil
+	if msg.reqSeq != m.recap.requestSeq || msg.turns != recap.TurnCount(m.session.agentCtx.Messages) {
+		// An automatic recap is opportunistic, so a stale result is simply
+		// dropped. A manual /recap was explicitly awaited: say it was discarded
+		// instead of going silent, and clear the working state it opened.
+		if msg.auto {
+			return m, nil
+		}
+		m.transcript.addSystem("recap discarded: the conversation changed while it was being generated")
+		m.relayout()
+		return m, m.statusCmd(programstatus.Root(programstatus.StateIdle, "Recap discarded"))
 	}
 	if msg.err != nil {
 		if msg.auto {
@@ -147,6 +165,11 @@ func (m Model) handleRecapDone(msg recapDoneMsg) (tea.Model, tea.Cmd) {
 			m.transcript.addSystem("recap: nothing to recap yet")
 			m.relayout()
 			return m, m.statusCmd(programstatus.Root(programstatus.StateIdle, "Nothing to recap"))
+		}
+		if errors.Is(msg.err, context.DeadlineExceeded) {
+			m.transcript.addSystem("recap timed out")
+			m.relayout()
+			return m, m.statusCmd(programstatus.Root(programstatus.StateError, "Recap timed out"))
 		}
 		m.transcript.addSystem("recap failed: " + msg.err.Error())
 		m.relayout()

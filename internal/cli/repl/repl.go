@@ -514,11 +514,17 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 			runSession(out, &deps)
 			continue
 		}
-		if line == "/recap" {
+		if line == "/recap" || strings.HasPrefix(line, "/recap ") {
 			// /recap generates a one-line orientation summary without changing the
 			// conversation or persisted session. It runs an isolated provider request
 			// with a bounded timeout and reuses the SIGINT cancel plumbing so
-			// Ctrl-C stops it cleanly.
+			// Ctrl-C stops it cleanly. The command takes no arguments: a trailing
+			// argument gets a usage note instead of falling through to the
+			// registry's placeholder builtin, which silently does nothing.
+			if arg := strings.TrimSpace(strings.TrimPrefix(line, "/recap")); arg != "" {
+				fmt.Fprintln(out, "usage: /recap (no arguments — it summarizes the whole conversation)")
+				continue
+			}
 			runCtx, cancel := context.WithTimeout(context.Background(), recap.RequestTimeout)
 			setCancel(cancel)
 			runRecap(runCtx, out, deps)

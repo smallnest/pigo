@@ -109,7 +109,7 @@ type Model struct {
 	prediction predictionState
 
 	// recap owns auto-recap focus tracking, timer/request generations, and the
-	// last turn count already recapped.
+	// monotonic conversation revision that was last recapped.
 	recap recapState
 
 	// session is the assembled run/persistence state (store, header, growing
@@ -1379,9 +1379,11 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	}
 	// /recap is intercepted before registry resolution (like /session): it reads
 	// the live conversation and runs an isolated request without mutating or
-	// persisting the session.
-	if line == "/recap" {
-		return m.runRecapCommand()
+	// persisting the session. The space-prefix guard routes "/recap <args>" to
+	// the same handler (which answers with a usage note) instead of letting it
+	// fall through to the registry's no-op placeholder.
+	if line == "/recap" || strings.HasPrefix(line, "/recap ") {
+		return m.runRecapCommand(line)
 	}
 	// /compact is intercepted before registry resolution (like /rebuild): it runs
 	// the summarization stream and replaces the message list in place — work a

@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/digest"
 	"github.com/smallnest/pigo/internal/provider"
 )
 
@@ -88,7 +89,7 @@ func TestGenerate(t *testing.T) {
 	if p.req.Config.Extra["max_tokens"] != 100 || p.req.Config.Extra["service_tier"] != "fast" {
 		t.Errorf("extra = %#v", p.req.Config.Extra)
 	}
-	prompt := textOf(p.req.Context.Messages[0].(agentcore.UserMessage).Content)
+	prompt := digest.TextOf(p.req.Context.Messages[0].(agentcore.UserMessage).Content)
 	for _, want := range []string{"[User]: fix parser", "[Assistant]: Updated parser", "Predict the user's next message"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt missing %q:\n%s", want, prompt)
@@ -114,22 +115,5 @@ func TestGenerateProviderFailure(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "bad key") {
 		t.Fatalf("err = %v, want provider failure", err)
-	}
-}
-
-func TestBuildTranscriptStaysBounded(t *testing.T) {
-	msgs := make(agentcore.MessageList, 0, 200)
-	for i := 0; i < 100; i++ {
-		msgs = append(msgs,
-			agentcore.UserMessage{RoleField: agentcore.RoleUser, Content: agentcore.ContentList{agentcore.NewTextContent(strings.Repeat("u", 3000))}},
-			agentcore.AssistantMessage{RoleField: agentcore.RoleAssistant, Content: agentcore.ContentList{agentcore.NewTextContent(strings.Repeat("a", 3000))}},
-		)
-	}
-	got := buildTranscript(msgs)
-	if n := utf8.RuneCountInString(got); n > maxPromptChars {
-		t.Fatalf("transcript length = %d, want <= %d", n, maxPromptChars)
-	}
-	if !strings.Contains(got, "[Assistant]: ") || !strings.Contains(got, "[User]: ") {
-		t.Fatal("bounded transcript should retain recent conversation entries")
 	}
 }

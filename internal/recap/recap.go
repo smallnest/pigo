@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/digest"
 	"github.com/smallnest/pigo/internal/provider"
 )
 
@@ -24,21 +25,35 @@ const (
 	// automatic recap may be generated. One completed turn is enough: the first
 	// return to a fresh session is exactly when a recap is most useful.
 	MinAutoTurns = 1
-	// RequestTimeout bounds one recap request.
-	RequestTimeout = 60 * time.Second
+	// RequestTimeout bounds one recap request. A recap runs off the interactive
+	// path, so it can afford a long tail for slow reasoning models rather than
+	// giving up on the first stall; the caller's context still cancels it (Ctrl-C
+	// in the REPL, quit in the TUI).
+	RequestTimeout = 3 * time.Minute
 
-	maxPromptChars   = 24000
-	maxSummaryChars  = 4000
-	maxUserChars     = 1200
-	maxAssistantText = 1500
-	maxToolCallChars = 400
-	maxToolResult    = 600
-	maxRecapTokens   = 512
+	// maxRecapTokens caps a non-reasoning reply. A recap is a one-line summary,
+	// so anything beyond this is model noise.
+	maxRecapTokens = 512
+	// maxRecapReasoningTokens caps a reasoning model's reply instead. Such
+	// models spend output tokens on a hidden reasoning channel that
+	// ThinkingOff does not disable on every gateway, so a 512 cap can be
+	// consumed entirely by reasoning and yield an empty recap.
+	maxRecapReasoningTokens = 4096
 )
 
-// ErrNothingToRecap is returned when there is no conversation content to
-// summarize.
-var ErrNothingToRecap = errors.New("recap: nothing to recap yet")
+// Sentinel errors callers branch on. None carry the "recap:" prefix: callers
+// render their own label, so a prefixed error would print it twice.
+var (
+	// ErrNothingToRecap is returned when there is no conversation content to
+	// summarize.
+	ErrNothingToRecap = errors.New("nothing to recap yet")
+	// ErrEmptyOutput is returned when the model replied with no usable text.
+	ErrEmptyOutput = errors.New("produced empty output")
+	// ErrTruncated is returned when the model hit its output cap before
+	// emitting any text (typical of a reasoning model whose budget was spent on
+	// the hidden reasoning channel).
+	ErrTruncated = errors.New("output truncated before a recap was produced")
+)
 
 // Config carries the live request settings for a recap.
 type Config struct {
@@ -61,18 +76,21 @@ Do not invent anything that is not supported by the conversation.`
 // Generate produces a one-line recap of msgs without modifying msgs.
 func Generate(ctx context.Context, cfg Config, msgs []agentcore.Message) (string, error) {
 	if cfg.Provider == nil {
-		return "", errors.New("recap: provider is required")
+		return "", errors.New("provider is required")
 	}
 	if strings.TrimSpace(cfg.Model) == "" {
-		return "", errors.New("recap: model is required")
+		return "", errors.New("model is required")
 	}
 
-	transcript := buildTranscript(msgs)
+	transcript := digest.BuildTranscript(msgs)
 	if transcript == "" {
 		return "", ErrNothingToRecap
 	}
 
 	maxTokens := maxRecapTokens
+	if provider.ReasoningModel(cfg.Model) {
+		maxTokens = maxRecapReasoningTokens
+	}
 	if cfg.MaxOutputTokens > 0 && cfg.MaxOutputTokens < maxTokens {
 		maxTokens = cfg.MaxOutputTokens
 	}
@@ -102,25 +120,28 @@ func Generate(ctx context.Context, cfg Config, msgs []agentcore.Message) (string
 		Extra:         extra,
 	})
 	if err != nil {
-		return "", fmt.Errorf("recap: build stream: %w", err)
+		return "", fmt.Errorf("build stream: %w", err)
 	}
 
 	for range stream.Events() {
 	}
 	final, resErr := stream.Result(streamCtx)
 	if resErr != nil {
-		return "", fmt.Errorf("recap: stream: %w", resErr)
+		return "", fmt.Errorf("stream: %w", resErr)
 	}
 	switch final.StopReason {
 	case agentcore.StopReasonAborted:
-		return "", fmt.Errorf("recap: aborted: %s", final.ErrorMessage)
+		return "", fmt.Errorf("aborted: %s", final.ErrorMessage)
 	case agentcore.StopReasonError:
-		return "", fmt.Errorf("recap: failed: %s", final.ErrorMessage)
+		return "", fmt.Errorf("failed: %s", final.ErrorMessage)
 	}
 
-	text := Normalize(textOf(final.Content))
+	text := Normalize(digest.TextOf(final.Content))
 	if text == "" {
-		return "", errors.New("recap: produced empty output")
+		if final.StopReason == agentcore.StopReasonLength {
+			return "", ErrTruncated
+		}
+		return "", ErrEmptyOutput
 	}
 	return text, nil
 }
@@ -142,7 +163,7 @@ func Normalize(text string) string {
 	if text == "" {
 		return ""
 	}
-	return truncateRunes(text, MaxChars)
+	return digest.TruncateRunes(text, MaxChars)
 }
 
 // TurnCount counts user turns that have at least one assistant response.
@@ -176,105 +197,4 @@ func TurnCount(msgs []agentcore.Message) int {
 // automatic recap.
 func EligibleForAuto(msgs []agentcore.Message) bool {
 	return TurnCount(msgs) >= MinAutoTurns
-}
-
-func buildTranscript(msgs []agentcore.Message) string {
-	var entries []string
-	summary := ""
-	for _, msg := range msgs {
-		switch m := msg.(type) {
-		case agentcore.CompactionMessage:
-			if summary == "" {
-				summary = truncateRunes(strings.Join(strings.Fields(m.Summary), " "), maxSummaryChars)
-			}
-		case agentcore.UserMessage:
-			if text := truncateRunes(textOf(m.Content), maxUserChars); text != "" {
-				entries = append(entries, "[User]: "+text)
-			}
-		case agentcore.AssistantMessage:
-			if text := truncateRunes(textOf(m.Content), maxAssistantText); text != "" {
-				entries = append(entries, "[Assistant]: "+text)
-			}
-			if calls := formatToolCalls(m); calls != "" {
-				entries = append(entries, "[Assistant tool calls]: "+calls)
-			}
-		case agentcore.ToolResultMessage:
-			if text := truncateRunes(textOf(m.Content), maxToolResult); text != "" {
-				entries = append(entries, "[Tool result]: "+text)
-			}
-		}
-	}
-
-	budget := maxPromptChars
-	if summary != "" {
-		budget -= len([]rune("[Compaction summary]: ")) + len([]rune(summary)) + len([]rune("\n\n"))
-		if budget < maxUserChars {
-			budget = maxUserChars
-		}
-	}
-
-	kept := make([]string, 0, len(entries))
-	used := 0
-	for i := len(entries) - 1; i >= 0; i-- {
-		n := len([]rune(entries[i]))
-		if len(kept) > 0 {
-			n += len([]rune("\n\n"))
-		}
-		if used+n > budget && len(kept) > 0 {
-			break
-		}
-		kept = append(kept, entries[i])
-		used += n
-	}
-	for i, j := 0, len(kept)-1; i < j; i, j = i+1, j-1 {
-		kept[i], kept[j] = kept[j], kept[i]
-	}
-
-	parts := make([]string, 0, len(kept)+1)
-	if summary != "" {
-		parts = append(parts, "[Compaction summary]: "+summary)
-	}
-	parts = append(parts, kept...)
-	return strings.Join(parts, "\n\n")
-}
-
-func textOf(content agentcore.ContentList) string {
-	var b strings.Builder
-	for _, c := range content {
-		if t, ok := c.(agentcore.TextContent); ok {
-			b.WriteString(t.Text)
-		}
-	}
-	return strings.TrimSpace(b.String())
-}
-
-func formatToolCalls(m agentcore.AssistantMessage) string {
-	calls := m.ToolCalls()
-	if len(calls) == 0 {
-		return ""
-	}
-	parts := make([]string, 0, len(calls))
-	for _, c := range calls {
-		arg := truncateRunes(strings.Join(strings.Fields(string(c.Arguments)), " "), maxToolCallChars/2)
-		if arg == "" {
-			parts = append(parts, c.Name)
-		} else {
-			parts = append(parts, c.Name+"("+arg+")")
-		}
-	}
-	return truncateRunes(strings.Join(parts, "; "), maxToolCallChars)
-}
-
-func truncateRunes(s string, max int) string {
-	if max <= 0 || s == "" {
-		return ""
-	}
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s
-	}
-	if max == 1 {
-		return "…"
-	}
-	return string(runes[:max-1]) + "…"
 }

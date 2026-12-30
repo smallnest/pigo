@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -382,5 +383,96 @@ func TestRecapStaleResultDiscardedAfterRebuild(t *testing.T) {
 func TestRecapViewReportsFocus(t *testing.T) {
 	if !NewModel(Options{}).View().ReportFocus {
 		t.Fatal("TUI must request terminal focus reports for auto recap")
+	}
+}
+
+func TestRecapUsageOnArguments(t *testing.T) {
+	m := newRecapModel(t, 2, false)
+	called := false
+	m.startRecapFn = func(int, bool, int) tea.Cmd {
+		called = true
+		return nil
+	}
+	m = typeCommand(t, m, "/recap now please")
+	if called {
+		t.Fatal("/recap with arguments must not start a request")
+	}
+	joined := strings.Join(blockTexts(m.transcript), "\n")
+	if !strings.Contains(joined, "usage: /recap") {
+		t.Fatalf("/recap with arguments should print a usage note, got:\n%s", joined)
+	}
+}
+
+func TestRecapManualStaleResultNotices(t *testing.T) {
+	m := newRecapModel(t, 3, false)
+	m.startRecapFn = func(turns int, auto bool, reqSeq int) tea.Cmd {
+		return func() tea.Msg {
+			return recapDoneMsg{text: "stale manual summary", auto: auto, turns: turns, reqSeq: reqSeq}
+		}
+	}
+
+	m = typeInto(t, m, "/recap").(Model)
+	next, doneCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if doneCmd == nil {
+		t.Fatal("/recap should start a recap command")
+	}
+	stale := doneCmd()
+
+	// The conversation moves on while the manual recap was in flight.
+	m.session.agentCtx.Messages = recapConversation(4)
+	m = apply(t, m, stale)
+
+	joined := strings.Join(blockTexts(m.transcript), "\n")
+	if strings.Contains(joined, "stale manual summary") {
+		t.Fatalf("stale manual recap must not be shown, got:\n%s", joined)
+	}
+	if !strings.Contains(joined, "recap discarded") {
+		t.Fatalf("stale manual recap should be reported, got:\n%s", joined)
+	}
+}
+
+func TestRecapManualTimeoutVisible(t *testing.T) {
+	m := newRecapModel(t, 1, false)
+	m = apply(t, m, recapDoneMsg{
+		err:    context.DeadlineExceeded,
+		turns:  1,
+		reqSeq: m.recap.requestSeq,
+	})
+	joined := strings.Join(blockTexts(m.transcript), "\n")
+	if !strings.Contains(joined, "recap timed out") {
+		t.Fatalf("manual recap timeout should be reported, got:\n%s", joined)
+	}
+}
+
+func TestRecapManualErrorNotDoublePrefixed(t *testing.T) {
+	// recap.Generate no longer prefixes its errors, so the transcript must show
+	// the caller's label exactly once.
+	m := newRecapModel(t, 1, false)
+	m = apply(t, m, recapDoneMsg{
+		err:    errors.New("stream: boom"),
+		turns:  1,
+		reqSeq: m.recap.requestSeq,
+	})
+	joined := strings.Join(blockTexts(m.transcript), "\n")
+	if !strings.Contains(joined, "recap failed: stream: boom") {
+		t.Fatalf("manual recap error = %q, want single label", joined)
+	}
+	if strings.Contains(joined, "recap failed: recap:") {
+		t.Fatalf("manual recap error is double-prefixed:\n%s", joined)
+	}
+}
+
+func TestRecapAutoStaleResultStaysSilent(t *testing.T) {
+	m := newRecapModel(t, 3, true)
+	m = apply(t, m, recapDoneMsg{
+		text:   "stale auto summary",
+		auto:   true,
+		turns:  4, // conversation moved on
+		reqSeq: m.recap.requestSeq,
+	})
+	joined := strings.Join(blockTexts(m.transcript), "\n")
+	if strings.Contains(joined, "stale auto summary") || strings.Contains(joined, "recap discarded") {
+		t.Fatalf("stale automatic recap must stay silent, got:\n%s", joined)
 	}
 }

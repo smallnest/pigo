@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/digest"
 	"github.com/smallnest/pigo/internal/memory"
 	"github.com/smallnest/pigo/internal/session"
 )
@@ -183,7 +184,7 @@ func buildStyleBlock(samples []string) string {
 	var lines []string
 	used := 0
 	for _, raw := range samples {
-		text := truncateRunes(oneLine(raw), maxStyleSampleChars)
+		text := digest.TruncateRunes(oneLine(raw), maxStyleSampleChars)
 		if text == "" || seen[text] {
 			continue
 		}
@@ -200,7 +201,7 @@ func buildStyleBlock(samples []string) string {
 			if room <= 0 {
 				break
 			}
-			line = "- " + truncateRunes(text, room)
+			line = "- " + digest.TruncateRunes(text, room)
 			n = utf8.RuneCountInString(line) + 1
 		}
 		lines = append(lines, line)

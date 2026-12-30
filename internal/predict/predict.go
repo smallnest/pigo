@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/digest"
 	"github.com/smallnest/pigo/internal/provider"
 )
 
@@ -21,12 +21,6 @@ const (
 	// RequestTimeout bounds one prediction request.
 	RequestTimeout = 30 * time.Second
 
-	maxPromptChars   = 24000
-	maxSummaryChars  = 4000
-	maxUserChars     = 1200
-	maxAssistantText = 1500
-	maxToolCallChars = 400
-	maxToolResult    = 600
 	maxPredictTokens = 256
 )
 
@@ -73,7 +67,7 @@ func Generate(ctx context.Context, cfg Config, msgs []agentcore.Message) (string
 	if strings.TrimSpace(cfg.Model) == "" {
 		return "", errors.New("predict: model is required")
 	}
-	transcript := buildTranscript(msgs)
+	transcript := digest.BuildTranscript(msgs)
 	if transcript == "" {
 		return "", ErrNothingToPredict
 	}
@@ -123,7 +117,7 @@ func Generate(ctx context.Context, cfg Config, msgs []agentcore.Message) (string
 	case agentcore.StopReasonError:
 		return "", fmt.Errorf("predict: failed: %s", final.ErrorMessage)
 	}
-	text := Normalize(textOf(final.Content))
+	text := Normalize(digest.TextOf(final.Content))
 	if text == "" {
 		return "", errors.New("predict: produced empty output")
 	}
@@ -155,106 +149,5 @@ func Normalize(text string) string {
 			return ""
 		}
 	}
-	return truncateRunes(text, MaxChars)
-}
-
-func buildTranscript(msgs []agentcore.Message) string {
-	var entries []string
-	summary := ""
-	for _, msg := range msgs {
-		switch m := msg.(type) {
-		case agentcore.CompactionMessage:
-			if summary == "" {
-				summary = truncateRunes(strings.Join(strings.Fields(m.Summary), " "), maxSummaryChars)
-			}
-		case agentcore.UserMessage:
-			if text := truncateRunes(textOf(m.Content), maxUserChars); text != "" {
-				entries = append(entries, "[User]: "+text)
-			}
-		case agentcore.AssistantMessage:
-			if text := truncateRunes(textOf(m.Content), maxAssistantText); text != "" {
-				entries = append(entries, "[Assistant]: "+text)
-			}
-			if calls := formatToolCalls(m); calls != "" {
-				entries = append(entries, "[Assistant tool calls]: "+calls)
-			}
-		case agentcore.ToolResultMessage:
-			if text := truncateRunes(textOf(m.Content), maxToolResult); text != "" {
-				entries = append(entries, "[Tool result]: "+text)
-			}
-		}
-	}
-	if len(entries) == 0 && summary == "" {
-		return ""
-	}
-	budget := maxPromptChars
-	if summary != "" {
-		budget -= len([]rune("[Compaction summary]: ")) + len([]rune(summary)) + len([]rune("\n\n"))
-		if budget < maxUserChars {
-			budget = maxUserChars
-		}
-	}
-	kept := make([]string, 0, len(entries))
-	used := 0
-	for i := len(entries) - 1; i >= 0; i-- {
-		n := utf8.RuneCountInString(entries[i])
-		if len(kept) > 0 {
-			n += len([]rune("\n\n"))
-		}
-		if used+n > budget && len(kept) > 0 {
-			break
-		}
-		kept = append(kept, entries[i])
-		used += n
-	}
-	for i, j := 0, len(kept)-1; i < j; i, j = i+1, j-1 {
-		kept[i], kept[j] = kept[j], kept[i]
-	}
-	parts := make([]string, 0, len(kept)+1)
-	if summary != "" {
-		parts = append(parts, "[Compaction summary]: "+summary)
-	}
-	parts = append(parts, kept...)
-	return strings.Join(parts, "\n\n")
-}
-
-func textOf(content agentcore.ContentList) string {
-	var b strings.Builder
-	for _, c := range content {
-		if t, ok := c.(agentcore.TextContent); ok {
-			b.WriteString(t.Text)
-		}
-	}
-	return strings.TrimSpace(b.String())
-}
-
-func formatToolCalls(m agentcore.AssistantMessage) string {
-	calls := m.ToolCalls()
-	if len(calls) == 0 {
-		return ""
-	}
-	parts := make([]string, 0, len(calls))
-	for _, c := range calls {
-		arg := truncateRunes(strings.Join(strings.Fields(string(c.Arguments)), " "), maxToolCallChars/2)
-		if arg == "" {
-			parts = append(parts, c.Name)
-		} else {
-			parts = append(parts, c.Name+"("+arg+")")
-		}
-	}
-	return truncateRunes(strings.Join(parts, "; "), maxToolCallChars)
-}
-
-func truncateRunes(s string, max int) string {
-	if max <= 0 || s == "" {
-		return ""
-	}
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s
-	}
-	if max == 1 {
-		return "…"
-	}
-	return string(runes[:max-1]) + "…"
+	return digest.TruncateRunes(text, MaxChars)
 }

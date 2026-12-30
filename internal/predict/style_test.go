@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/digest"
 	"github.com/smallnest/pigo/internal/memory"
 	"github.com/smallnest/pigo/internal/session"
 )
@@ -250,7 +251,7 @@ func TestGenerateIncludesStyleBlock(t *testing.T) {
 	if _, err := Generate(context.Background(), Config{Provider: plain, Model: "m"}, msgs); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	plainUser := textOf(plain.req.Context.Messages[0].(agentcore.UserMessage).Content)
+	plainUser := digest.TextOf(plain.req.Context.Messages[0].(agentcore.UserMessage).Content)
 	if strings.Contains(plainUser, "<user_style>") {
 		t.Errorf("no-style prompt unexpectedly contains <user_style>:\n%s", plainUser)
 	}
@@ -271,7 +272,7 @@ func TestGenerateIncludesStyleBlock(t *testing.T) {
 	}, msgs); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	styledUser := textOf(styled.req.Context.Messages[0].(agentcore.UserMessage).Content)
+	styledUser := digest.TextOf(styled.req.Context.Messages[0].(agentcore.UserMessage).Content)
 	if !strings.HasPrefix(styledUser, "<user_style>\n") {
 		t.Errorf("styled prompt should start with <user_style>:\n%s", styledUser)
 	}
