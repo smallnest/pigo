@@ -11,6 +11,18 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.43] - 2026-12-31
+
+### Changed
+- **New pigo brand mark**: the site, its favicon and the README now render the
+  magpie-pigo icon instead of the text pi glyph, so the web presence and the
+  repository share one logo.
+- **The TUI startup splash is no longer a filled black tile**: it draws a
+  colored ASCII jet — an azure nose sweeping down to the brand-violet tail,
+  with an amber cockpit and intake — floating on the terminal background beside
+  the session panel. A deeper shade ramp keeps the mark legible on light
+  terminals.
+
 ## [0.5.42] - 2026-12-31
 
 ### Added
@@ -898,7 +910,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.41...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.43...HEAD
+[0.5.43]: https://github.com/smallnest/pigo/compare/v0.5.42...v0.5.43
 [0.5.41]: https://github.com/smallnest/pigo/compare/v0.5.40...v0.5.41
 [0.5.40]: https://github.com/smallnest/pigo/compare/v0.5.39...v0.5.40
 [0.5.39]: https://github.com/smallnest/pigo/compare/v0.5.38...v0.5.39
