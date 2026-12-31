@@ -17,6 +17,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli"
 	"github.com/smallnest/pigo/internal/cli/goal"
 	"github.com/smallnest/pigo/internal/cli/memstatus"
+	"github.com/smallnest/pigo/internal/cli/shellexec"
 	"github.com/smallnest/pigo/internal/cli/status"
 	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/clipboard"
@@ -92,6 +93,10 @@ type Model struct {
 	// runCh is the bridge channel for the in-flight run, or nil when idle. Update
 	// re-issues waitForEvent(runCh) after every bridged msg except runEndMsg.
 	runCh chan tea.Msg
+	// shellRunning is true while a "!cmd" shell escape is executing off the tea
+	// goroutine. A second shell escape is refused while it runs so their outputs
+	// do not interleave in the transcript.
+	shellRunning bool
 
 	// startRunFn launches an agent run for the submitted prompt, returning the
 	// bridge channel and the first waitForEvent Cmd (see bridge.startRun). It is
@@ -899,6 +904,24 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.relayout()
 		return m, tea.Batch(status, autoRecap)
 
+	case shellEscapeMsg:
+		// A "!cmd" shell escape finished. Render its output as a system block and
+		// surface a non-zero exit or a launch failure; no run was started, so the
+		// transcript is the only place the result lands.
+		m.shellRunning = false
+		if out := strings.TrimRight(msg.output, "\n"); out != "" {
+			m.transcript.addSystem(out)
+		} else if msg.err == nil && msg.exit == 0 {
+			m.transcript.addSystem("(no output)")
+		}
+		if msg.err != nil {
+			m.transcript.addSystem("error: " + msg.err.Error())
+		} else if msg.exit != 0 {
+			m.transcript.addSystem(fmt.Sprintf("(exit %d)", msg.exit))
+		}
+		m.relayout()
+		return m, m.input.Focus()
+
 	case runEndMsg:
 		m.running = false
 		m.runCh = nil
@@ -1002,7 +1025,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		var cmd tea.Cmd
 		var next tea.Model = m
-		if strings.HasPrefix(text, "/") {
+		if strings.HasPrefix(text, "!") {
+			next, cmd = m.runShellEscape(text)
+		} else if strings.HasPrefix(text, "/") {
 			next, cmd = m.runSlash(text)
 		} else {
 			m.transcript.addUser(text)
@@ -1204,6 +1229,14 @@ func (m Model) submit() (tea.Model, tea.Cmd) {
 	if prompt == "" {
 		return m, nil
 	}
+	// A shell escape runs on its own; refuse a new submit until it finishes so a
+	// run and a shell command never write over each other in the transcript.
+	if m.shellRunning {
+		m.menu.close()
+		m.transcript.addSystem("a shell command is already running")
+		m.relayout()
+		return m, nil
+	}
 	// Record the input (as typed) into the browse history, then exit browse mode.
 	m.recordHistory(raw)
 	// The placeholders have been expanded into the prompt, so the stored paste
@@ -1216,12 +1249,62 @@ func (m Model) submit() (tea.Model, tea.Cmd) {
 	if strings.HasPrefix(prompt, "/") {
 		return m.runSlash(prompt)
 	}
+	// A "!cmd" line is a shell escape (mirroring Claude Code / Codex): run it
+	// locally with no LLM round-trip instead of sending it to the agent.
+	if strings.HasPrefix(prompt, "!") {
+		return m.runShellEscape(prompt)
+	}
 	m.transcript.addUser(prompt)
 	m.remoteEcho("\n> " + prompt + "\n")
 	m.input.Clear()
 	m.menu.close()
 	m.relayout()
 	return m.startPrompt(prompt)
+}
+
+// runShellEscape executes a "!cmd" shell escape (mirroring Claude Code / Codex):
+// the leading "!" is stripped and the remainder runs directly in the user's
+// shell in the session working directory, with no LLM round-trip. The command's
+// combined output is appended to the transcript when it finishes and never
+// enters the conversation model or the persisted session. It is refused while
+// another shell escape is already running so their outputs do not interleave.
+func (m Model) runShellEscape(line string) (tea.Model, tea.Cmd) {
+	command := strings.TrimSpace(strings.TrimPrefix(line, "!"))
+	m.input.Clear()
+	m.menu.close()
+	if command == "" {
+		m.transcript.addSystem("usage: !<shell command>")
+		m.relayout()
+		return m, nil
+	}
+	if m.shellRunning {
+		m.transcript.addSystem("a shell command is already running")
+		m.relayout()
+		return m, nil
+	}
+	m.transcript.addUser("! " + command)
+	m.remoteEcho("\n! " + command + "\n")
+	m.shellRunning = true
+	m.relayout()
+	return m, runShellEscapeCmd(m.cwd, command)
+}
+
+// shellEscapeOutputCap bounds how many bytes of a "!cmd" shell escape the TUI
+// buffers before folding it into the transcript. A runaway command (e.g. "!yes")
+// would otherwise grow the buffer and the transcript without bound; the cap
+// keeps a head and a rolling tail so both the start and the end of the output
+// survive.
+const shellEscapeOutputCap = 256 * 1024
+
+// runShellEscapeCmd runs the shell command off the tea goroutine and reports its
+// combined output through a shellEscapeMsg, so a slow command never blocks the
+// update loop.
+func runShellEscapeCmd(dir, command string) tea.Cmd {
+	return func() tea.Msg {
+		buf := shellexec.NewLimitBuffer(shellEscapeOutputCap)
+		res := shellexec.Run(context.Background(), dir, command, buf)
+		return shellEscapeMsg{command: command, output: buf.String(), exit: res.ExitCode, err: res.Err}
+	}
 }
 
 // submitWhileRunning accepts /steer and safe /goal control subcommands while

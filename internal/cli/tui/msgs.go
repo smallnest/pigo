@@ -105,6 +105,18 @@ type compactionMsg struct{}
 // the run ended in error (or was interrupted).
 type runEndMsg struct{ err error }
 
+// shellEscapeMsg carries the captured result of a "!cmd" shell escape run off
+// the Bubble Tea goroutine (see Model.runShellEscapeCmd). command is the text
+// after the leading "!"; output is the combined stdout/stderr; exit is the
+// command's exit status (-1 when it never started); err is non-nil only when the
+// command could not be launched or was cancelled.
+type shellEscapeMsg struct {
+	command string
+	output  string
+	exit    int
+	err     error
+}
+
 // statusSequenceMsg carries an already-encoded OSC 7501 sequence emitted from a
 // run-goroutine callback (for example the remote permission confirm seam). The
 // model writes it through tea.Raw on the Bubble Tea goroutine.

@@ -47,6 +47,7 @@ pigo 可以读写文件、执行命令、检索代码、抓取网页，并借助
 - **内置工具集**：`read` / `write` / `edit` / `grep` / `find` / `bash`（支持 `run_in_background` 后台执行，配套 `bash_output` / `kill_bash`）/ `todo` / `webfetch`。
 - **会话管理**：`--session-id` 可在启动前指定新会话 id（对标 Claude Code / Pi），`--resume` / `--continue` / `--name` / `--fork-session` 支持按 id、名称或路径续跑、交互式选择与分叉；TUI/REPL 内置 `/resume`、`/rename`、`/branch`、`/clear`，会话按项目归属并恢复模型与连接配置。
 - **stream-json 输出**：逐行 JSON 事件，首个事件携带 `session_id`，便于调用方关联。
+- **Shell 逃逸**：REPL / TUI 输入行以 `!` 开头即为本地 shell 命令（对标 Claude Code / Codex），剔除 `!` 后直接执行、输出原样打印，不经过 LLM、不进入上下文。
 - **系统提示词分层组装**：base 指令 + 环境块 + `AGENTS.md`（general→specific）+ `--append-system-prompt`。
 - **项目信任**：副作用工具（bash/write/edit）在未信任目录需确认，`--approve` 一次性授权。
 - **工具级准入**：`--allowed-tools` / `--disallowed-tools` 划定工具边界（黑名单优先、子 Agent 继承、`--approve` 不可绕过）。
@@ -447,6 +448,22 @@ pigo --continue                          # 续跑当前项目最近更新的会�
 pigo --name bugfix-123 -p "修复登录问题"   # 创建时命名会话
 pigo --resume bugfix-123 --fork-session  # 从已有会话分叉出新会话
 ```
+
+### Shell 逃逸（`!`）
+
+在 REPL / TUI 的输入行里，以 `!` 开头的一行不会发给模型，而是剔除开头的 `!` 后直接在当前工作目录里用你的 shell 执行，输出原样打印到终端：
+
+```text
+pigo(gpt-5)> !git status --short
+! git status --short
+ M internal/cli/repl/repl.go
+```
+
+- 对标 Claude Code / Codex 的 `!` 快捷键：命令在这台机器上运行，**不经过 LLM**，输出也不会写进会话（既不持久化，也不进入上下文）。
+- REPL 里命令的 stdout/stderr 实时流式打印；非零退出码会补一行 `(exit N)`。
+- TUI 里命令在后台执行，完成后把输出作为一条系统块追加到 transcript，不会卡住界面。
+- 执行期间按 `Ctrl-C`（REPL）会通过进程组结束整条命令。命令运行时（TUI）暂停接受新的输入，避免输出交错。
+- 只输入一个 `!` 会打印用法提示。
 
 ### 会话模型
 

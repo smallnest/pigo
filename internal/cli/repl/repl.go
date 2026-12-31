@@ -31,6 +31,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/goal"
 	"github.com/smallnest/pigo/internal/cli/memstatus"
 	"github.com/smallnest/pigo/internal/cli/run"
+	"github.com/smallnest/pigo/internal/cli/shellexec"
 	"github.com/smallnest/pigo/internal/cli/status"
 	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/clipboard"
@@ -403,6 +404,14 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 			}
 			continue
 		}
+		if strings.HasPrefix(line, "!") {
+			// "!cmd" is a shell escape (mirroring Claude Code / Codex): strip the
+			// leading "!" and run the remainder directly in the shell with no LLM
+			// round-trip. Output streams straight to the terminal and never enters
+			// the conversation, so it is not persisted or sent to the model.
+			runShellEscape(setCancel, out, deps, line)
+			continue
+		}
 		if line == "/exit" || line == "/quit" {
 			return nil
 		}
@@ -656,6 +665,37 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 		cli.PersistTurn(out, &deps)
 		// Group this turn's file mutations (if any) into a rewind restore point.
 		deps.snap.Commit(preTurnLeaf, rewindLabel(prompt))
+	}
+}
+
+// runShellEscape executes a "!cmd" shell escape. It strips the leading "!" and
+// runs the remainder through the user's shell in the session working directory,
+// streaming combined stdout/stderr straight to out. No agent turn is started and
+// nothing is added to the conversation, so the command is a local escape hatch
+// rather than a prompt. A SIGINT during the command cancels it through the same
+// setCancel plumbing the runs use (which kills the whole process group).
+func runShellEscape(setCancel func(context.CancelFunc), out io.Writer, deps replDeps, line string) {
+	command := strings.TrimSpace(strings.TrimPrefix(line, "!"))
+	if command == "" {
+		fmt.Fprintln(out, "usage: !<shell command>")
+		return
+	}
+	fmt.Fprintln(out, ui.Colorize(ui.Enabled(), ui.Dim, "! "+command))
+	ctx, cancel := context.WithCancel(context.Background())
+	setCancel(cancel)
+	res := shellexec.Run(ctx, deps.cwd, command, out)
+	cancel()
+	setCancel(nil)
+	if res.Err != nil {
+		if errors.Is(res.Err, context.Canceled) {
+			fmt.Fprintln(out, ui.Colorize(ui.Enabled(), ui.Dim, "^C interrupted"))
+			return
+		}
+		fmt.Fprintf(out, "pigo: shell: %v\n", res.Err)
+		return
+	}
+	if res.ExitCode != 0 {
+		fmt.Fprintln(out, ui.Colorize(ui.Enabled(), ui.Dim, fmt.Sprintf("(exit %d)", res.ExitCode)))
 	}
 }
 

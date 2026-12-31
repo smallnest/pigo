@@ -680,3 +680,61 @@ func TestREPLSteerCommand(t *testing.T) {
 		t.Errorf("expected steering amendment prompt in context, got %q", userText)
 	}
 }
+
+// TestREPLShellEscape verifies a "!cmd" line runs the command locally (its
+// stdout reaches the terminal) and never starts an agent run or touches the
+// conversation, mirroring Claude Code / Codex shell escapes.
+func TestREPLShellEscape(t *testing.T) {
+	p := &replProvider{reply: "should-not-run"}
+	deps, _ := newTestDeps(t, p)
+
+	var out bytes.Buffer
+	if err := runREPL(strings.NewReader("!echo hi-from-shell\n/exit\n"), &out, deps); err != nil {
+		t.Fatalf("runREPL returned error: %v", err)
+	}
+	if p.calls != 0 {
+		t.Fatalf("shell escape must not launch a run, got %d provider calls", p.calls)
+	}
+	if !strings.Contains(out.String(), "hi-from-shell") {
+		t.Errorf("shell output missing from terminal:\n%s", out.String())
+	}
+	if len(deps.agentCtx.Messages) != 0 {
+		t.Errorf("shell escape must not touch the conversation, got %d messages", len(deps.agentCtx.Messages))
+	}
+}
+
+// TestREPLShellEscapeNonZeroExit verifies a failing command reports its exit
+// code without starting a run.
+func TestREPLShellEscapeNonZeroExit(t *testing.T) {
+	p := &replProvider{reply: "nope"}
+	deps, _ := newTestDeps(t, p)
+
+	var out bytes.Buffer
+	if err := runREPL(strings.NewReader("!exit 7\n/exit\n"), &out, deps); err != nil {
+		t.Fatalf("runREPL returned error: %v", err)
+	}
+	if p.calls != 0 {
+		t.Fatalf("shell escape must not launch a run, got %d provider calls", p.calls)
+	}
+	if !strings.Contains(out.String(), "(exit 7)") {
+		t.Errorf("missing exit code note:\n%s", out.String())
+	}
+}
+
+// TestREPLBareBangPrintsUsage verifies "!" with no command prints a usage line
+// instead of running anything.
+func TestREPLBareBangPrintsUsage(t *testing.T) {
+	p := &replProvider{reply: "nope"}
+	deps, _ := newTestDeps(t, p)
+
+	var out bytes.Buffer
+	if err := runREPL(strings.NewReader("!\n/exit\n"), &out, deps); err != nil {
+		t.Fatalf("runREPL returned error: %v", err)
+	}
+	if p.calls != 0 {
+		t.Fatalf("bare ! must not launch a run, got %d provider calls", p.calls)
+	}
+	if !strings.Contains(out.String(), "usage: !") {
+		t.Errorf("missing usage output:\n%s", out.String())
+	}
+}

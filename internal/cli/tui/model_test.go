@@ -1004,3 +1004,68 @@ func TestModelLateBackgroundReplyDoesNotReprintBanner(t *testing.T) {
 		t.Fatal("late reply must not put the banner back into the live view")
 	}
 }
+
+// TestShellEscapeRunsLocally verifies a "!cmd" submit runs the command off the
+// tea goroutine and folds its output into the transcript without starting an
+// agent run, mirroring Claude Code / Codex shell escapes.
+func TestShellEscapeRunsLocally(t *testing.T) {
+	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 80, Height: 20})
+	m.input.SetValue("!echo hi-tui")
+	next, cmd := m.submit()
+	m = next.(Model)
+	if cmd == nil {
+		t.Fatal("submit returned nil cmd for a shell escape")
+	}
+	if m.running {
+		t.Fatal("shell escape must not flip the model to running")
+	}
+	if !m.shellRunning {
+		t.Fatal("model should be marked shellRunning while the command runs")
+	}
+	msgAny := cmd()
+	msg, ok := msgAny.(shellEscapeMsg)
+	if !ok {
+		t.Fatalf("cmd produced %T, want shellEscapeMsg", msgAny)
+	}
+	if strings.TrimSpace(msg.output) != "hi-tui" {
+		t.Fatalf("output = %q, want hi-tui", msg.output)
+	}
+	m = apply(t, m, msg)
+	if m.shellRunning {
+		t.Fatal("shellRunning should clear once the result lands")
+	}
+	joined := strings.Join(blockTexts(m.transcript), "\n")
+	if !strings.Contains(joined, "hi-tui") {
+		t.Fatalf("transcript missing shell output: %q", joined)
+	}
+	if !strings.Contains(joined, "! echo hi-tui") {
+		t.Fatalf("transcript missing command echo: %q", joined)
+	}
+}
+
+// TestShellEscapeRefusedWhileRunning verifies a second submit is refused with a
+// note while a shell escape is still in flight, so outputs cannot interleave.
+func TestShellEscapeRefusedWhileRunning(t *testing.T) {
+	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 80, Height: 20})
+	m.shellRunning = true
+	m.input.SetValue("!echo again")
+	next, _ := m.submit()
+	m = next.(Model)
+	joined := strings.Join(blockTexts(m.transcript), "\n")
+	if !strings.Contains(joined, "a shell command is already running") {
+		t.Fatalf("expected a busy note, got: %q", joined)
+	}
+}
+
+// TestShellEscapeNonZeroExit verifies a failing command surfaces its exit code
+// as a system note.
+func TestShellEscapeNonZeroExit(t *testing.T) {
+	m := apply(t, NewModel(Options{}), tea.WindowSizeMsg{Width: 80, Height: 20})
+	m.transcript.addUser("! exit 5")
+	m.shellRunning = true
+	m = apply(t, m, shellEscapeMsg{command: "exit 5", exit: 5})
+	joined := strings.Join(blockTexts(m.transcript), "\n")
+	if !strings.Contains(joined, "(exit 5)") {
+		t.Fatalf("expected exit note, got: %q", joined)
+	}
+}

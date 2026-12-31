@@ -11,6 +11,16 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+### Added
+- **Shell escape with `!` in the REPL and TUI**: a line that starts with `!`
+  runs the rest as a local shell command in the session working directory
+  (mirroring Claude Code / Codex) instead of going to the model. The command's
+  combined stdout/stderr is streamed (REPL) or appended to the transcript as a
+  system block (TUI), and a non-zero exit is reported. Output never enters the
+  conversation — it is neither persisted nor sent to the model, so no agent turn
+  is started. A bare `!` prints usage, and a second shell escape is refused while
+  one is still running.
+
 ## [0.5.41] - 2026-12-31
 
 ### Added
