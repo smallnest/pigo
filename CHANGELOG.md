@@ -11,6 +11,31 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.44] - 2027-01-01
+
+### Added
+- **Plugins can ask the user questions through the host**: while handling a tool
+  or command call, a plugin may send the host a `ui/ask` JSON-RPC request
+  (`{question, header?, options?, multiSelect?}`) and wait for
+  `{answer, cancelled?}`. The full-screen TUI opens a question dialog (↑/↓
+  select, Space toggles multi-select, Enter confirms, typed text is accepted,
+  Esc cancels) and the `--no-tui` REPL prints the question with numbered
+  options on the terminal. A headless `-p` session has no interactive UI and
+  answers with an error the plugin can surface to the model. Front-ends install
+  the handler with `Manager.SetAsker`; `AskRequest`, `AskResponse`, and `Asker`
+  live in `internal/plugin/ask.go`.
+
+### Fixed
+- **The skills loader follows symlinks**: `LoadSkillsDir` now resolves symlinked
+  `<name>/SKILL.md` directories and symlinked `*.md` skill files, so skills
+  linked in by package managers and installers (for example pstack's
+  `~/.agents/skills/` links) load like real entries. A broken link is reported
+  without hiding the other skills.
+- **REPL output is serialized**: `teeWriter` now serializes primary
+  writes with a dedicated mutex while the secondary swap stays atomic, fixing a data race between the
+  stream renderer and hook warnings when the primary is an unsynchronized
+  writer such as a `bytes.Buffer`.
+
 ## [0.5.43] - 2026-12-31
 
 ### Changed
@@ -910,8 +935,10 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.43...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.44...HEAD
+[0.5.44]: https://github.com/smallnest/pigo/compare/v0.5.43...v0.5.44
 [0.5.43]: https://github.com/smallnest/pigo/compare/v0.5.42...v0.5.43
+[0.5.42]: https://github.com/smallnest/pigo/compare/v0.5.41...v0.5.42
 [0.5.41]: https://github.com/smallnest/pigo/compare/v0.5.40...v0.5.41
 [0.5.40]: https://github.com/smallnest/pigo/compare/v0.5.39...v0.5.40
 [0.5.39]: https://github.com/smallnest/pigo/compare/v0.5.38...v0.5.39
