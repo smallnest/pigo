@@ -79,6 +79,9 @@ type replDeps struct {
 	// #133). It is nil when no plugin subscribes; DrainStream's OnEvent stays
 	// unset in that case.
 	notifier *plugin.EventNotifier
+	// plugins is the loaded plugin manager. runREPL installs the terminal asker
+	// on it so a plugin tool can ask the user a question through ui/ask.
+	plugins *plugin.Manager
 
 	// trust persists project-trust decisions (US-018, #134). It is nil when
 	// trust is disabled (e.g. the store could not be loaded); when nil the
@@ -251,6 +254,13 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 	// pass-through, so terminal output is byte-identical to before.
 	deps.tee = newTeeWriter(out)
 	out = deps.tee
+
+	// Plugins may ask the user a question through the host ui/ask request while
+	// their tools run. The line-based REPL shares one stdin reader and mutex with
+	// tool-call confirmations so prompts never interleave.
+	if deps.plugins != nil {
+		deps.plugins.SetAsker(replAsker(deps.in, deps.tee, deps.confirmMu))
+	}
 
 	// Stop a still-running remote-control server when the REPL exits (FR-16), so
 	// quitting pigo tears down the LAN listener rather than leaking it. The

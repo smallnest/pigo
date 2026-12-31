@@ -324,6 +324,7 @@ func Run(opts Options) error {
 		snap:            run.SnapshotRecorderFromTools(opts.Tools),
 		jobs:            run.BashJobStoreFromTools(opts.Tools),
 		notifier:        plugin.NewEventNotifier(opts.Plugins, os.Stderr),
+		plugins:         opts.Plugins,
 		goal:            agenttool.NewGoalState(),
 		plan:            runtime.NewPlanState(),
 		dreamCfg:        opts.Dream,

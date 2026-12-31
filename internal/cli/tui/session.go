@@ -65,6 +65,9 @@ type runSession struct {
 	// subagentTracker publishes the session's sub-agent status snapshot for
 	// external consumers (see internal/subagentstatus).
 	subagentTracker *subagentstatus.Tracker
+	// plugins is the loaded plugin manager; each run installs a ui/ask handler
+	// bound to that run's message channel so plugin tools can prompt the user.
+	plugins *plugin.Manager
 
 	// cwd is the directory pigo was launched in, captured once at session
 	// assembly. It is the trust key and the /status environment display.
@@ -298,6 +301,7 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		swarmMgr:        swarmMgr,
 		creds:           creds,
 		subagentTracker: subagentstatus.New(header.ID, cwd),
+		plugins:         opts.Plugins,
 		cwd:             cwd,
 		trust:           mgr,
 		slash:           newSlashRegistry(opts, live),
@@ -889,6 +893,7 @@ func (s *runSession) startRun(prompt string) (chan tea.Msg, tea.Cmd) {
 			}
 		})
 	}
+	s.installPluginAsker(ctx, ch)
 	return ch, startRunWithChan(ctx, ch, s.agentCtx, s.buildConfigWithChan(ch), s.onEvent)
 }
 
@@ -948,6 +953,7 @@ func (s *runSession) startGoalRun(prompt string) (chan tea.Msg, tea.Cmd) {
 			Content:   agentcore.ContentList{agentcore.NewTextContent(goal.FormatContinuation(snap))},
 		}}
 	}
+	s.installPluginAsker(ctx, ch)
 	return ch, startRunWithChan(ctx, ch, s.agentCtx, cfg, s.onEvent)
 }
 

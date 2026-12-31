@@ -22,6 +22,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/clipboard"
 	"github.com/smallnest/pigo/internal/memory"
+	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/runtime"
 )
@@ -52,6 +53,8 @@ type Model struct {
 	awaitingBackground bool
 	// picker is the interactive /theme chooser modal.
 	picker themePicker
+	// ask is the modal a plugin tool opens through the host ui/ask request.
+	ask askDialog
 	// configPicker is the interactive /config boolean-settings modal.
 	configPicker configPicker
 	// swarmBoard is the interactive /swarm board modal.
@@ -357,7 +360,7 @@ func (m Model) Init() tea.Cmd {
 // modalActive reports whether a full-screen interactive modal is currently open
 // (those temporarily switch to AltScreen while inline mode is the default).
 func (m Model) modalActive() bool {
-	return m.picker.active || m.configPicker.active || m.swarmBoard.active
+	return m.picker.active || m.configPicker.active || m.swarmBoard.active || m.ask.active
 }
 
 func batchCmds(a, b tea.Cmd) tea.Cmd {
@@ -607,6 +610,21 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case predictionDoneMsg:
 		return m.handlePredictionDone(msg)
 
+	case pluginAskMsg:
+		if m.ask.active {
+			// One dialog at a time: a concurrent request (a parallel tool or a
+			// background agent) is cancelled instead of silently replacing the
+			// open question and stranding its waiter.
+			select {
+			case msg.reply <- plugin.AskResponse{Cancelled: true}:
+			default:
+			}
+			return m, m.pumpNext()
+		}
+		m.ask.open(msg.req, msg.reply)
+		m.relayout()
+		return m, m.pumpNext()
+
 	case btwDoneMsg:
 		if m.session != nil && msg.side != nil {
 			m.session.lastBtw = msg.side
@@ -617,6 +635,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.PasteMsg:
+		if m.ask.active {
+			m.ask.text = append(m.ask.text, []rune(msg.Content)...)
+			return m, nil
+		}
 		if m.swarmBoard.active {
 			m.swarmBoard.pasteText(msg.Content)
 			return m, nil
@@ -628,6 +650,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handlePaste(msg.Content)
 
 	case tea.ClipboardMsg:
+		if m.ask.active {
+			m.ask.text = append(m.ask.text, []rune(msg.Content)...)
+			return m, nil
+		}
 		if m.swarmBoard.active {
 			m.swarmBoard.pasteText(msg.Content)
 			return m, nil
@@ -637,6 +663,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handlePaste(msg.Content)
 
 	case clipboardImageMsg:
+		if m.ask.active {
+			return m, nil
+		}
 		// Reply to a Ctrl+V / Cmd+V image-read attempt. With an image, drop an
 		// "[Image #N]" placeholder (expanded to an @image reference at submit); with
 		// none, fall back to a normal OSC52 text read so plain-text paste still works.
@@ -925,6 +954,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case runEndMsg:
 		m.running = false
 		m.runCh = nil
+		if m.ask.active {
+			m.ask.finish(plugin.AskResponse{Cancelled: true})
+		}
+		if m.session != nil && m.session.plugins != nil {
+			m.session.plugins.SetAsker(nil)
+		}
 		m.transcript.closeActivity()
 		if m.session != nil && m.session.steer != nil {
 			if dropped := m.session.steer.Clear(); dropped > 0 {
@@ -1047,6 +1082,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // newline) to the input editor while idle. Keys are matched via KeyPressMsg
 // .String() so the mapping is terminal-independent.
 func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.ask.active {
+		return m.handleAskKey(msg)
+	}
 	if m.picker.active {
 		return m.handleThemePickerKey(msg)
 	}
@@ -2182,6 +2220,9 @@ func (m Model) liveRowBudget() int {
 // autocomplete menu + composer, and persistent status bar) or the active
 // full-screen modal content.
 func (m Model) renderContent() string {
+	if m.ask.active {
+		return m.renderAskDialogContent()
+	}
 	if m.picker.active {
 		return m.renderThemePickerContent()
 	}

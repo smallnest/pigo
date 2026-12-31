@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/smallnest/pigo/internal/agentcore"
@@ -34,17 +35,25 @@ const eventTimeout = 2 * time.Second
 type Plugin struct {
 	Manifest Manifest
 	client   *jsonrpc.Client
+
+	mu    sync.RWMutex
+	asker Asker
 }
 
 // Load starts the plugin executable at path (with optional args) and performs
 // the initialize handshake. stderr, when non-nil, receives the plugin's stderr
 // for logging. The caller must Close the returned Plugin.
 func Load(command string, args []string, stderr io.Writer) (*Plugin, error) {
+	p := &Plugin{}
+	// The plugin client is bidirectional: pigo calls the plugin's tools and
+	// commands, and the plugin may call host requests such as ui/ask while one
+	// is running (see ask.go).
 	client, err := jsonrpc.NewClient(jsonrpc.Config{
-		Command: command,
-		Args:    args,
-		Stderr:  stderr,
-		Env:     provider.ScrubEnv(os.Environ(), nil),
+		Command:   command,
+		Args:      args,
+		Stderr:    stderr,
+		Env:       provider.ScrubEnv(os.Environ(), nil),
+		OnRequest: p.handleHostRequest,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("plugin: launch %q: %w", command, err)
@@ -67,7 +76,9 @@ func Load(command string, args []string, stderr io.Writer) (*Plugin, error) {
 		_ = client.Close()
 		return nil, fmt.Errorf("plugin %q: manifest has empty name", command)
 	}
-	return &Plugin{Manifest: m, client: client}, nil
+	p.Manifest = m
+	p.client = client
+	return p, nil
 }
 
 // Tools adapts each tool the plugin declared into an agentcore.AgentTool that
