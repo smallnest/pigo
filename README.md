@@ -1,4 +1,4 @@
-# pigo
+# <img src="docs/icon.svg" width="34" alt="pigo icon"> pigo
 
 [![CI](https://github.com/smallnest/pigo/actions/workflows/ci.yml/badge.svg)](https://github.com/smallnest/pigo/actions/workflows/ci.yml)
 [![Release](https://github.com/smallnest/pigo/actions/workflows/release.yml/badge.svg)](https://github.com/smallnest/pigo/actions/workflows/release.yml)

@@ -84,8 +84,7 @@ code { font-family: var(--mono); font-size: .92em; }
 .nav-brand:hover { text-decoration: none; }
 .nav-logo {
   width: 30px; height: 30px; border-radius: 9px;
-  background: var(--accent-2); color: var(--bg);
-  display: grid; place-items: center; font-family: var(--font-display); font-weight: 400; font-size: 17px;
+  display: block; object-fit: contain;
 }
 .nav-links { display: flex; gap: 20px; margin-left: auto; align-items: center; }
 .nav-links a { color: var(--text-dim); font-size: 15px; font-weight: 500; }

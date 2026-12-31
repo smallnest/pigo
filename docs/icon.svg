@@ -1,0 +1,7 @@
+<!-- pigo icon, from https://github.com/smallnest/magpie-pigo/blob/main/icon.svg -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <rect width="128" height="128" rx="28" fill="#0f1115"/>
+  <path d="M34 96V40a8 8 0 0 1 8-8h20c16.6 0 28 10.2 28 24.5S78.6 81 62 81H50v15H34z" fill="#f5f7fa"/>
+  <circle cx="66" cy="56" r="7" fill="#0f1115"/>
+  <circle cx="96" cy="40" r="9" fill="#7c5cff"/>
+</svg>
