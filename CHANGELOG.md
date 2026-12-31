@@ -11,6 +11,8 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.42] - 2026-12-31
+
 ### Added
 - **Shell escape with `!` in the REPL and TUI**: a line that starts with `!`
   runs the rest as a local shell command in the session working directory
