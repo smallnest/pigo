@@ -193,9 +193,11 @@ func splitFrontmatter(content []byte) (frontmatter, body []byte, err error) {
 }
 
 // LoadSkillsDir loads every "*.md" skill file in dir (non-recursively) plus any
-// "<name>/SKILL.md" nested layout (mirrors the SKILL.md convention). It returns the
-// parsed skills sorted by name. A missing directory yields no skills and no
-// error (skills are optional).
+// "<name>/SKILL.md" nested layout (mirrors the SKILL.md convention). Symlinked
+// entries are followed, so a skill directory or skill file linked in from
+// another location (as package managers and skill installers do) loads like a
+// real one. It returns the parsed skills sorted by name. A missing directory
+// yields no skills and no error (skills are optional).
 //
 // A malformed skill file does NOT abort the load: the file is skipped and its
 // error accumulated, so one bad skill cannot hide every other skill in the
@@ -214,17 +216,27 @@ func LoadSkillsDir(dir string) ([]*Skill, error) {
 	var skills []*Skill
 	var errs []error
 	for _, e := range entries {
+		entryPath := filepath.Join(dir, e.Name())
+		isDir := e.IsDir()
+		if e.Type()&os.ModeSymlink != 0 {
+			info, statErr := os.Stat(entryPath)
+			if statErr != nil {
+				errs = append(errs, fmt.Errorf("resolve skill link %s: %w", entryPath, statErr))
+				continue
+			}
+			isDir = info.IsDir()
+		}
 		var path string
 		switch {
-		case e.IsDir():
+		case isDir:
 			// Nested layout: <dir>/<name>/SKILL.md.
-			candidate := filepath.Join(dir, e.Name(), "SKILL.md")
+			candidate := filepath.Join(entryPath, "SKILL.md")
 			if _, statErr := os.Stat(candidate); statErr != nil {
 				continue
 			}
 			path = candidate
 		case strings.EqualFold(filepath.Ext(e.Name()), ".md"):
-			path = filepath.Join(dir, e.Name())
+			path = entryPath
 		default:
 			continue
 		}

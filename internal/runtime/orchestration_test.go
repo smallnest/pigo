@@ -543,6 +543,44 @@ func TestLoadSkillsDir(t *testing.T) {
 	}
 }
 
+// TestLoadSkillsDirFollowsSymlinks verifies skills installed as symlinks (a
+// linked <name>/SKILL.md directory or a linked *.md file, the layout skill
+// installers lay down) load like real entries, and a broken link is reported
+// without hiding the other skills.
+func TestLoadSkillsDirFollowsSymlinks(t *testing.T) {
+	src := t.TempDir()
+	realDir := filepath.Join(src, "linked")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realDir, "SKILL.md"), []byte("---\nname: linked\ndescription: linked skill\n---\nbody"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	realFile := filepath.Join(src, "flat.md")
+	if err := os.WriteFile(realFile, []byte("---\nname: flat\ndescription: flat skill\n---\nbody"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	if err := os.Symlink(realDir, filepath.Join(dir, "linked")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Symlink(realFile, filepath.Join(dir, "flat.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(src, "missing.md"), filepath.Join(dir, "broken.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	skills, err := LoadSkillsDir(dir)
+	if err == nil {
+		t.Error("broken symlink should be reported")
+	}
+	if len(skills) != 2 || skills[0].Frontmatter.Name != "flat" || skills[1].Frontmatter.Name != "linked" {
+		t.Fatalf("loaded %d skills, want [flat linked]", len(skills))
+	}
+}
+
 // TestSkillSubAgentSpec verifies a skill materializes as a sub-agent whose
 // system prompt is the body, whose tools are filtered by allowed-tools, and
 // whose description is surfaced.
