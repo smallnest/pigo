@@ -190,22 +190,27 @@ func (c BehaviorCase) resolve(tree, scope string) (probe, bool, error) {
 	return probe{}, false, nil
 }
 
+func (item BehaviorCase) execute(ctx context.Context, snap *workspace.Baseline, scope, baseID, planID, patch string) ([]verification.Evidence, error) {
+	var ev []verification.Evidence
+	err := withVerificationTree(ctx, snap, func(tree string) error {
+		test, ok, err := item.resolve(tree, scope)
+		if err != nil || !ok {
+			return err
+		}
+		plan := verification.ValidationPlan{ID: planID, Criteria: []verification.Criterion{test.criterion}}
+		ev, err = runInTree(ctx, snap, tree, scope, baseID, plan, patch, &test)
+		return err
+	})
+	return ev, err
+}
+
 func (r *BehaviorReport) replayContract(ctx context.Context, contract *BehaviorContract, scope string, base, target *workspace.Baseline) error {
 	r.PlanID = behaviorPlanID(scope, contract)
 	for _, item := range contract.Cases {
 		template, _ := item.template().render(item.Args, item.Expected)
 		delta := BehaviorDelta{RuleID: item.id(), Check: template.criterion.ID, Case: item.label(), Before: "unknown", After: "unknown"}
 		for _, snap := range []*workspace.Baseline{base, target} {
-			var ev []verification.Evidence
-			err := withVerificationTree(ctx, snap, func(tree string) error {
-				test, ok, err := item.resolve(tree, scope)
-				if err != nil || !ok {
-					return err
-				}
-				plan := verification.ValidationPlan{ID: r.PlanID, Criteria: []verification.Criterion{test.criterion}}
-				ev, err = runInTree(ctx, snap, tree, scope, base.ID, plan, "commit/"+snap.BaseCommit, &test)
-				return err
-			})
+			ev, err := item.execute(ctx, snap, scope, base.ID, r.PlanID, "commit/"+snap.BaseCommit)
 			if err != nil {
 				return err
 			}

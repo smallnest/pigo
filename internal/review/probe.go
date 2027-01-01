@@ -28,7 +28,7 @@ type probe struct {
 
 var (
 	pythonFunction = regexp.MustCompile(`(?m)^def +([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
-	nodeFunction   = regexp.MustCompile(`(?m)^(?:export\s+(?:const\s+|(?:async\s+)?function\s+)|(?:module\.)?exports\.)([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:\(|=\s*(?:async\s+)?(?:function\s*)?\()`)
+	nodeFunction   = regexp.MustCompile(`(?m)^(?:export\s+(?:const\s+|(?:async\s+)?function\s+)|(?:module\.)?exports\.)([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:\(|=\s*(?:async\s+)?(?:(?:function\s*)?\(|[a-zA-Z_][a-zA-Z0-9_]*\s*=>))`)
 	moduleName     = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 )
 
@@ -87,7 +87,7 @@ func literal(v any, lang string) (string, bool) {
 	switch x := v.(type) {
 	case json.Number:
 		n, err := x.Int64()
-		if err != nil || n < -9007199254740991 || n > 9007199254740991 {
+		if err != nil || lang == "node" && (n < -9007199254740991 || n > 9007199254740991) {
 			return "", false
 		}
 	case bool:

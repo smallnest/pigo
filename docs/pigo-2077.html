@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pigo 2077 · 验收 V3.3 使用说明与长期架构</title>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pigo 2077 · 验收 V5 使用说明与长期架构</title>
 <style>
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#f7f6f1;color:#162c32;font:16px/1.8 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}main,header>div,nav>div{max-width:1080px;margin:auto;padding:0 5%}header{background:#102b32;color:#f5f6ef}header>div{padding-top:38px;padding-bottom:48px}header p{color:#c3d7d8;max-width:740px;font-size:18px}small,.mono,code,b.num{font:13px/1.6 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}.mark{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#95e3c7;letter-spacing:1px}.mark strong{font-size:24px}h1,h2,h3,p{margin:0 0 14px}h1{font-size:clamp(34px,5vw,61px);line-height:1.25;letter-spacing:-1px;margin:52px 0 22px}h2{font-size:clamp(24px,3.2vw,35px);line-height:1.35;margin:10px 0 22px}h3{font-size:18px;line-height:1.5}nav{background:#fff;border-bottom:1px solid #dedfd6}nav>div{display:flex;gap:22px;overflow:auto}nav a{padding:13px 0;white-space:nowrap;font-size:14px;text-decoration:none;color:#156454}section{padding:44px 0;border-bottom:1px solid #c7d2ce}b.num{color:#096955;letter-spacing:1.5px;font-weight:bold}aside{border-left:3px solid #138169;padding:12px 20px;background:#e5f1e9;margin:18px 0}code{background:#e6ece8;padding:2px 4px;border-radius:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.8 Menlo,monospace;color:#b8f3d8;background:#112f35;padding:21px;border-radius:10px}.grid,.stages{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:20px 0}.card{padding:20px;border:1px solid #d6dfd9;background:#fff;border-radius:10px}.card p:last-child,aside p:last-child{margin-bottom:0}.note,footer{font-size:14px;color:#506568}footer{padding:35px 0 65px}table{border-collapse:collapse;width:100%;margin:14px 0 18px;text-align:left;font-size:15px}td,th{padding:12px 10px;border-bottom:1px solid #d2dcd7;vertical-align:top;overflow-wrap:anywhere}th{color:#176654;background:#e7efe9}td:first-child{font-weight:600;width:22%}.lab{background:#112f35;border-radius:14px;color:#f5f6ef;padding:24px;margin:24px 0}.lab h3{color:#9de4d1}.lab p{margin-bottom:8px}.lab small{color:#b1ccc6}.btns{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 18px}button{cursor:pointer;color:#e0efea;background:transparent;font:inherit;font-size:14px;border:1px solid #799895;border-radius:6px;padding:7px 12px}button[aria-pressed=true]{background:#b3f4d8;border-color:#b3f4d8;color:#123632;font-weight:bold}button:focus-visible{outline:3px solid #f8cf78}#out{border-top:1px solid #507173;padding-top:16px}#out strong{color:#ffdc96}.flow{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:9px;text-align:center;align-items:center;font-size:14px;margin:24px 0}.flow div{border:1px solid #9eb8b0;padding:15px 6px;border-radius:7px}.flow b{display:block;font-size:17px}.flow div:nth-child(3){background:#136751;color:white}li{padding-bottom:8px}ol,ul{padding-left:22px}summary{cursor:pointer;font-weight:bold}details{margin:15px 0}a{color:#0b695a}#matrix{display:none}@media(max-width:670px){.grid,.stages,.flow{grid-template-columns:1fr}.flow span{transform:rotate(90deg)}.mark{flex-wrap:wrap}td,th{font-size:13px;padding:9px 5px}.lab,.card{padding:15px}section{padding:29px 0}h1{margin-top:36px}}@media print{body{background:white;font-size:11pt}header{background:white;color:#162c32}header>div,section{padding:18px 0}header p,.mark{color:#162c32}nav,.lab{display:none}#matrix{display:table}h2,h3{break-after:avoid}tr,.card,pre,aside,.flow{break-inside:avoid}main,header>div{padding:0}pre,.flow div:nth-child(3){background:white;color:#162c32;border:1px solid #a9bfbb}details>summary{display:none}details>*{display:block!important}}
 
@@ -11,12 +11,12 @@ nav>div{flex-wrap:wrap;gap:0 20px}nav a{padding:10px 0}header strong{color:#b3f4
 .commits{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:16px 0}.commits span{background:#26444b;padding:10px 0;text-align:center;border-radius:7px;color:#dceae9;font-size:13px}.commits span[data-state=good]{background:#b3f4d8;color:#123632}.commits span[data-state=bad]{background:#ffcf99;color:#522f12}.commits span[data-state=unknown]{border:1px dashed #f1ddbc}.commits b{display:block;font:700 17px/1.6 ui-monospace,monospace}#history-demo p{min-height:3.6em}
 </style></head><body>
 <header><div>
-<div class="mark"><strong>pigo / 2077</strong><small>V3.3　·　回归溯源与契约演进</small></div>
+<div class="mark"><strong>pigo / 2077</strong><small>V5　·　定位有效修改与缩减修复</small></div>
 <h1>让软件的行为<br>活过它的实现。</h1>
-<p>用 <strong>/verify</strong> 验收一次交付。用 <strong>pigo behavior diff</strong> 比较两次发布，把用户已经依赖的行为保存为下一次发布可以重跑的契约。</p>
+<p>用 <strong>/verify</strong> 验收一次交付。用 <strong>pigo behavior diff</strong> 比较两次发布，把用户已经依赖的行为保存为下一次发布可以重跑的契约。用 <strong>pigo behavior compete</strong> 让多份实现接受同一组检查。用 <strong>pigo cause</strong> 找出哪些改动支撑了修复。</p>
 </div></header>
 <nav aria-label="本页目录"><div>
-<a href="#verify">会话验收</a><a href="#contract">验收契约</a><a href="#cli-verify">项目与 CI</a><a href="#independent">独立验收</a><a href="#behavior">跨版本对比</a><a href="#regression">回归溯源</a><a href="#delivery">自动验收</a><a href="#first">实施与验收</a>
+<a href="#verify">会话验收</a><a href="#contract">验收契约</a><a href="#cli-verify">项目与 CI</a><a href="#independent">独立验收</a><a href="#behavior">跨版本对比</a><a href="#regression">回归溯源</a><a href="#competition">多候选裁决</a><a href="#advanced-competition">反例与调度</a><a href="#cause">最小修复</a><a href="#delivery">自动验收</a><a href="#first">实施与验收</a>
 <a href="#future">远期体验</a><a href="#experiment">交互推演</a><a href="#kernel">目标架构</a><a href="#evolution">长期演进</a><a href="#sources">设计依据</a>
 </div></nav><main>
 <section id="verify">
@@ -85,11 +85,13 @@ python@api  python3 -m pytest  test_total.py::test_tax  fail → pass
 </tbody></table>
 <p>先准备本机工具链和依赖。Node 会复制本地已安装的依赖到临时工作树，大型项目可能耗时。Maven、Gradle 和 Cargo 使用离线参数，包装脚本和测试代码仍可自行联网。外部环境和依赖没有独立快照，更新依赖后应重新验收。</p>
 <p>可识别的结果包括 unittest、pytest、TAP、Node 内置测试、Cargo 和标准目录的 JUnit XML。Jest 或 Vitest 仅有全数通过摘要时，可用于普通验收，<code>--diff</code> 会标明缺少具名结果。脚本退出成功但没有可识别测试结果、缺工具或测试跳过，都会留下未知项。对照时若测试定义发生变化，报告会提醒人工检查。</p>
-<h3>三个入口各自回答什么问题？</h3>
+<h3>五个入口各自回答什么问题？</h3>
 <table class="modes"><thead><tr><th>入口</th><th>适用场景与发布状态</th></tr></thead><tbody>
 <tr><td><code>/verify</code></td><td><strong>已实现。</strong>刚才的任务完成了吗？使用当前会话保存的任务、基线和证据。加 <code>--diff</code> 只比较该任务开始与现在。</td></tr>
 <tr><td><code>pigo verify</code></td><td><strong>V2.1 已实现。</strong>这次提交可以进入下一阶段吗？供脚本或 CI 在无会话时明确指定验收范围，获取稳定的退出码和机器可读报告。</td></tr>
 <tr><td><code>pigo behavior diff</code></td><td><strong>V3 已实现。</strong>升级后用户能观察到什么变化？比较两个提交的具名测试、显式观察值和执行耗时。</td></tr>
+<tr><td><code>pigo behavior compete</code></td><td><strong>V4 已实现。</strong>多个实现里谁满足同一组约定？<a href="#competition">比较候选</a>，只有证据能够确定唯一胜者时才导出胜出补丁。</td></tr>
+<tr><td><code>pigo cause</code></td><td><strong>V5 P0、P1 已实现。</strong>哪些修改真正修复了问题？<a href="#cause">撤销一组或只保留一组</a>，按复测结果缩减修复。</td></tr>
 </tbody></table>
 <h3 id="cli-verify">V2.1　让项目声明自己的验收方法</h3>
 <p>在启动目录放置 <code>.pigo/verify.toml</code>。例如一家商店把结算规则写成独立脚本，前端或后端价格发生变化时都要检查。下面两条命令由示例项目提供。</p>
@@ -199,6 +201,100 @@ pigo behavior contract retire r3.json "$RULE" --reason "迁移完成" --out r4.j
 <table><thead><tr><th>状态</th><th>执行方式</th><th>兼容性</th></tr></thead><tbody><tr><td>生效</td><td>参与验收</td><td>新增兼容，改变原预期会破坏兼容性。</td></tr><tr><td>弃用</td><td>继续执行</td><td>兼容。可指定替代规则。</td></tr><tr><td>退役</td><td>保留历史，停止执行</td><td>须先弃用。兼容性检查退出 1。全部退役时，运行验收仍为未知。</td></tr></tbody></table>
 <p><code>contract diff</code> 只比较两份本地契约，不运行代码。<code>behavior diff</code> 在两个提交上实际验证约定。建议把契约、审阅记录和相应的代码变更一起纳入版本管理。</p>
 </section>
+<section id="competition">
+<b class="num">V4　/　多候选实现竞争与独立裁决</b>
+<h2>两份实现都通过了测试，凭什么选一个？</h2>
+<p>假设价格必须非负。原测试只检查输入 2 时返回 2。两个候选分别取绝对值和把负数截到零，原测试都能通过。试着加入一条事先审阅的边界约定。</p>
+<div class="lab" id="competition-demo">
+<small>离线推演　·　同一基线，两个候选</small>
+<div class="grid"><div><small>c1　·　abs(n)</small><h3>输入 −17，返回 17</h3></div><div><small>c2　·　max(0, n)</small><h3>输入 −17，返回 0</h3></div></div>
+<div class="btns" role="group" aria-label="选择竞争条件"><button type="button" aria-pressed="true">仅原测试</button><button type="button" aria-pressed="false">负数归零</button><button type="button" aria-pressed="false">c1 未完成</button><button type="button" aria-pressed="false">要求返回 −1</button></div>
+<div aria-live="polite" aria-atomic="true"><div class="result"><strong>平局，保留两份实现</strong><small>tie · 退出 1</small></div><p>原测试没有区分两种行为。即使 c1 先完成，仍要等待 c2。</p></div></div>
+<h3>用同一份验收计划比较 2–4 个候选</h3>
+<pre>pigo behavior compete main fix-a fix-b --contract cases.json --out winner.patch
+pigo behavior compete HEAD --model alpha --model beta \
+  --task '负数价格归零，保留非负数' --file price.py \
+  --contract cases.json --allow-generated --patch-dir candidates</pre>
+<p>第一条比较基线的两个后代提交，无需模型。第二条使用用户配置中的两个连接，也可以把一个连接换成 Git 引用。示例里的 <code>cases.json</code> 如下。</p>
+<pre>{"version":1,"cases":[{"path":"price.py","function":"price","args":[-17],"expected":0}]}</pre>
+<div class="flow"><div><b>固定输入</b>基线提交 · 测试 · 契约</div><span>→</span><div><b>独立实现</b>不同策略 · 独立工作树</div><span>→</span><div><b>按证据裁决</b>具名结果 · 快照 · 补丁摘要</div></div>
+<p>项目检查由基线决定，基线结果只采集一次。V4 会在项目检查上追加契约，保留未被选中的测试。没有可识别的项目检查时，可以单独回放函数契约。每个候选都须通过全部适用检查。默认只看实际验收结果。显式选择工程偏好时，再比较满足约定的实现。</p>
+<table class="modes"><thead><tr><th>裁决</th><th>下一步</th></tr></thead><tbody>
+<tr><td><code>winner</code></td><td>仅一份通过，或按显式偏好选出唯一胜者。退出 0。用 <code>--out</code> 新建胜出补丁，人工审阅后再合入。</td></tr>
+<tr><td><code>tie</code></td><td>多份通过。用 <code>--patch-dir</code> 导出参评补丁，检查差异或补充能区分实现的场景。</td></tr>
+<tr><td><code>unknown</code></td><td>证据不足或同一补丁产生冲突结果。用 <code>--json</code> 核查每个快照绑定的检查和缺口。</td></tr>
+<tr><td><code>no_winner</code></td><td>所有候选都违约或被拒。检查失败场景，核对可修改文件范围。</td></tr></tbody></table>
+<p>未选出胜者时退出 1，参数、授权和整体执行错误退出 2。默认并行 2 路，总时限 5 分钟。模型共享 8192 个请求输出 token，生成最多占用当时剩余时间的一半。可用 <code>--parallel</code>、<code>--timeout</code> 和 <code>--max-tokens</code> 调整。</p>
+<aside><strong>运行前检查权限</strong><p>只在可信项目和已审阅的提交上运行。<code>--approve</code> 单次批准版本与检查。<code>--allow-generated</code> 另行允许向所选连接发送任务和指定基线源码，并在本机执行生成的代码。普通实现模型只能对指定文件提出文本替换，不会收到其他候选、契约或测试日志。仅显式指定融合模型时发送父候选源码。工作树不能隔离网络、凭据或主机，请在受限环境运行。默认不改动主工作区，不自动合入。</p></aside>
+</section>
+<section id="advanced-competition">
+<b class="num">V4.1 — V4.5　/　独立实验与工程选择</b>
+<h2>先寻找能推翻结论的输入，再做取舍</h2>
+<h3>V4.1　找出第一个能复现的分歧</h3>
+<p>在 Go 中，先转成浮点数再取绝对值会丢失某些大整数的精度。下面的例子取自本地测试。两个候选在小整数上给出相同答案。</p>
+<div class="lab" id="integer-demo">
+<small>离线回放　·　Abs(int64)　·　按十进制原值显示</small>
+<div class="btns" role="group" aria-label="选择整数边界"><button type="button" aria-pressed="true">输入 −17</button><button type="button" aria-pressed="false">输入 2⁵³</button><button type="button" aria-pressed="false">输入 2⁵³ + 1</button></div>
+<div aria-live="polite" aria-atomic="true"><div class="grid"><div><small>c1　·　先转 float64</small><h3>17</h3></div><div><small>c2　·　保持整数</small><h3>17</h3></div></div>
+<div class="result"><strong>这个输入无法区分实现</strong><small>相同</small></div><p>继续试探边界。单次一致无法证明两个函数等价。</p></div></div>
+<pre>pigo behavior distinguish fix-a fix-b --target abs.go:Abs \
+  --property abs --out witness.json
+pigo behavior compete main fix-a fix-b --challenge \
+  --target abs.go:Abs --property abs --draft regression.json</pre>
+<p>自动探测每次选一个共同支持的标量函数，组合契约、边界值与源码常量，缩减分歧后换新工作树复测。默认每批 48 个输入。支持 Go、Python 和本机 Node 可加载的 JavaScript、TypeScript。只用于可信、确定且无副作用的函数。</p>
+<p>可用 <code>abs</code>、<code>clamp-zero</code> 或 <code>identity</code> 指定一元函数的预期。缺少判断依据时保留分歧。人工确认后，可用 <code>distinguish --expect-from right --out draft.json</code> 选择右侧实现作为参考。审阅草案后再纳入长期契约。</p>
+<h3>V4.2　让每个 Agent 独立试错</h3>
+<pre>pigo behavior compete HEAD --agent alpha --agent beta --turns 4 \
+  --file price.py --task '修复负数价格' --allow-generated</pre>
+<div class="flow"><div><b>各自探索</b>读取 · 搜索 · 精确编辑</div><span>→</span><div><b>隔离试跑</b>反馈检查状态 · 再修复</div><span>→</span><div><b>全新工作树</b>重跑项目检查与隐藏契约</div></div>
+<p>每轮限一个工具请求，编辑后自动试跑。每个 Agent 只看自己的授权源码、操作记录和检查状态。默认 4 轮，最多 12 轮。工具不接受任意 shell 命令。试跑通过不会免除最终验收。</p>
+<h3>V4.3　权衡时间、内存与维护成本</h3>
+<div class="lab" id="frontier-demo">
+<small>模拟数据　·　三份实现均通过行为检查，其他指标相同</small>
+<div class="grid"><div><h3>c1　·　80 ms</h3><p>峰值 RSS 96 MiB</p></div><div><h3>c2　·　120 ms</h3><p>峰值 RSS 48 MiB</p></div></div><p>c3 用时 160 ms，峰值 RSS 128 MiB，两项都落后。</p>
+<div class="btns" role="group" aria-label="选择工程约束"><button type="button" aria-pressed="true">帕累托前沿</button><button type="button" aria-pressed="false">优先低延迟</button><button type="button" aria-pressed="false">内存上限 64 MiB</button><button type="button" aria-pressed="false">内存上限 32 MiB</button></div>
+<div aria-live="polite" aria-atomic="true"><div class="result"><strong>保留 c1 与 c2</strong><small>tie</small></div><p>两者各有优势。这里先排除 c3，等待明确偏好。</p></div></div>
+<pre>pigo behavior compete main fix-a fix-b --pareto --prefer latency \
+  --max-memory 64MiB --no-new-dependencies --samples 5 --json</pre>
+<p>只在行为合格的候选之间比较。时间取重复验证命令累计墙钟耗时的经验 P99，默认 3 次，少量样本通常等于最大值。Linux 和 macOS 可读命令峰值 RSS。内存门槛只在采样后判定，不能限制实际内存分配。新增导入、风险调用、公开接口变化和改动规模均为静态线索。无法凭这些指标证明服务性能、安全性或完整兼容性。</p>
+<h3>V4.4　组合互补改动，再从头检查</h3>
+<pre>pigo behavior compete main fix-a fix-b --fuse --patch-dir review-patches</pre>
+<p>默认采用三方合并，重叠冲突时保留原候选并报告原因。如需模型选择、重组两份实现，可显式指定 <code>--fuse-model gamma</code>、任务、文件和 <code>--allow-generated</code>。该连接会收到所选文件的基线与候选版本。新候选记录来源，独立执行验收，不继承父候选的通过记录。</p>
+<h3>V4.5　根据风险与预算决定投入</h3>
+<pre>pigo behavior compete HEAD --adaptive --agent alpha --file cache.go \
+  --task '修复并发读写问题' --allow-generated --max-tokens 8192</pre>
+<table class="modes"><thead><tr><th>任务信号</th><th>初始调度建议</th></tr></thead><tbody>
+<tr><td>单文件局部调整</td><td>先用 1 路。单路通过只说明满足本轮验收。</td></tr>
+<tr><td>跨文件、接口、基线失败</td><td>通常 2 路。明确要求比较时也优先安排两份实现。</td></tr>
+<tr><td>并发、迁移、支付、鉴权</td><td>通常 3 路。时限、输出预算和授权连接数可能降低并行投入。</td></tr></tbody></table>
+<p>调度使用可解释的关键词和检查信号。显式指定的 Git 候选始终保留，单一连接可以复用。首批没有通过基础检查的实现且还有预算时追加 1 路，融合前最多 4 路。<code>--json</code> 的 <code>schedule</code> 会记录原因。普通会话不会自行发起竞争。</p>
+</section>
+<section id="cause">
+<b class="num">V5 P0、P1　/　因果分析与反事实验证</b>
+<h2>三个改动一起通过了测试，能删掉哪几个？</h2>
+<p>假设 A 修复输入校验，B 修复计算逻辑，C 仅调整日志。切换下面的测试条件，再试着单独撤销某个改动。示例仅演算固定条件，不运行项目代码。</p>
+<div class="lab" id="cause-demo">
+<small>离线实验　·　从同一份失败基线出发</small>
+<h3>选择修复条件</h3>
+<div class="btns" role="group" aria-label="选择修复条件" id="cause-modes"><button type="button" aria-pressed="true">A 和 B 都需要</button><button type="button" aria-pressed="false">A 或 B 任一即可</button></div>
+<h3>选择保留的修改</h3>
+<div class="btns" role="group" aria-label="切换保留组" id="cause-groups"><button type="button" aria-pressed="true">A　输入校验</button><button type="button" aria-pressed="true">B　计算逻辑</button><button type="button" aria-pressed="true">C　日志</button></div>
+<div class="btns"><button type="button" id="cause-reduce">自动缩减</button><button type="button" id="cause-reset">恢复全部</button></div>
+<div aria-live="polite" aria-atomic="true"><div class="result"><strong>通过，仍可缩减</strong><small>保留 A B C</small></div><p>撤销 C 后仍通过。单独撤销 A 或 B 都会失败。</p></div></div>
+<p>当 A 和 B 互为替代时，从完整修改中单独撤销任何一组都能通过。一次删掉所有看似无关的修改却会重现故障。因此，每接受一次缩减，都需要在新的组合上重新判断。</p>
+<pre>pigo cause analyze --file price.py --report analysis.json
+pigo cause minimize HEAD~1 HEAD --granularity line \
+  --contract cases.json --out repair.patch --report proof.json
+pigo cause explain proof.json</pre>
+<div class="flow"><div><b>建立对照</b>基线失败 · 完整修改通过</div><span>→</span><div><b>独立重建</b>撤销一组 · 单独保留 · 组合缩减</div><span>→</span><div><b>重新确认</b>复测原始对照与最终修复</div></div>
+<table class="modes"><thead><tr><th>报告中的结论</th><th>证据含义</th></tr></thead><tbody>
+<tr><td><code>required</code></td><td>在被试验的组合中撤掉它，至少一个具名断言或契约会失败。查看对应的试验编号和用例。</td></tr>
+<tr><td><code>removable</code></td><td>从完整改动中单独去掉这一组仍通过。需要再测试能否与其他组一起删除。</td></tr>
+<tr><td><code>minimal</code></td><td>经过复测，保留组合通过，单独移除其中任何一组都会失败。分组和测试范围决定结论，可能存在其他更小的修复。</td></tr>
+<tr><td><code>unknown</code></td><td>没有可比断言、试验未完成或复测不稳定。无法编译也不能证明某项业务逻辑必需。</td></tr></tbody></table>
+<p>默认对比 HEAD 与当前工作树。传两个 Git 引用时忽略未提交修改。默认按差异块分组，支持 <code>file</code>、<code>hunk</code> 和 <code>line</code>。可用 <code>--file</code> 限定普通源码。其他内容从基线恢复到临时工作树。默认 48 次快照执行，整体时限 5 分钟。通过 <code>--max-runs</code> 和 <code>--timeout</code> 调整。</p>
+<aside><strong>导出与复核</strong><p>只在可信环境中执行中间组合。仅确认最小修复后才新建补丁，默认不应用。<code>explain</code> 离线读取保存的 JSON 证据。基线已通过、完整修改未修复或证据不足时，分析命令退出 1，执行错误退出 2。</p></aside>
+</section>
 <section id="delivery">
 <b class="num">02　/　自动验收</b>
 <h2>把“运行结束”和“验收通过”分开</h2>
@@ -286,8 +382,9 @@ Verdict   = satisfied | violated | unknown | unassessed</pre>
 <div class="card"><h3>2043—2077 · 替换维护组织</h3><p>让多个项目各自保存可带走的兼容约定，离线交换经授权的合成样例。一次演习中撤掉原模型、中央服务与原作者，验证继任者能解释、重建、修改和废弃哪些承诺。</p></div></div>
 <aside><strong>长期衡量方式</strong><p>每年冻结一组外部维护者提供的隐藏场景。报告独立实现通过数 / 全部适用场景数，同时单列未知数、严重违约和维护工时。公开已废弃条目的理由，防止删掉困难场景来美化数字。有限样例无法证明开放世界里的完全等价。</p></aside></section>
 <section id="sources"><b class="num">08　/　设计依据</b><h2>哪些已有，哪些值得新增</h2>
-<p>基于 <code>aed0675</code>。仓库的 <code>docs/design-semantic-sandbox-review.md</code> 已提出冻结基线、候选、独立验证与版本绑定证据，并注明精简后移除了手动投机入口。本提案新增跨版本的行为决议、最小分歧、独立重建与退役机制。常规任务保持单候选，优先拿基线作对照。</p>
+<p>最初调研基于 <code>aed0675</code>，V4 在 <code>eff03e5</code> 的行为契约之上实现。仓库的 <code>docs/design-semantic-sandbox-review.md</code> 已提出冻结基线、候选、独立验证与版本绑定证据，并注明精简后移除了手动投机入口。本提案新增跨版本的行为决议、最小分歧、独立重建与退役机制。常规任务保持单候选，优先拿基线作对照。</p>
 <table><thead><tr><th>代码位置</th><th>可核查的事实</th></tr></thead><tbody>
+<tr><td>多候选裁决</td><td><code>internal/cli/behaviorcmd/compete.go</code> 处理显式授权和导出，<code>internal/review/competition_judge.go</code> 复用基线证据和 V3 契约，<code>internal/workspace/competition.go</code> 提取独立补丁。</td></tr>
 <tr><td>原有结束路径</td><td>基线版本中，<code>internal/agenttool/goal_tool.go</code> 的 Execute 会 MarkComplete 并要求终止。<code>internal/runtime/loop.go</code> 的 allTerminate 分支在 GetFollowUpMessages 之前返回。</td></tr>
 <tr><td>验收路径</td><td>第一版由 <code>internal/review/projects.go</code> 识别项目，<code>internal/verification/suite.go</code> 读取测试证据，<code>internal/review/verify.go</code> 汇总结果。<code>internal/cli/config/features.go</code> 定义开关默认值。</td></tr>
 <tr><td>复用基础</td><td><code>internal/verification/types.go</code> 含 Criterion、ValidationPlan、Evidence 和 TestLedger。<code>internal/workspace/manager.go</code> 提供候选创建、冻结与销毁。<code>docs/sandboxing.md</code> 解释权限边界。</td></tr>
@@ -298,6 +395,67 @@ Verdict   = satisfied | violated | unknown | unassessed</pre>
 <p>基线检查通过 7 项现有定向测试，另用 Go overlay 进行了 1 项双路径实验。以上检查只覆盖所述路径，未来协议与指标尚待验证。</p></section>
 <footer>PIGO　/　2077　　架构与产品研究提案　·　独立离线文档　·　不连接模型、仓库或外部服务</footer></main>
 <script>
+const causeDemo = document.querySelector('#cause-demo');
+const modesOfRepair = [...causeDemo.querySelectorAll('#cause-modes button')];
+const repairGroups = [...causeDemo.querySelectorAll('#cause-groups button')];
+let eitherRepair = false;
+let keptGroups = [true,true,true];
+const passesRepair = ([a,b]) => eitherRepair ? a || b : a && b;
+function refreshRepair(){
+ modesOfRepair.forEach((b,i) => b.setAttribute('aria-pressed',String(i===Number(eitherRepair))));
+ repairGroups.forEach((b,i) => b.setAttribute('aria-pressed',String(keptGroups[i])));
+ const names = ['A','B','C'];
+ const ok = passesRepair(keptGroups);
+ const optional = names.filter((name,i)=>keptGroups[i] && passesRepair(keptGroups.with(i,false)));
+ causeDemo.querySelector('.result small').textContent = '保留 ' + (names.filter((name,i)=>keptGroups[i]).join(' ') || '空集');
+ causeDemo.querySelector('.result strong').textContent = !ok ? '失败' : optional.length ? '通过，仍可缩减' : '通过，逐组不可再减';
+ causeDemo.querySelector('[aria-live] p').textContent = !ok ? (eitherRepair?'至少要保留 A 或 B。':'必须同时保留 A 和 B。') : optional.length ? '可单独撤销 '+optional.join('、')+'。每次撤销后要用新组合复测。' : '移除任何一个保留组都会重现失败。';
+}
+modesOfRepair.forEach((b,i)=> b.addEventListener('click',()=>{eitherRepair=Boolean(i);refreshRepair()}));
+repairGroups.forEach((b,i)=>b.addEventListener('click',()=>{keptGroups[i]=!keptGroups[i];refreshRepair()}));
+causeDemo.querySelector('#cause-reset').addEventListener('click',()=>{keptGroups=[true,true,true];refreshRepair()});
+causeDemo.querySelector('#cause-reduce').addEventListener('click',()=>{
+ for(let i=0;i<3;i++){const next=keptGroups.with(i,false);if(passesRepair(next))keptGroups=next}
+ refreshRepair();
+});
+function setupExperiment(selector, states) {
+ const root = document.querySelector(selector);
+ const buttons = root.querySelectorAll('button');
+ buttons.forEach((button,i) => button.addEventListener('click', () => {
+  const [heading, status, note, values] = states[i];
+  buttons.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+  root.querySelector('.result strong').textContent = heading;
+  root.querySelector('.result small').textContent = status;
+  root.querySelector('[aria-live] p').textContent = note;
+  if (values) root.querySelectorAll('h3').forEach((h,n) => h.textContent = values[n]);
+ }));
+}
+setupExperiment('#integer-demo', [
+ ['这个输入无法区分实现','相同','继续试探边界。单次一致无法证明两个函数等价。',['17','17']],
+ ['这个输入无法区分实现','相同','2⁵³ 仍能被 float64 精确表示。再加 1 试试。',['9007199254740992','9007199254740992']],
+ ['c1 少算了 1','violated','2⁵³ + 1 转换成 float64 时丢失了最低位。绝对值性质要求这个正整数保持不变。',['9007199254740992','9007199254740993']]
+]);
+setupExperiment('#frontier-demo', [
+ ['保留 c1 与 c2','tie','两者各有优势。这里先排除 c3，等待明确偏好。'],
+ ['c1 胜出','winner','三者都达到行为要求，c1 的验证耗时最短。'],
+ ['c2 胜出','winner','仅 c2 达到 64 MiB 的内存门槛。'],
+ ['没有胜者','no_winner','三份实现都超过 32 MiB，时间优势不能抵消硬约束。']
+]);
+const competitionDemo = document.querySelector('#competition-demo');
+const competitionStates = [
+ ['平局，保留两份实现','tie · 退出 1',competitionDemo.querySelector('[aria-live] p').textContent],
+ ['c2 唯一通过','winner · 退出 0','契约规定 price(−17) = 0。c1 返回 17，明确违约。c2 同时通过原测试和新增场景。'],
+ ['证据不足','unknown · 退出 1','仍要求负数归零。c2 通过，但 c1 的运行没有完成。缺失的证据不能当成失败。'],
+ ['没有胜者','no_winner · 退出 1','假设业务改用 −1 表示无效价格。两份实现都没有满足这个约定。']
+];
+const competitionButtons = competitionDemo.querySelectorAll('button');
+competitionButtons.forEach((button,i) => button.addEventListener('click', () => {
+ const [title,code,detail] = competitionStates[i];
+ competitionButtons.forEach(b => b.setAttribute('aria-pressed',String(b===button)));
+ competitionDemo.querySelector('strong').textContent = title;
+ competitionDemo.querySelector('.result small').textContent = code;
+ competitionDemo.querySelector('[aria-live] p').textContent = detail;
+}));
 const historyDemo = document.querySelector('#history-demo');
 const historyStates = [
  ['bad','失败','首次回归在 B','first_bad = B',historyDemo.querySelector('[aria-live] p').textContent],

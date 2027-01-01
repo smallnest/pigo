@@ -49,6 +49,7 @@ func (e Evidence) IsEffectivePass(expectedCandidateSnap string) bool {
 // Evidence records one verifiable check bound to an exact baseline, candidate
 // snapshot, patch digest, validation plan, and execution environment.
 type Evidence struct {
+	PeakRSSBytes        int64       `json:"peak_rss_bytes,omitempty"`
 	ID                  string      `json:"id"`
 	BaseSnapshotID      string      `json:"base_snapshot_id"`
 	CandidateSnapshotID string      `json:"candidate_snapshot_id"`

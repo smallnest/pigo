@@ -121,6 +121,7 @@ func runSimpleCommand(ctx context.Context, kind string, req VerifyRequest, bin s
 	}
 
 	ev := Evidence{
+		PeakRSSBytes:        peakRSS(cmd.ProcessState),
 		BaseSnapshotID:      req.BaseSnapshotID,
 		CandidateSnapshotID: req.CandidateSnapshotID,
 		PatchDigest:         req.PatchDigest,

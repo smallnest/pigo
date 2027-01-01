@@ -136,6 +136,32 @@ func behaviorPlanID(scope string, spec any) string {
 	return fmt.Sprintf("behavior-%x", sha256.Sum256(data))
 }
 
+// suitePlan reads only the trusted base tree. Callers decide whether a
+// contract narrows the plan (diff) or augments it (competition).
+func suitePlan(ctx context.Context, root, scope, cwd string, approve, deep bool) ([]verification.Criterion, []string, error) {
+	cfg, err := loadChecks(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	if cfg != nil {
+		if err := cfg.authorize(cwd, approve, false); err != nil {
+			return nil, nil, err
+		}
+		checks, _, _ := cfg.selectChecks(nil, true, deep)
+		return checks, nil, nil
+	}
+	groups, err := workspaceProjects(ctx, root, scope)
+	if err != nil {
+		return nil, nil, err
+	}
+	mode := "standard"
+	if deep {
+		mode = "thorough"
+	}
+	checks, _, gaps := projectPlan(root, mode, groups)
+	return checks, gaps, nil
+}
+
 func (r *BehaviorReport) compareSuites(ctx context.Context, opts BehaviorOptions, scope string, base, target *workspace.Baseline) error {
 	// Plan once in the base worktree. Never load a candidate-supplied command
 	// or silently authorize a historical configuration via today's checkout.
@@ -145,25 +171,10 @@ func (r *BehaviorReport) compareSuites(ctx context.Context, opts BehaviorOptions
 		if err := validateWorkDir(tree, root); err != nil {
 			return err
 		}
-		cfg, err := loadChecks(root)
+		var err error
+		plan.Criteria, r.Gaps, err = suitePlan(ctx, root, scope, opts.Cwd, opts.Approve, opts.Deep || opts.Contract != nil && exists(root, checksPath))
 		if err != nil {
 			return err
-		}
-		if cfg != nil {
-			if err := cfg.authorize(opts.Cwd, opts.Approve, false); err != nil {
-				return err
-			}
-			plan.Criteria, _, _ = cfg.selectChecks(nil, true, opts.Deep || opts.Contract != nil)
-		} else {
-			groups, err := workspaceProjects(ctx, root, scope)
-			if err != nil {
-				return err
-			}
-			mode := "standard"
-			if opts.Deep {
-				mode = "thorough"
-			}
-			plan.Criteria, _, r.Gaps = projectPlan(root, mode, groups)
 		}
 		if opts.Contract != nil {
 			plan.Criteria = slices.DeleteFunc(plan.Criteria, func(c verification.Criterion) bool {
@@ -208,6 +219,10 @@ func (r *BehaviorReport) compareSuites(ctx context.Context, opts BehaviorOptions
 	return nil
 }
 
+func sameExecution(a, b verification.Evidence) bool {
+	return a.EnvironmentDigest == b.EnvironmentDigest && a.Executor == b.Executor && a.WorkingDir == b.WorkingDir && a.ToolchainVersion == b.ToolchainVersion && slices.Equal(a.Argv, b.Argv)
+}
+
 func (r *BehaviorReport) compareEvidence(plan verification.ValidationPlan, base, target string, unstable map[string]string) {
 	index := func(items []verification.Evidence, snapshot string) map[string]verification.Evidence {
 		m := map[string]verification.Evidence{}
@@ -230,7 +245,7 @@ func (r *BehaviorReport) compareEvidence(plan verification.ValidationPlan, base,
 			r.Gaps = append(r.Gaps, c.ID+": missing execution evidence")
 			continue
 		}
-		if a.EnvironmentDigest != b.EnvironmentDigest || a.Executor != b.Executor || a.WorkingDir != b.WorkingDir || a.ToolchainVersion != b.ToolchainVersion || !slices.Equal(a.Argv, b.Argv) {
+		if !sameExecution(a, b) {
 			r.Gaps = append(r.Gaps, c.ID+": execution environment or command changed")
 			continue
 		}

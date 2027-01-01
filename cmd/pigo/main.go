@@ -313,7 +313,8 @@ func printSubcommandHelp(w io.Writer) {
   init        guided setup for config.toml
   doctor      check and repair config.toml
   verify      run project checks (--base, --deep, --agent, --json, --strict)
-  behavior    compare, locate and minimize regressions (diff|bisect|shrink|capture|contract)
+  cause       analyze, minimize and explain a repair (analyze|minimize|explain)
+  behavior    compare behavior and judge candidates (diff|bisect|shrink|capture|contract|compete|distinguish)
   provider    inspect provider connections (list|status|models|check)
   session     list or export stored sessions (list|export <session-id>)
   subagents   show sub-agent status snapshots (--json, --pane, --session)
@@ -333,6 +334,9 @@ func main() {
 	// Session subcommands (pigo session export|list, issue #570) dispatch early
 	// like the package-management ones: they are standalone actions that never
 	// touch the interactive/headless flag surface.
+	if len(os.Args) > 1 && os.Args[1] == "cause" {
+		os.Exit(behaviorcmd.RunCause(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "behavior" {
 		os.Exit(behaviorcmd.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}

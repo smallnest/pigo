@@ -86,6 +86,7 @@ func (v GoTestVerifier) Run(ctx context.Context, req VerifyRequest) ([]Evidence,
 	ledger, status, summary := parseGoTestJSON(stdout.Bytes(), stderr.String(), req.Criterion.Expected, runErr, ctx.Err())
 
 	ev := Evidence{
+		PeakRSSBytes:        peakRSS(cmd.ProcessState),
 		BaseSnapshotID:      req.BaseSnapshotID,
 		CandidateSnapshotID: req.CandidateSnapshotID,
 		PatchDigest:         req.PatchDigest,

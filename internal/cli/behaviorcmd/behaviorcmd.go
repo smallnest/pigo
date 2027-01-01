@@ -1,4 +1,4 @@
-// Package behaviorcmd compares committed behaviors without a model session.
+// Package behaviorcmd compares committed behaviors and isolated implementations.
 package behaviorcmd
 
 import (
@@ -20,6 +20,8 @@ import (
 )
 
 const usage = `Usage: pigo behavior diff BASE TARGET [flags]
+       pigo behavior distinguish LEFT RIGHT [--target FILE:FUNCTION] [--property NAME] [--out FILE]
+       pigo behavior compete BASE [REF ...] [--model CONNECTION ...] [flags]
        pigo behavior bisect BASE TARGET [--contract FILE] [--max-steps N] [--shrink]
        pigo behavior shrink BASE TARGET --contract FILE [--max-runs N] [--out FILE]
        pigo behavior capture REPORT.json > cases.json
@@ -27,7 +29,8 @@ const usage = `Usage: pigo behavior diff BASE TARGET [flags]
 
 Compare two trusted Git commits with the base revision's checks or a reviewed contract.
 Capture writes a draft from pigo verify --json (named observations or independent cases). Use - for stdin.
-Exit 0: no violations, 1: violation (also unknown with --strict), 2: usage or execution error.`
+Compete requires a unique winner for exit 0. See pigo behavior compete --help.
+Diff exit 0: no violations, 1: violation (also unknown with --strict), 2: usage or execution error.`
 
 func Run(args []string, in io.Reader, out, diag io.Writer) int {
 	if len(args) == 0 {
@@ -38,6 +41,10 @@ func Run(args []string, in io.Reader, out, diag io.Writer) int {
 	case "--help", "-h", "help":
 		fmt.Fprintln(out, usage)
 		return 0
+	case "distinguish":
+		return distinguish(args[1:], out, diag)
+	case "compete":
+		return compete(args[1:], out, diag)
 	case "contract":
 		return contractCommand(args[1:], out, diag)
 	case "capture":
@@ -221,11 +228,15 @@ func writeNewContract(path string, c *review.BehaviorContract) error {
 	if err != nil {
 		return err
 	}
+	return writeNewFile(path, append(data, '\n'))
+}
+
+func writeNewFile(path string, data []byte) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(append(data, '\n'))
+	_, err = f.Write(data)
 	if e := f.Close(); err == nil {
 		err = e
 	}

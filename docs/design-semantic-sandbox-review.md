@@ -495,6 +495,8 @@ SessionContext
 
 ### 4.6 假设证伪优先的投机搜索（`internal/speculate`）
 
+> V4 实现说明。当前入口是 [`pigo behavior compete`](pigo-2077.html#competition)，由 `internal/review/competition.go` 调度。支持已有 Git 候选、单轮模型生成和独立运行证据裁决。[V4.1–V4.5](pigo-2077.html#advanced-competition) 已接入反例搜索、多轮开发、显式工程约束、候选融合与自适应调度。以下为早期设计，自动假设搜索、`--speculate` 与 `[speculate]` 仍未启用。
+
 针对 v1 中“同模型并行 3 路失败高度相关、弱测试奖励坏补丁、Early Stop 提前杀掉正确修复”三个问题，v2 重构投机搜索流程：
 
 ```text

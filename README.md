@@ -656,6 +656,132 @@ pigo behavior contract diff r3.json r4.json --json
 
 `contract diff OLD NEW` 判断新版是否保留旧约定。兼容退出 0，改写已有历史、删除规则、修改预期或退役退出 1，参数或文件错误退出 2。它不会检查实现是否符合契约，实际回放仍用 `behavior diff`。参见 [V3 交互示例](docs/pigo-2077.html#regression)。
 
+### 多候选实现竞争与独立裁决（V4）
+
+`pigo behavior compete` 默认显式比较 2–4 份实现。普通会话、`/verify`、`pigo verify` 和 `behavior diff` 不会启动竞争。已有分支可直接比较，无需模型或 API Key。在可信仓库中，把下面的引用换成同一基线及其两个后代提交。
+
+```bash
+pigo behavior compete main fix-a fix-b --contract cases.json --out winner.patch
+pigo behavior compete main fix-a fix-b --deep --json --patch-dir candidates
+```
+
+也可以给每个候选指定一个用户配置的 `[connections.NAME]`。下例中的 `alpha` 和 `beta` 是连接名。可以重复同一连接尝试不同策略，也可以把其中一个 `--model NAME` 换成 Git 引用。用 `-C` 指定项目时，文件、契约和导出位置均相对此目录。
+
+```bash
+pigo behavior compete HEAD --model alpha --model beta \
+  --task '负数价格归零，保留非负数' --file price.py \
+  --contract cases.json --allow-generated --out winner.patch
+```
+
+**执行权限**　只在审查过的仓库和版本上运行。`--approve` 单次信任所选版本及基线检查。模型模式还须显式加 `--allow-generated`，允许发送任务、策略和所选基线源码，并直接运行未经人工审查的生成代码。敏感信息检测只能识别部分模式。请事先核对输入，在无凭据、限制联网的隔离环境中运行。临时 Git 工作树共享主机和 Git 对象库，无法阻止恶意代码访问外部资源、篡改进程或伪造输出。
+
+**输入与预算**
+
+- 基线和 Git 候选均固定到提交，忽略未提交源码。只接受项目内常见语言的普通非可执行源码新增或修改，最多 64 个文件、2 MiB 文本补丁。拒绝检测到的测试、清单、配置、直接指定的检查脚本、符号链接和越界改动。路径识别无法覆盖嵌入式测试和间接加载的脚本，建议用 `--file` 进一步限制所有候选。
+- 模型只能编辑 `--file` 显式选中的基线已有文件，可重复指定，最多 16 个、合计 64 KiB。`--model` 每份候选独立请求一次，无工具、会话历史、隐藏契约和其他候选结果。仅接受文件编号和可唯一定位的 JSON 替换操作。`--max-tokens` 默认 8192，作为请求输出上限均分，实际计费取决于服务商。`--parallel` 默认 2，范围 1–4。`--timeout` 默认 5 分钟，生成阶段最多用掉当时剩余时间的一半。
+- 基线运行一次，按基线项目或 `.pigo/verify.toml` 冻结命令。`--deep` 加入深度检查。`--contract` **追加** V3 场景，保留其余检查，继续执行弃用规则，跳过退役规则。未发现项目检查时可单独运行函数契约。已选检查没有具名结果、用例缺失、跳过、未批准的观察变化或模型生成失败会留下未知项。候选仍有明确失败的断言即判违约。
+
+| 总裁决 | 含义 | 退出码 |
+|---|---|---|
+| `winner` | 唯一通过或按显式策略唯一胜出 | 0 |
+| `tie` | 至少两个通过，保留给人审阅 | 1 |
+| `no_winner` | 所有候选都违约或被拒 | 1 |
+| `unknown` | 证据不足以确定胜负，或相同补丁跑出冲突结果 | 1 |
+
+参数、授权、整体超时和执行错误退出 2。裁决只适用于冻结的检查，无法推断未测需求。模型自评、完成顺序和通过数量不参与排名。只有用户选择工程指标时才比较这些指标。`--json` 提供计划 ID、基线证据和每份实现的快照、补丁 SHA-256、文件、逐项行为差异和证据缺口。`--out` 仅在唯一胜出时新建补丁，`--patch-dir` 则新建目录保存全部获准参评的补丁，两者互斥。补丁以基线为起点，人工审阅后再合入，命令不会自动应用。参见 [V4 离线演示](docs/pigo-2077.html#competition)。
+
+#### V4.1　用反例区分实现
+
+```bash
+pigo behavior distinguish fix-a fix-b
+pigo behavior distinguish fix-a fix-b --target price.py:price --expect-from right --out draft.json
+pigo behavior compete main fix-a fix-b --challenge --target price.py:price \
+  --property clamp-zero --draft witness.json --out winner.patch
+```
+
+- 只对可信、确定、无副作用的函数使用。`distinguish` 单独对比两个提交。`compete --challenge` 在通过原检查的候选之间探测分歧。只剩一份时仍会验证指定的性质。默认在最多 64 个改动文件中选择一个共同支持的函数，优先考虑实现不同的声明。推荐用 `--target 文件:函数` 明确目标。
+- 支持 Go、Python、Node.js 及本机 Node 能直接加载的 TypeScript 简单函数，最多 5 个整数、布尔或短字符串参数，输出也须为标量。动态语言优先采用函数契约的参数类型，其次读取简单注解，无类型时默认尝试整数。Go 和 Python 的整数契约支持有符号 64 位，Node 只用安全整数。异常、不可比结果和复测失败均不能证明某个值正确。
+- 自动组合边界、源码中的数值常量及其邻值和契约输入，逐参数缩减并用新工作树单独复测。`--max-inputs` 默认每批 48，范围 4–256，缩减和确认会增加执行次数。仅承诺找到可复现的较小反例。`no_difference` 表示当前样本没有观察到差异，退出 0。`different`、`violated`、`unknown` 退出 1，执行错误退出 2。
+- `--property abs|clamp-zero|identity` 分别指定绝对值、负数归零或原样返回，须配合 `--target`。`--contract` 内的预期只适用于对应的精确输入。没有项目检查时，明确指定的性质可以独立验收。没有预期的输出差异会保留给人判断，工程偏好不能覆盖这类分歧。
+- `distinguish --out` 和 `compete --draft` 只为有预期且能复现的反例新建 V3 契约草案。缺少预期时可以先审阅结果，再单独运行 `distinguish --expect-from left|right --out FILE` 明确选择参考实现。不自动修改现有契约。
+
+#### V4.2　独立开发 Agent
+
+```bash
+pigo behavior compete HEAD --agent alpha --agent beta --turns 4 \
+  --task '修复负数价格' --file price.py --allow-generated --contract cases.json
+```
+
+`--agent` 可与提交和 `--model` 混用。每个 Agent 有私有文件快照、工具记录及独立预算。模型每轮可请求读取文件、文本搜索、精确替换、试跑项目检查或结束，无法指定任意命令。每次编辑后自动在临时工作树试跑，只反馈各检查的状态，不发送测试日志、用例名或隐藏契约。默认 4 轮，可设 1–12 轮。轮数耗尽时提交最后一份有效修改。独立裁判重新执行验收，开发阶段的通过记录不计入验收。
+
+#### V4.3　按工程约束筛选
+
+```bash
+pigo behavior compete main fix-a fix-b --pareto --prefer latency \
+  --samples 5 --max-memory 256MiB --no-new-dependencies --json
+```
+
+`--prefer` 支持 `latency`、`memory`、`maintenance`、`dependencies`、`security` 和 `compatibility`。只比较已通过全部行为检查的候选。`--pareto` 保留没有被其他实现在全部指标上持平或更好、且至少一项严格超越的候选。可继续按单一偏好筛选，同值平局。独立检查未完成时不能靠偏好获胜。
+
+- 时间和内存指标按候选串行复跑完整检查。`--samples` 默认 3 次，可选 2–100。P99 为每轮检查命令累计墙钟耗时的经验分位数，少量样本时通常是最大值。包含构建、工具启动和缓存影响，不能推断线上请求延迟。内存使用 Linux/macOS 报告的验证命令峰值 RSS，取最大值，不对多进程同时占用求和。`--max-memory` 是测量后的准入门槛，不会限制进程分配。平台缺少所需数据或复跑结果不稳定时记为未知。
+- 维护成本参考改动行数和文件数。安全与兼容性检查使用敏感内容、风险调用、导出接口变化等静态信号。`--no-new-dependencies` 限制检测到的新增导入，Go 使用语法树，Python、Node、JVM 使用语法模式，其他语言在需要导入指标时返回未知。动态导入、传递依赖和业务兼容性仍需人工审阅。
+
+#### V4.4　融合候选并重新验收
+
+```bash
+pigo behavior compete main fix-a fix-b --fuse --patch-dir review-patches
+pigo behavior compete main fix-a fix-b --fuse-model gamma \
+  --task '保留两份修复' --file price.py --allow-generated --out combined.patch
+```
+
+`--fuse` 以基线为共同祖先，合并可兼容的改动，冲突时保留原候选并报告原因。`--fuse-model` 额外授权向指定连接发送所选文件的基线内容及各候选版本，由模型提出新的组合。融合结果最多增加一份候选，记录父候选 ID，使用全新快照重新执行所有检查。重复补丁不重复参赛。`--out` 导出最终胜者，可能是原候选。
+
+#### V4.5　自适应调度
+
+```bash
+pigo behavior compete HEAD --adaptive --agent alpha --file cache.go \
+  --task '修复并发读写问题' --allow-generated --max-tokens 8192 --timeout 5m --json
+```
+
+仅显式传入 `--adaptive` 时启用。调度器根据任务和文件名关键词、文件数量、契约、深度检查、基线失败、时限和 token 预算决定初始候选数。局部任务从 1 路开始，接口或跨文件变更通常 2 路，并发、鉴权、迁移等高风险任务通常 3 路。所有显式 Git 候选均保留。只有一个连接时可用不同策略复用该连接，提供多个连接时按 `--model` 后接 `--agent` 的顺序组成可用池。首批没有通过原检查的候选且预算允许时追加 1 路，融合前最多 4 路。不会因某一路先结束就取消同批其他候选。`schedule` 报告风险、原因、初始数量、预算上限和追加情况。单路通过只表示该实现通过了本轮验收。
+
+详见 [V4.1–V4.5 离线推演](docs/pigo-2077.html#advanced-competition)。
+
+### 定位有效修改与缩减修复（V5 P0、P1）
+
+`pigo cause` 针对一个已有修复做对照实验。它先复现基线失败，再验证完整修改，随后在独立工作树中尝试不同改动组合。无需模型或 API Key。
+
+```bash
+# 分析相对 HEAD 的本地源码修改，保存完整运行证据
+pigo cause analyze --file price.py --report analysis.json
+pigo cause explain analysis.json
+
+# 比较两个提交，把复测通过的修复子集导出到新文件
+pigo cause minimize HEAD~1 HEAD --granularity line \
+  --contract cases.json --out repair.patch --report proof.json
+pigo cause explain proof.json
+```
+
+| 命令 | 问题 | 输出 |
+|---|---|---|
+| `analyze [BASE [TARGET]]` | 从完整修改中撤销一组会怎样？只保留这一组又会怎样？ | 每组的路径、行号、撤销和单独保留时的试验编号、失败用例与证据缺口 |
+| `minimize [BASE [TARGET]]` | 哪些改动可以一起去掉，且剩余每一组都有必要保留？ | 已验证的保留组与移除组，指定 `--out` 时新建相对于 BASE 的补丁 |
+| `explain [REPORT.json]` | 哪次实验支持这个判断？ | 离线解释已保存的报告，省略路径或用 `-` 从标准输入读取，不运行仓库代码 |
+
+**选择输入**　默认基线是 `HEAD`。省略 TARGET 时，使用当前工作树的最终内容，包含已暂存、未暂存和未跟踪的源码。同一文件的暂存和未暂存修改合并计算。指定两个提交时忽略本地未提交改动。默认要求所有变更都是 `-C` 范围内受支持的普通源码新增或修改，最多 64 个文件、每个 512 KiB。遇到测试、清单、检查脚本、非源码、删除、重命名、符号链接或范围外改动，请重复指定 `--file` 选择参与实验的实现文件。此时其他文件均取自基线，结论也只覆盖选中的修改。分析本地修改时建议用 `--report` 或把标准输出重定向到仓库外，避免输出文件混入输入。
+
+**实验粒度**　`--granularity hunk` 默认以零上下文 Git 差异块分组。`file` 按文件分组。`line` 还会拆分纯插入、纯删除和行数相同的替换。新增文件和行数不等的替换整体处理。最多 512 组。每次都从冻结的基线字节重建候选，并先确认全部组能还原原始改动。
+
+**如何读证据**　`analyze` 中的 `required` 表示撤销此组后至少一个具名断言或契约失败，`removable` 表示单独撤销它时仍通过。`alone` 通过说明该组单独就能满足本轮检查。两组改动可能互为替代，不能直接删除所有 `removable` 组。`minimize` 每次只接受整套检查通过的缩减，再以新的保留集合继续试验。最后复测基线、完整修改、逐组撤销后的失败和保留组合。`minimal` 表示在当前分组、检查和环境下，再删除任何一组都会出现明确失败。可能存在更小的其他组合，也无法由此证明所有未测行为都不受影响。
+
+**执行与退出码**　复用基线项目检查，`--deep` 加入深度检查，`--contract` 叠加审阅过的 V3 函数或观察契约。`--max-runs` 默认 48，范围 5–512，按快照计算，包含对照和复测，每次可能运行多条命令。`--timeout` 默认 5 分钟。`--json` 输出版本 1 报告，`--report` 和 `--out` 只新建文件，路径相对 `-C`。报告包含快照、补丁摘要、检查命令和具名运行证据，分享前请核对敏感信息。`explain` 检查内部引用并展示结果，不为外部报告的真实性背书。
+
+- `analyzed`、`minimal` 退出 0。`explain` 成功读出报告也退出 0。
+- `no_failure` 表示基线已通过，`not_fixed` 表示完整修改仍失败，`unknown` 表示证据不足，均退出 1。编译错误、缺失用例、复测不一致和预算耗尽不能证明必要性。只有 `minimal` 可以写补丁。
+- 参数、授权、整体超时、文件和执行错误退出 2。仅在可信仓库运行，`--approve` 对本次版本、检查及中间组合授权。临时工作树无法隔离主机与网络。命令不会自动应用补丁、改动工作区源码或暂存区。
+
+参见 [V5 交互实验](docs/pigo-2077.html#cause)。
+
 ### 会话模型
 
 会话保存在 `~/.pigo/sessions/<session-id>.jsonl`。文件头（`SessionHeader`）记录会话名称、工作目录、模型、Provider、命名连接、base URL、协议、推理强度、系统提示词以及当前活动分支（active leaf）。续跑时按以下优先级恢复运行配置：**显式 CLI 参数 > 恢复会话中保存的配置 > `config.toml` > 默认值**。API Key 等密钥不会写入会话文件。
