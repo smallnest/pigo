@@ -11,6 +11,28 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.45] - 2027-01-01
+
+### Added
+- **Delivery checks** with `/verify` in a session and `pigo verify` in scripts
+  and CI. Review named test results, baseline failures and unverified cases
+  across supported project types. Opt in to automatic checks with `--review`.
+- **Versioned behavior contracts** with `pigo behavior`. Compare revisions,
+  locate regressions, shrink reproductions and review changes to expectations.
+  Use `compete` to judge alternative implementations under the same checks and
+  `distinguish` to find an input that separates them.
+- **Repair analysis** with `pigo cause`. Remove or isolate edits, replay the
+  resulting changes and export a patch when every remaining group is required
+  by the selected checks. Saved reports can be explained offline.
+- **Task planning and recovery** with `pigo auto plan`, `run`, `resume` and
+  `history`. Schedule checks using task risk, budgets and project-local
+  outcomes. Use `--learn=false` to disable outcome storage and lookup.
+  Optional checkpoints can contain generated source. Model generation requires
+  an explicit connection, selected files and `--allow-generated`.
+- **Paired evaluation** with `pigo bench`. Replay historical Go changes with
+  held-out tests or summarize paired measurements offline with `--pairs`.
+  See the [guide and 30-case evaluation](docs/pigo-2077.html#bench).
+
 ## [0.5.44] - 2027-01-01
 
 ### Added
@@ -935,7 +957,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.44...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.45...HEAD
+[0.5.45]: https://github.com/smallnest/pigo/compare/v0.5.44...v0.5.45
 [0.5.44]: https://github.com/smallnest/pigo/compare/v0.5.43...v0.5.44
 [0.5.43]: https://github.com/smallnest/pigo/compare/v0.5.42...v0.5.43
 [0.5.42]: https://github.com/smallnest/pigo/compare/v0.5.41...v0.5.42
