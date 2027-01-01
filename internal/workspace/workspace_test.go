@@ -209,3 +209,24 @@ func TestDestroyTerminatesBackgroundJobsAndCleanups(t *testing.T) {
 		t.Errorf("candidate dir should be removed, stat err = %v", err)
 	}
 }
+
+func TestBaselineOverlayReplacesSymlinkWithoutChangingTarget(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "original")
+	if err := os.WriteFile(target, []byte("untouched"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "link")); err != nil {
+		t.Skip(err)
+	}
+	b := &Baseline{Files: map[string]FileState{"link": {Kind: KindFile, Mode: 0600, Content: []byte("candidate")}}}
+	if err := applyBaselineOverlay(b, dir); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "untouched" {
+		t.Errorf("original changed: %q %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "link")); err != nil || string(data) != "candidate" {
+		t.Errorf("overlay missing: %q %v", data, err)
+	}
+}

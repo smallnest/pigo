@@ -7,6 +7,6 @@ import (
 	"time"
 )
 
-func configureProcessGroup(cmd *exec.Cmd) {
+func ConfigureProcessGroup(cmd *exec.Cmd) {
 	cmd.WaitDelay = 2 * time.Second
 }

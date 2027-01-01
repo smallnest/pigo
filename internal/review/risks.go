@@ -1,6 +1,6 @@
 // Package review builds human-oriented decision bundles from version-bound
-// verification evidence and workspace diffs. It NEVER executes verification or
-// mutates production files.
+// verification evidence and workspace diffs. The delivery gate runs checks
+// in temporary worktrees.
 package review
 
 import (
@@ -116,12 +116,12 @@ func hasDirectiveDiff(before, after string) bool {
 type testMetrics struct {
 	funcs      map[string]bool
 	assertions int
-	skips      int
+	skips      map[string]int
 	errChecks  int
 }
 
 func inspectTestFile(src string) (testMetrics, bool) {
-	m := testMetrics{funcs: map[string]bool{}}
+	m := testMetrics{funcs: map[string]bool{}, skips: map[string]int{}}
 	if strings.TrimSpace(src) == "" {
 		return m, true
 	}
@@ -130,9 +130,15 @@ func inspectTestFile(src string) (testMetrics, bool) {
 	if err != nil {
 		return m, false
 	}
+	var function string
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.FuncDecl:
+			function = node.Name.Name
+			if node.Recv != nil && len(node.Recv.List) > 0 {
+				function = exprString(node.Recv.List[0].Type) + "." + function
+			}
+			m.skips[function] = 0
 			if node.Recv == nil && strings.HasPrefix(node.Name.Name, "Test") {
 				m.funcs[node.Name.Name] = true
 			}
@@ -142,7 +148,7 @@ func inspectTestFile(src string) (testMetrics, bool) {
 				case "Error", "Errorf", "Fatal", "Fatalf", "Fail", "FailNow":
 					m.assertions++
 				case "Skip", "Skipf", "SkipNow":
-					m.skips++
+					m.skips[function]++
 				}
 			}
 		case *ast.IfStmt:
@@ -175,8 +181,13 @@ func detectTestWeakening(before, after string) (string, bool) {
 	if len(removedTests) > 0 {
 		reasons = append(reasons, "removed test function(s): "+strings.Join(removedTests, ", "))
 	}
-	if a.skips > b.skips {
-		reasons = append(reasons, "added t.Skip call(s)")
+	// A skip in a newly added platform-specific test cannot remove prior
+	// coverage. Actual skips still leave the run inconclusive.
+	for fn, count := range b.skips {
+		if a.skips[fn] > count {
+			reasons = append(reasons, "added t.Skip call(s) in "+fn)
+			break
+		}
 	}
 	if a.assertions < b.assertions {
 		reasons = append(reasons, "fewer assertion calls (Error/Fatal/Fail) than before")

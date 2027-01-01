@@ -49,35 +49,40 @@ func (e Evidence) IsEffectivePass(expectedCandidateSnap string) bool {
 // Evidence records one verifiable check bound to an exact baseline, candidate
 // snapshot, patch digest, validation plan, and execution environment.
 type Evidence struct {
-	ID                  string     `json:"id"`
-	BaseSnapshotID      string     `json:"base_snapshot_id"`
-	CandidateSnapshotID string     `json:"candidate_snapshot_id"`
-	PatchDigest         string     `json:"patch_digest"`
-	ValidationPlanID    string     `json:"validation_plan_id"`
-	CriterionID         string     `json:"criterion_id"`
-	Provenance          Provenance `json:"provenance"`
-	Status              Status     `json:"status"`
-	Executor            string     `json:"executor"`
-	Argv                []string   `json:"argv"`
-	WorkingDir          string     `json:"working_dir"`
-	EnvironmentDigest   string     `json:"environment_digest"`
-	ToolchainVersion    string     `json:"toolchain_version"`
-	ExitCode            int        `json:"exit_code"`
-	StartedAt           time.Time  `json:"started_at"`
-	FinishedAt          time.Time  `json:"finished_at"`
-	ArtifactDigest      string     `json:"artifact_digest"`
-	ArtifactPath        string     `json:"artifact_path,omitempty"`
-	Scope               string     `json:"scope"`
-	Summary             string     `json:"summary,omitempty"`
+	ID                  string      `json:"id"`
+	BaseSnapshotID      string      `json:"base_snapshot_id"`
+	CandidateSnapshotID string      `json:"candidate_snapshot_id"`
+	PatchDigest         string      `json:"patch_digest"`
+	ValidationPlanID    string      `json:"validation_plan_id"`
+	CriterionID         string      `json:"criterion_id"`
+	Provenance          Provenance  `json:"provenance"`
+	Status              Status      `json:"status"`
+	Executor            string      `json:"executor"`
+	Argv                []string    `json:"argv"`
+	WorkingDir          string      `json:"working_dir"`
+	EnvironmentDigest   string      `json:"environment_digest"`
+	ToolchainVersion    string      `json:"toolchain_version"`
+	ExitCode            int         `json:"exit_code"`
+	StartedAt           time.Time   `json:"started_at"`
+	FinishedAt          time.Time   `json:"finished_at"`
+	ArtifactDigest      string      `json:"artifact_digest"`
+	ArtifactPath        string      `json:"artifact_path,omitempty"`
+	Scope               string      `json:"scope"`
+	Summary             string      `json:"summary,omitempty"`
 	Ledger              *TestLedger `json:"ledger,omitempty"`
 }
 
 // TestLedger records expected versus actually executed tests so zero-match runs
 // or dropped tests can never masquerade as a pass.
 type TestLedger struct {
-	ExpectedTests   []string `json:"expected_tests,omitempty"`
-	ExecutedTests   []string `json:"executed_tests,omitempty"`
-	PassedTests     []string `json:"passed_tests,omitempty"`
+	// Observations are explicit PIGO_OBSERVE lines, never arbitrary log output.
+	Observations  map[string][]string `json:"observations,omitempty"`
+	ExpectedTests []string            `json:"expected_tests,omitempty"`
+	ExecutedTests []string            `json:"executed_tests,omitempty"`
+	PassedTests   []string            `json:"passed_tests,omitempty"`
+	// ErroredTests are failed cases with a runner/setup error, not a
+	// reproducible assertion failure.
+	ErroredTests    []string `json:"errored_tests,omitempty"`
 	FailedTests     []string `json:"failed_tests,omitempty"`
 	SkippedTests    []string `json:"skipped_tests,omitempty"`
 	MissingTests    []string `json:"missing_tests,omitempty"`
@@ -86,15 +91,18 @@ type TestLedger struct {
 
 // Criterion describes a single acceptance requirement in a ValidationPlan.
 type Criterion struct {
-	ID          string   `json:"id"`
-	Title       string   `json:"title"`
-	Verifier    string   `json:"verifier"` // "go_test" | "build" | "race" | "cli_contract" | "custom_command"
-	Args        []string `json:"args,omitempty"`
-	RunPattern  string   `json:"run_pattern,omitempty"`
-	Expected    []string `json:"expected_tests,omitempty"`
-	ExpectExit  int      `json:"expect_exit,omitempty"`
-	MustContain string   `json:"must_contain,omitempty"`
-	Required    bool     `json:"required"`
+	Report         string   `json:"report,omitempty"`
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	Dir            string   `json:"dir,omitempty"` // trusted project directory relative to the snapshot root
+	ID             string   `json:"id"`
+	Title          string   `json:"title"`
+	Verifier       string   `json:"verifier"` // "go_test" | "build" | "race" | "cli_contract" | "custom_command"
+	Args           []string `json:"args,omitempty"`
+	RunPattern     string   `json:"run_pattern,omitempty"`
+	Expected       []string `json:"expected_tests,omitempty"`
+	ExpectExit     int      `json:"expect_exit,omitempty"`
+	MustContain    string   `json:"must_contain,omitempty"`
+	Required       bool     `json:"required"`
 }
 
 // ValidationPlan is the frozen set of acceptance criteria defined independently
@@ -117,7 +125,7 @@ type VerifyRequest struct {
 	ValidationPlanID    string
 	WorkingDir          string
 	Criterion           Criterion
-	Env                 []string
+	Env                 []string // complete child environment, nil inherits the parent
 	ArtifactDir         string
 }
 

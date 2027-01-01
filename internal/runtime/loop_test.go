@@ -284,3 +284,42 @@ func countKind(kinds []string, want string) int {
 	}
 	return n
 }
+
+func TestDeliveryBeforeEndAndRemediation(t *testing.T) {
+	term := true
+	tool := execTool{name: "finish", run: func(context.Context, string, json.RawMessage, agentcore.ToolUpdateFunc) (agentcore.AgentToolResult, error) {
+		return agentcore.AgentToolResult{Terminate: &term}, nil
+	}}
+	for _, tc := range []struct {
+		name   string
+		msg    agentcore.AssistantMessage
+		want   string
+		checks int
+	}{
+		{"natural", agentcore.AssistantMessage{RoleField: agentcore.RoleAssistant, StopReason: agentcore.StopReasonEndTurn}, "settled", 1},
+		{"terminal tool", oneToolAssistant("1", "finish"), "terminated", 2},
+		{"error", agentcore.AssistantMessage{RoleField: agentcore.RoleAssistant, StopReason: agentcore.StopReasonError}, "error", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := newRunCfg(scriptedStream([]agentcore.AssistantMessage{tc.msg, oneToolAssistant("2", "finish")}), tool)
+			checks, ends := 0, 0
+			cfg.BeforeDelivery = func(ctx context.Context, ac *agentcore.AgentContext, terminated bool) []agentcore.AgentMessage {
+				checks++
+				if terminated && checks == 1 {
+					return []agentcore.AgentMessage{agentcore.UserMessage{RoleField: agentcore.RoleUser}}
+				}
+				return nil
+			}
+			cfg.OnRunEnd = func(reason string) {
+				ends++
+				if reason != tc.want {
+					t.Errorf("end=%s", reason)
+				}
+			}
+			kinds, _ := collectStream(t, agentLoop(context.Background(), &agentcore.AgentContext{}, cfg))
+			if checks != tc.checks || ends != 1 || countKind(kinds, agentcore.EventAgentEnd) != 1 {
+				t.Fatalf("checks %d ends %d events %v", checks, ends, kinds)
+			}
+		})
+	}
+}

@@ -90,7 +90,7 @@ func (m *Manager) CreateCandidate(ctx context.Context, label string) (*Candidate
 	}
 	id := fmt.Sprintf("cand-%d-%s", m.seq.Add(1), sanitizeLabel(label))
 	dir := filepath.Join(m.BaseDir, m.Baseline.ID+"-"+id)
-	if _, err := gitOutput(ctx, m.Baseline.RepoRoot, "worktree", "add", "--detach", dir, m.Baseline.BaseCommit); err != nil {
+	if _, err := gitOutput(ctx, m.Baseline.RepoRoot, "-c", "core.hooksPath="+os.DevNull, "worktree", "add", "--detach", dir, m.Baseline.BaseCommit); err != nil {
 		return nil, fmt.Errorf("workspace: create worktree: %w", err)
 	}
 	if err := applyBaselineOverlay(m.Baseline, dir); err != nil {
@@ -176,7 +176,6 @@ func (m *Manager) Destroy(ctx context.Context, cand *Candidate) error {
 
 	_, _ = gitOutput(context.Background(), m.Baseline.RepoRoot, "worktree", "remove", "--force", cand.Dir)
 	_ = os.RemoveAll(cand.Dir)
-	_, _ = gitOutput(context.Background(), m.Baseline.RepoRoot, "worktree", "prune")
 
 	m.mu.Lock()
 	delete(m.candidates, cand.ID)

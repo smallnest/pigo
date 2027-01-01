@@ -21,10 +21,15 @@ import (
 	"github.com/smallnest/pigo/internal/hooks"
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/provider"
+	"github.com/smallnest/pigo/internal/review"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
 	"github.com/smallnest/pigo/internal/trust"
 )
+
+func (s *runSession) Verification() *review.DeliveryGate { return s.gate }
+
+func (s *runSession) Plan() *runtime.PlanState { return s.plan }
 
 var _ cli.Host = (*runSession)(nil)
 

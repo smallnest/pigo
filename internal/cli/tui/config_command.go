@@ -107,7 +107,7 @@ var boolConfigSettings = []boolSetting{
 	{
 		Key:         "review.enabled",
 		Label:       "Delivery verification gate",
-		Description: "Auto-verify Go build, tests, and AST risks before finishing edits (next launch)",
+		Description: "Auto-verify affected projects before finishing edits (next launch)",
 		Get:         func(c config.FileConfig) bool { return c.Review.IsEnabled() },
 	},
 }

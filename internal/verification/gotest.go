@@ -7,12 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"runtime"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/smallnest/pigo/internal/agenttool"
 )
 
 // goTestEvent mirrors the JSON object emitted by `go test -json`.
@@ -58,9 +59,8 @@ func (v GoTestVerifier) Run(ctx context.Context, req VerifyRequest) ([]Evidence,
 	started := time.Now().UTC()
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = req.WorkingDir
-	if len(req.Env) > 0 {
-		cmd.Env = append(os.Environ(), req.Env...)
-	}
+	agenttool.ConfigureProcessGroup(cmd)
+	cmd.Env = req.Env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -149,6 +149,15 @@ func parseGoTestJSON(stdout []byte, stderr string, expected []string, runErr, ct
 		}
 		key := ev.Package + "." + ev.Test
 		switch ev.Action {
+		case "output":
+			// Tests can opt into stable observations without comparing timing, paths
+			// or unrelated diagnostic logs. Preserve order for repeated side effects.
+			if _, value, ok := strings.Cut(ev.Output, "PIGO_OBSERVE "); ok {
+				if ledger.Observations == nil {
+					ledger.Observations = make(map[string][]string)
+				}
+				ledger.Observations[key] = append(ledger.Observations[key], strings.TrimSpace(value))
+			}
 		case "run":
 			executed[key] = true
 		case "pass":
@@ -189,6 +198,8 @@ func parseGoTestJSON(stdout []byte, stderr string, expected []string, runErr, ct
 	switch {
 	case ctxErr != nil:
 		return ledger, StatusCancelled, fmt.Sprintf("cancelled/timeout: %v", ctxErr)
+	case scanner.Err() != nil:
+		return ledger, StatusInfrastructureError, "incomplete test event stream: " + scanner.Err().Error()
 	case buildFailed:
 		return ledger, StatusFailed, "package build failed"
 	case len(failed) > 0:

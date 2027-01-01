@@ -738,3 +738,20 @@ func TestREPLBareBangPrintsUsage(t *testing.T) {
 		t.Errorf("missing usage output:\n%s", out.String())
 	}
 }
+
+func TestREPLVerifyLocalCommand(t *testing.T) {
+	p := &replProvider{reply: "unexpected"}
+	deps, _ := newTestDeps(t, p)
+	var out bytes.Buffer
+	if err := runREPL(strings.NewReader("/verify --last\n/verify --deep --diff\n/verify\n/exit\n"), &out, deps); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"No verification report", "usage: /verify", "trusted project"} {
+		if !strings.Contains(out.String(), want) {
+			t.Error(out.String())
+		}
+	}
+	if p.calls != 0 || len(deps.agentCtx.Messages) != 0 {
+		t.Error("manual verification started a model turn")
+	}
+}

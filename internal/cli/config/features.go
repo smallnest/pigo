@@ -19,10 +19,11 @@ type WorkspaceConfig struct {
 }
 
 // ReviewConfig is the [review] TOML table controlling automatic delivery
-// verification (go build / go test / AST risk scan before finishing edits).
+// verification of affected projects before finishing edits.
 type ReviewConfig struct {
-	Enabled *bool  `toml:"enabled"`
-	Level   string `toml:"level"`
+	AgentConnection string `toml:"agent_connection"`
+	Enabled         *bool  `toml:"enabled"`
+	Level           string `toml:"level"`
 }
 
 // Valid workspace modes and review levels.
@@ -38,10 +39,11 @@ const (
 // ResolvedFeatures is the normalized, validated feature-flag state frozen at
 // task/session startup.
 type ResolvedFeatures struct {
-	SemanticEnabled bool
-	WorkspaceMode   string
-	ReviewEnabled   bool
-	ReviewLevel     string
+	SemanticEnabled       bool
+	WorkspaceMode         string
+	ReviewEnabled         bool
+	ReviewAgentConnection string
+	ReviewLevel           string
 }
 
 // DefaultResolvedFeatures returns the zero-overhead default feature set with
@@ -81,6 +83,7 @@ func (c FileConfig) ResolveFeatures() (ResolvedFeatures, error) {
 	}
 
 	f.ReviewEnabled = c.Review.IsEnabled()
+	f.ReviewAgentConnection = strings.TrimSpace(c.Review.AgentConnection)
 	if level := strings.ToLower(strings.TrimSpace(c.Review.Level)); level != "" {
 		switch level {
 		case ReviewLevelMinimal, ReviewLevelStandard, ReviewLevelThorough:

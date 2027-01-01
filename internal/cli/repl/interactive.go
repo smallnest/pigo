@@ -110,7 +110,7 @@ type Options struct {
 	// (Enabled false) disables the auto-trigger entirely.
 	Dream dream.Config
 
-	// DeliveryGate automatically verifies changed Go packages before a run finishes.
+	// DeliveryGate automatically verifies affected projects before a run finishes.
 	DeliveryGate *review.DeliveryGate
 }
 

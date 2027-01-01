@@ -178,9 +178,9 @@ func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, no
 		gate = review.NewDeliveryGate(review.GateConfig{
 			Cwd:      cwd,
 			Level:    features.ReviewLevel,
+			Reviewer: IndependentReviewer(features.ReviewAgentConnection),
 			Evidence: evStore,
 		})
-		gate.BeginRun(context.Background())
 		if mutator != nil {
 			mutator.OnMutate(func(ev agenttool.MutationEvent) {
 				evStore.InvalidateAll()

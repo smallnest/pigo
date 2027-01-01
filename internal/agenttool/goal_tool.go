@@ -166,6 +166,13 @@ func (s *GoalState) ID() string {
 	return s.id
 }
 
+// RecordReviewTokens charges independent acceptance without counting a new goal turn.
+func (s *GoalState) RecordReviewTokens(tokens int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tokensUsed += tokens
+}
+
 // RecordIteration increments the autonomous-continuation counter and folds the
 // given output-token delta into the running total. hadToolActivity resets the
 // no-progress counter when true, else increments it — so a run of tool-free

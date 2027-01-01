@@ -31,6 +31,7 @@ import (
 
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/cli"
+	"github.com/smallnest/pigo/internal/cli/behaviorcmd"
 	"github.com/smallnest/pigo/internal/cli/config"
 	"github.com/smallnest/pigo/internal/cli/doctorcmd"
 	"github.com/smallnest/pigo/internal/cli/headless"
@@ -43,6 +44,7 @@ import (
 	"github.com/smallnest/pigo/internal/cli/subagentscmd"
 	"github.com/smallnest/pigo/internal/cli/tui"
 	"github.com/smallnest/pigo/internal/cli/ui"
+	"github.com/smallnest/pigo/internal/cli/verifycmd"
 	"github.com/smallnest/pigo/internal/dream"
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/selfupdate"
@@ -310,6 +312,8 @@ func printSubcommandHelp(w io.Writer) {
 	fmt.Fprint(w, `Subcommands:
   init        guided setup for config.toml
   doctor      check and repair config.toml
+  verify      run project checks (--base, --deep, --agent, --json, --strict)
+  behavior    compare, locate and minimize regressions (diff|bisect|shrink|capture|contract)
   provider    inspect provider connections (list|status|models|check)
   session     list or export stored sessions (list|export <session-id>)
   subagents   show sub-agent status snapshots (--json, --pane, --session)
@@ -329,6 +333,12 @@ func main() {
 	// Session subcommands (pigo session export|list, issue #570) dispatch early
 	// like the package-management ones: they are standalone actions that never
 	// touch the interactive/headless flag surface.
+	if len(os.Args) > 1 && os.Args[1] == "behavior" {
+		os.Exit(behaviorcmd.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "verify" {
+		os.Exit(verifycmd.Run(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "subagents" {
 		os.Exit(subagentscmd.Run(os.Args[2:], os.Stdout, os.Stderr))
 	}
@@ -411,7 +421,7 @@ func main() {
 	flag.BoolVar(&opts.flagSemantic, "semantic", false, "enable task-aware semantic context tools (overrides config.toml)")
 	flag.BoolVar(&opts.flagNoSemantic, "no-semantic", false, "disable task-aware semantic context tools (overrides config.toml)")
 	flag.StringVar(&opts.flagWorkspace, "workspace", "", "workspace isolation mode: direct | worktree (overrides config.toml)")
-	flag.BoolVar(&opts.flagReview, "review", false, "enable automatic delivery verification gate for Go edits (overrides config.toml)")
+	flag.BoolVar(&opts.flagReview, "review", false, "enable automatic delivery verification gate for affected projects (overrides config.toml)")
 	flag.StringVar(&opts.flagReviewLevel, "review-level", "", "verification depth for delivery gate: minimal | standard | thorough (overrides config.toml)")
 	flag.StringVarP(&opts.cwd, "cwd", "C", "", "run as if pigo was started in this directory (matches the Claude Agent SDK's cwd; like git -C): tool file access, trust, hooks, and project config all resolve against it")
 	flag.BoolVarP(&opts.showVersion, "version", "v", false, "print version information and exit")
@@ -588,6 +598,7 @@ func applyFileConfig(opts *cliOptions, cfg config.FileConfig, changed func(strin
 		opts.features.WorkspaceMode = mode
 	}
 	opts.features.ReviewEnabled = cfg.Review.IsEnabled()
+	opts.features.ReviewAgentConnection = strings.TrimSpace(cfg.Review.AgentConnection)
 	if level := strings.ToLower(strings.TrimSpace(cfg.Review.Level)); level != "" {
 		opts.features.ReviewLevel = level
 	}
@@ -1136,6 +1147,7 @@ func dispatch(ctx context.Context, opts cliOptions, out, errOut io.Writer) int {
 		defer env.Swarm.Close()
 	}
 	return headless.Run(ctx, headless.RunParams{
+		Approve:         opts.approve,
 		Mode:            mode,
 		Env:             env,
 		Prompt:          opts.prompt,

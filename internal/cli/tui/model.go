@@ -139,7 +139,8 @@ type Model struct {
 	// a safe no-op (the pump keeps draining until it ends on its own).
 	interruptFn func()
 	// dreamCancel cancels an in-flight manual /dream subprocess.
-	dreamCancel context.CancelFunc
+	dreamCancel  context.CancelFunc
+	verifyCancel context.CancelFunc
 	// dreamMemoryRoot overrides dream root resolution in tests.
 	dreamMemoryRoot string
 
@@ -933,6 +934,17 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.relayout()
 		return m, tea.Batch(status, autoRecap)
 
+	case verifyDoneMsg:
+		if m.verifyCancel != nil {
+			m.verifyCancel()
+			m.verifyCancel = nil
+		}
+		m.running = false
+		m.spinner.unpin()
+		m.spinner.stop()
+		m.transcript.addSystem(string(msg))
+		m.relayout()
+		return m, tea.Batch(m.input.Focus(), m.statusCmd(programstatus.Root(programstatus.StateIdle, "Verification finished")))
 	case shellEscapeMsg:
 		// A "!cmd" shell escape finished. Render its output as a system block and
 		// surface a non-zero exit or a launch failure; no run was started, so the
@@ -1001,7 +1013,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			summary += " · done " + time.Now().Format("3:04 PM")
 			m.transcript.addSystem(summary)
 		}
-		if m.session != nil && m.session.gate != nil && !m.runInterrupted {
+		if m.session != nil && m.session.gate != nil && !m.runInterrupted && (m.session.plan == nil || !m.session.plan.Active()) {
 			if gateSummary := m.session.gate.LastSummary(); gateSummary != "" {
 				m.transcript.addSystem(gateSummary)
 			}
@@ -1447,6 +1459,25 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	// slash resolution so they execute directly and print status in transcript.
 	if strings.TrimSpace(line) == "/swarm board" {
 		return m.runSwarmBoardCommand(line)
+	}
+	if cli.IsVerify(line) {
+		m.transcript.addUser(line)
+		m.input.Clear()
+		m.menu.close()
+		if m.session == nil || m.running || m.shellRunning {
+			m.transcript.addSystem("/verify requires an idle session")
+			m.relayout()
+			return m, nil
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		m.verifyCancel = cancel
+		m.running = true
+		m.spinner.begin(time.Now(), m.thinkingLabel())
+		m.spinner.pin("Verifying project changes")
+		m.relayout()
+		session := m.session
+
+		return m, tea.Batch(func() tea.Msg { return verifyDoneMsg(cli.Verify(ctx, session, line)) }, m.tickSpinner(), m.workingStatus("Verifying project changes"))
 	}
 	// /memory is intercepted before registry resolution (like /rebuild): it
 	// prints the persistent-memory + infinite-context report, reading the live
@@ -1999,6 +2030,10 @@ func (m Model) tickSpinner() tea.Cmd {
 // program, or quits when idle.
 func (m Model) interruptOrQuit() (tea.Model, tea.Cmd) {
 	if m.running {
+		if m.verifyCancel != nil {
+			m.verifyCancel()
+			return m, nil
+		}
 		if m.dreamCancel != nil {
 			m.dreamCancel()
 			m.transcript.addSystem("(interrupting dream consolidation…)")
@@ -2331,3 +2366,5 @@ func transcriptHeight(total int) int {
 	}
 	return h
 }
+
+type verifyDoneMsg string

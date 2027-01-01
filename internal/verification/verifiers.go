@@ -5,11 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/smallnest/pigo/internal/agenttool"
 )
 
 // BuildVerifier runs `go build` on target packages (default "./...").
@@ -76,12 +77,15 @@ func runSimpleCommand(ctx context.Context, kind string, req VerifyRequest, bin s
 	started := time.Now().UTC()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = req.WorkingDir
-	if len(req.Env) > 0 {
-		cmd.Env = append(os.Environ(), req.Env...)
-	}
+	agenttool.ConfigureProcessGroup(cmd)
+	cmd.Env = req.Env
 	var out bytes.Buffer
 	cmd.Stdout = &out
+	var diagnostics bytes.Buffer
 	cmd.Stderr = &out
+	if req.Criterion.Report != "" {
+		cmd.Stderr = &diagnostics
+	}
 	err := cmd.Run()
 	finished := time.Now().UTC()
 
@@ -93,7 +97,11 @@ func runSimpleCommand(ctx context.Context, kind string, req VerifyRequest, bin s
 			exitCode = ee.ExitCode()
 		}
 	}
-	artDig, artPath := WriteArtifact(req.ArtifactDir, kind+"-"+req.Criterion.ID, out.Bytes())
+	raw := out.Bytes()
+	if diagnostics.Len() > 0 {
+		raw = append(raw, diagnostics.Bytes()...)
+	}
+	artDig, artPath := WriteArtifact(req.ArtifactDir, kind+"-"+req.Criterion.ID, raw)
 
 	status := StatusPassed
 	summary := fmt.Sprintf("exited %d", exitCode)
@@ -132,6 +140,11 @@ func runSimpleCommand(ctx context.Context, kind string, req VerifyRequest, bin s
 		ArtifactPath:        artPath,
 		Scope:               strings.Join(append([]string{bin}, args...), " "),
 		Summary:             summary,
+	}
+	if kind == "suite" && req.Criterion.Report != "" {
+		classifyReport(&ev, req.Criterion, out.Bytes())
+	} else if kind == "suite" {
+		classifySuite(&ev, req.Criterion, out.String())
 	}
 	return []Evidence{ev}, nil
 }

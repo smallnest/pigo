@@ -151,7 +151,7 @@ type runSession struct {
 	// goal holds the session's autonomous-goal state for /goal.
 	goal *agenttool.GoalState
 
-	// gate automatically verifies changed Go packages before a run settles.
+	// gate automatically verifies affected projects before a run settles.
 	gate *review.DeliveryGate
 }
 
@@ -314,6 +314,9 @@ func newRunSessionWithStore(store *session.Store, opts Options) (*runSession, []
 		plan:            runtime.NewPlanState(),
 		goal:            agenttool.NewGoalState(),
 		gate:            opts.DeliveryGate,
+	}
+	if s.gate == nil {
+		s.gate = review.NewDeliveryGate(review.GateConfig{Cwd: cwd, ManualOnly: true})
 	}
 	// /trust is a per-session command (its closure captures mgr + cwd), so it is
 	// registered here rather than in newSlashRegistry. A nil mgr is a no-op.
@@ -511,16 +514,6 @@ func (s *runSession) buildConfigWithChan(ch chan tea.Msg) runtime.RunConfig {
 			runtime.PlanBeforeToolCall(s.plan),
 			cfg.Batch.ToolExecutorConfig.BeforeToolCall,
 		)
-	} else if s.gate != nil {
-		prevFollowUp := cfg.GetFollowUpMessages
-		cfg.GetFollowUpMessages = func(ctx context.Context, agentCtx *agentcore.AgentContext) []agentcore.AgentMessage {
-			if prevFollowUp != nil {
-				if msgs := prevFollowUp(ctx, agentCtx); len(msgs) > 0 {
-					return msgs
-				}
-			}
-			return s.gate.FollowUpMessages(ctx, agentCtx)
-		}
 	}
 	return cfg
 }
@@ -884,8 +877,9 @@ func (s *runSession) startRun(prompt string) (chan tea.Msg, tea.Cmd) {
 	ctx = programstatus.WithReporter(ctx, programstatus.New(func(seq string) {
 		ch <- statusSequenceMsg{sequence: seq}
 	}))
+	cfg := s.buildConfigWithChan(ch)
 	if s.gate != nil && (s.plan == nil || !s.plan.Active()) {
-		s.gate.BeginRun(ctx)
+		cli.WireDelivery(ctx, s, &cfg, prompt, "")
 		s.gate.SetOnNotice(func(msg string) {
 			select {
 			case ch <- gateNoticeMsg{text: msg}:
@@ -894,7 +888,7 @@ func (s *runSession) startRun(prompt string) (chan tea.Msg, tea.Cmd) {
 		})
 	}
 	s.installPluginAsker(ctx, ch)
-	return ch, startRunWithChan(ctx, ch, s.agentCtx, s.buildConfigWithChan(ch), s.onEvent)
+	return ch, startRunWithChan(ctx, ch, s.agentCtx, cfg, s.onEvent)
 }
 
 // startGoalRun launches an autonomous /goal run with goal_complete/goal_blocked
@@ -953,6 +947,12 @@ func (s *runSession) startGoalRun(prompt string) (chan tea.Msg, tea.Cmd) {
 			Content:   agentcore.ContentList{agentcore.NewTextContent(goal.FormatContinuation(snap))},
 		}}
 	}
+	goal.WireDelivery(ctx, s, &cfg, &lastSeen, func(msg string) {
+		select {
+		case ch <- gateNoticeMsg{text: msg}:
+		case <-ctx.Done():
+		}
+	})
 	s.installPluginAsker(ctx, ch)
 	return ch, startRunWithChan(ctx, ch, s.agentCtx, cfg, s.onEvent)
 }

@@ -17,10 +17,15 @@ import (
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
+	"github.com/smallnest/pigo/internal/review"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
 	"github.com/smallnest/pigo/internal/trust"
 )
+
+func (d *replDeps) Verification() *review.DeliveryGate { return d.gate }
+
+func (d *replDeps) Plan() *runtime.PlanState { return d.plan }
 
 var _ cli.Host = (*replDeps)(nil)
 var _ cli.ProgramStatusHost = (*replDeps)(nil)

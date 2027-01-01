@@ -10,11 +10,11 @@ import (
 	"time"
 )
 
-// configureProcessGroup puts cmd into its own process group so timeout or
+// ConfigureProcessGroup puts cmd into its own process group so timeout or
 // context cancellation kills the entire process tree rather than only the
 // shell wrapper, and bounds pipe-close wait so orphaned descriptors cannot hang
 // cmd.Run/cmd.Wait indefinitely.
-func configureProcessGroup(cmd *exec.Cmd) {
+func ConfigureProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {

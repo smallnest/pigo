@@ -295,6 +295,7 @@ func runGoalLoop(setCancel func(context.CancelFunc), out io.Writer, host cli.Hos
 		run.InstallSeams(&cfg, d, host.HookDeps())
 	}
 
+	WireDelivery(runCtx, host, &cfg, &lastSeen, func(msg string) { fmt.Fprintln(out, msg) })
 	stream := runtime.StartRun(runCtx, host.AgentCtx(), cfg)
 	err := drainGoalStream(runCtx, out, host, stream)
 	snap := host.Goal().Snapshot()
@@ -326,6 +327,9 @@ func runGoalLoop(setCancel func(context.CancelFunc), out io.Writer, host cli.Hos
 	}
 
 	printGoalOutcome(out, snap)
+	if gate := host.Verification(); gate != nil && gate.LastSummary() != "" {
+		fmt.Fprintln(out, gate.LastSummary())
+	}
 	cli.PersistTurn(out, host)
 }
 
@@ -530,4 +534,62 @@ func FormatStatus(snap agenttool.GoalSnapshot) string {
 
 func printGoalStatus(out io.Writer, goal *agenttool.GoalState) {
 	fmt.Fprintln(out, FormatStatus(goal.Snapshot()))
+}
+
+// WireDelivery keeps goal completion independent from the follow-up hook,
+// which terminating tools intentionally bypass.
+func WireDelivery(ctx context.Context, h cli.Host, cfg *runtime.RunConfig, lastSeen *int, notice func(string)) {
+	gate := h.Verification()
+	if gate == nil {
+		return
+	}
+	gate.SetOnNotice(notice)
+	state := h.Goal()
+	snap := state.Snapshot()
+	cli.WireDelivery(ctx, h, cfg, snap.Objective, snap.ID)
+	deliver := cfg.BeforeDelivery
+	cfg.BeforeDelivery = func(ctx context.Context, ac *agentcore.AgentContext, terminated bool) []agentcore.AgentMessage {
+		if state.Snapshot().Status != agenttool.GoalComplete {
+			return nil
+		}
+		if terminated {
+			if *lastSeen > len(ac.Messages) {
+				*lastSeen = 0
+			}
+			tokens, activity := GoalTurnActivity(ac.Messages[*lastSeen:])
+			*lastSeen = len(ac.Messages)
+			state.RecordIteration(tokens, activity)
+		}
+		snap := state.Snapshot()
+		if snap.TokenBudget > 0 && snap.TokensUsed >= snap.TokenBudget {
+			state.SetStatus(agenttool.GoalBudgetLimited)
+			return nil
+		}
+		if snap.Iterations >= goalMaxAutomaticTurns {
+			state.SetStatus(agenttool.GoalPaused)
+			return nil
+		}
+		gate.TrackReviewUsage(max(0, snap.TokenBudget-snap.TokensUsed), state.RecordReviewTokens)
+		msgs := deliver(ctx, ac, terminated)
+		if snap.TokenBudget > 0 && state.Snapshot().TokensUsed >= snap.TokenBudget {
+			state.SetStatus(agenttool.GoalBudgetLimited)
+			return nil
+		}
+		if len(msgs) > 0 {
+			state.SetStatus(agenttool.GoalActive)
+		}
+		if result := gate.LastOutcome(); result != nil && !result.Passed && state.Snapshot().Status == agenttool.GoalComplete {
+			state.SetStatus(agenttool.GoalPaused)
+		}
+		return msgs
+	}
+	cfg.OnRunEnd = func(reason string) {
+		switch state.Snapshot().Status {
+		case agenttool.GoalBudgetLimited:
+			reason = "budget"
+		case agenttool.GoalCancelled:
+			reason = "cancelled"
+		}
+		gate.EndRun(reason)
+	}
 }

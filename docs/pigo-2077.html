@@ -1,0 +1,405 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pigo 2077 · 验收 V3.3 使用说明与长期架构</title>
+<style>
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#f7f6f1;color:#162c32;font:16px/1.8 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}main,header>div,nav>div{max-width:1080px;margin:auto;padding:0 5%}header{background:#102b32;color:#f5f6ef}header>div{padding-top:38px;padding-bottom:48px}header p{color:#c3d7d8;max-width:740px;font-size:18px}small,.mono,code,b.num{font:13px/1.6 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}.mark{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#95e3c7;letter-spacing:1px}.mark strong{font-size:24px}h1,h2,h3,p{margin:0 0 14px}h1{font-size:clamp(34px,5vw,61px);line-height:1.25;letter-spacing:-1px;margin:52px 0 22px}h2{font-size:clamp(24px,3.2vw,35px);line-height:1.35;margin:10px 0 22px}h3{font-size:18px;line-height:1.5}nav{background:#fff;border-bottom:1px solid #dedfd6}nav>div{display:flex;gap:22px;overflow:auto}nav a{padding:13px 0;white-space:nowrap;font-size:14px;text-decoration:none;color:#156454}section{padding:44px 0;border-bottom:1px solid #c7d2ce}b.num{color:#096955;letter-spacing:1.5px;font-weight:bold}aside{border-left:3px solid #138169;padding:12px 20px;background:#e5f1e9;margin:18px 0}code{background:#e6ece8;padding:2px 4px;border-radius:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.8 Menlo,monospace;color:#b8f3d8;background:#112f35;padding:21px;border-radius:10px}.grid,.stages{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:20px 0}.card{padding:20px;border:1px solid #d6dfd9;background:#fff;border-radius:10px}.card p:last-child,aside p:last-child{margin-bottom:0}.note,footer{font-size:14px;color:#506568}footer{padding:35px 0 65px}table{border-collapse:collapse;width:100%;margin:14px 0 18px;text-align:left;font-size:15px}td,th{padding:12px 10px;border-bottom:1px solid #d2dcd7;vertical-align:top;overflow-wrap:anywhere}th{color:#176654;background:#e7efe9}td:first-child{font-weight:600;width:22%}.lab{background:#112f35;border-radius:14px;color:#f5f6ef;padding:24px;margin:24px 0}.lab h3{color:#9de4d1}.lab p{margin-bottom:8px}.lab small{color:#b1ccc6}.btns{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 18px}button{cursor:pointer;color:#e0efea;background:transparent;font:inherit;font-size:14px;border:1px solid #799895;border-radius:6px;padding:7px 12px}button[aria-pressed=true]{background:#b3f4d8;border-color:#b3f4d8;color:#123632;font-weight:bold}button:focus-visible{outline:3px solid #f8cf78}#out{border-top:1px solid #507173;padding-top:16px}#out strong{color:#ffdc96}.flow{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:9px;text-align:center;align-items:center;font-size:14px;margin:24px 0}.flow div{border:1px solid #9eb8b0;padding:15px 6px;border-radius:7px}.flow b{display:block;font-size:17px}.flow div:nth-child(3){background:#136751;color:white}li{padding-bottom:8px}ol,ul{padding-left:22px}summary{cursor:pointer;font-weight:bold}details{margin:15px 0}a{color:#0b695a}#matrix{display:none}@media(max-width:670px){.grid,.stages,.flow{grid-template-columns:1fr}.flow span{transform:rotate(90deg)}.mark{flex-wrap:wrap}td,th{font-size:13px;padding:9px 5px}.lab,.card{padding:15px}section{padding:29px 0}h1{margin-top:36px}}@media print{body{background:white;font-size:11pt}header{background:white;color:#162c32}header>div,section{padding:18px 0}header p,.mark{color:#162c32}nav,.lab{display:none}#matrix{display:table}h2,h3{break-after:avoid}tr,.card,pre,aside,.flow{break-inside:avoid}main,header>div{padding:0}pre,.flow div:nth-child(3){background:white;color:#162c32;border:1px solid #a9bfbb}details>summary{display:none}details>*{display:block!important}}
+
+#preview h3{margin:12px 0 18px}#modes button{font:14px/1.7 ui-monospace,Menlo,monospace}
+#report{border-top:1px solid #507173;padding-top:16px}#report ul{list-style:none;margin:14px 0 6px;padding:0}#report p{font-size:14px;color:#c3d7d8;margin:0}
+.result{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}.result strong{overflow-wrap:anywhere;color:#ffdc96;font-size:18px}
+nav>div{flex-wrap:wrap;gap:0 20px}nav a{padding:10px 0}header strong{color:#b3f4d8}.modes td:first-child{width:28%}
+@media(max-width:670px){nav>div{gap:0 14px;padding-block:7px}nav a{font-size:13px;padding:4px 0}#modes{display:grid;grid-template-columns:1fr 1fr}#modes button{font-size:12px;padding:8px 2px}.modes td:first-child{width:36%}}
+@media print{header strong{color:#162c32}#future{break-before:page}}
+.commits{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:16px 0}.commits span{background:#26444b;padding:10px 0;text-align:center;border-radius:7px;color:#dceae9;font-size:13px}.commits span[data-state=good]{background:#b3f4d8;color:#123632}.commits span[data-state=bad]{background:#ffcf99;color:#522f12}.commits span[data-state=unknown]{border:1px dashed #f1ddbc}.commits b{display:block;font:700 17px/1.6 ui-monospace,monospace}#history-demo p{min-height:3.6em}
+</style></head><body>
+<header><div>
+<div class="mark"><strong>pigo / 2077</strong><small>V3.3　·　回归溯源与契约演进</small></div>
+<h1>让软件的行为<br>活过它的实现。</h1>
+<p>用 <strong>/verify</strong> 验收一次交付。用 <strong>pigo behavior diff</strong> 比较两次发布，把用户已经依赖的行为保存为下一次发布可以重跑的契约。</p>
+</div></header>
+<nav aria-label="本页目录"><div>
+<a href="#verify">会话验收</a><a href="#contract">验收契约</a><a href="#cli-verify">项目与 CI</a><a href="#independent">独立验收</a><a href="#behavior">跨版本对比</a><a href="#regression">回归溯源</a><a href="#delivery">自动验收</a><a href="#first">实施与验收</a>
+<a href="#future">远期体验</a><a href="#experiment">交互推演</a><a href="#kernel">目标架构</a><a href="#evolution">长期演进</a><a href="#sources">设计依据</a>
+</div></nav><main>
+<section id="verify">
+<b class="num">01　/　验收入口</b>
+<h2>一个入口，四种验收方式</h2>
+<p>Pigo 在 TUI 和 REPL 中提供 <code>/verify</code>。默认验收当前会话最近一次代码任务，报告显示任务、检查范围、候选版本和每条要求的证据。没有可识别的任务时，提示缺少目标，不猜测用户要验收什么。</p>
+<aside><strong>开始使用</strong><p>在受信任且已有提交的 Git 仓库或项目子目录启动 Pigo，允许内置 <code>bash</code> 工具。完成一次代码任务后输入 <code>/verify</code>。任务开始时会保存未提交的改动，验收在临时工作树中进行。报告和基线仅保存在当前进程的会话内。</p></aside>
+<div class="lab" id="preview">
+<small>离线示例　·　切换命令查看示例输出</small>
+<h3>插件提问时，允许用户取消，无头脚本不能等待输入。</h3>
+<div class="btns" id="modes" role="group" aria-label="选择验收方式">
+<button type="button" aria-pressed="true">/verify</button>
+<button type="button" aria-pressed="false">/verify --deep</button>
+<button type="button" aria-pressed="false">/verify --diff</button>
+<button type="button" aria-pressed="false">/verify --last</button>
+</div>
+<div id="report" aria-live="polite" aria-atomic="true">
+<div class="result"><strong>验收失败</strong><small>候选 B　·　1 项通过，1 项失败</small></div>
+<ul><li>通过　用户取消后，插件收到 cancelled。</li><li>失败　无头脚本等待输入，超过约定的 2 秒上限。</li></ul>
+<p>复现条件为未安装交互处理器时调用 ui/ask。检查插件是否能收到明确错误。</p>
+</div>
+</div>
+<p class="note">示例中的候选 B 故意引入了回归，2 秒是示例约束。四个视图使用固定数据。页面不会运行测试或读取本地会话。</p>
+<table class="modes"><thead><tr><th>用法</th><th>检查范围</th></tr></thead><tbody>
+<tr><td><code>/verify</code></td><td>按改动文件就近查找项目清单，逐个执行检查，列出命令、目录、通过数、失败数和跳过数。</td></tr>
+<tr><td><code>/verify --deep</code></td><td>按项目选择更严格的检查。例如前端运行已有的类型检查和构建脚本，Go 追加竞态检测。另加 <code>--agent reviewer</code> 可请求独立验收。</td></tr>
+<tr><td><code>/verify --diff</code></td><td>在任务开始时保存的基线和当前候选上运行同一组已定义场景，比较具名测试结果及测试通过 <code>PIGO_OBSERVE</code> 显式记录的输出、错误类别或副作用次数。没有基线或隔离条件时报告无法比较，不擅自用 HEAD 替代。</td></tr>
+<tr><td><code>/verify --last</code></td><td>只读查看本会话最近一份验收报告，不调用模型或执行命令。检测到文件或环境变化时标明过期，无历史记录时显示空状态。</td></tr>
+</tbody></table>
+<p><code>satisfied</code> 只针对列出的检查。可指定必需测试名。没有测试名的 <code>- [ ]</code> 待办会保留为人工检查项。<code>--deep</code>、<code>--diff</code>、<code>--last</code> 互斥。只有 <code>--deep</code> 可以附加验收连接。手动验收不会修改源码，也不会自动开始修复。</p>
+<h3 id="contract">V2.2　怎样证明这次改动修复了问题？</h3>
+<p>用户要求重复取消订单时只归还一次库存。Pigo 在改代码前冻结验收条件和工作区基线。让同一条用例分别运行在修复前后的代码上，便能区分“确实修复了问题”和“测试一直通过”。</p>
+<pre>修复取消订单后重复归还库存的问题
+- [ ] 重复取消只恢复一次 =&gt; fix:TestCancelTwice
+- [ ] 正常下单仍扣减库存 =&gt; TestPlaceOrder
+- [ ] 人工确认提示文案</pre>
+<div id="replay-demo" class="lab">
+<small>离线推演　·　选择 TestCancelTwice 的观测结果</small>
+<div class="btns" role="group" aria-label="切换回归测试结果">
+<button type="button" aria-pressed="true">失败 → 通过</button>
+<button type="button" aria-pressed="false">通过 → 通过</button>
+<button type="button" aria-pressed="false">失败 → 失败</button>
+<button type="button" aria-pressed="false">缺失 → 通过</button>
+</div>
+<div aria-live="polite" aria-atomic="true"><div class="result"><strong>覆盖 2/3　·　通过 2/3</strong><small>总裁决　unknown</small></div>
+<ul><li>已复现并修复　重复取消只恢复一次。</li><li>通过　正常下单扣减库存。</li><li>未知　提示文案仍需人工确认。</li></ul></div></div>
+<p>覆盖数包含有明确反例的失败项。未知项仍占分母。只在识别出要求时报告覆盖率，普通测试通过数量单独列出。</p>
+<p>本地规则识别验收列表、显式约束和测试名。用 <code>=&gt;</code> 绑定当前版本必须通过的用例，用 <code>=&gt; fix:</code> 要求旧版失败、新版通过。以“修复”或 <code>fix</code> 开头的任务会自动寻找反例。标为 <code>inferred</code> 的推断只说明存在这样的用例，建议给关键业务条件指定名称。</p>
+<pre>pigo verify --base origin/main --strict --json \
+  --require '重复取消只恢复一次 =&gt; fix:TestCancelTwice' \
+  --require '正常下单仍扣减库存 =&gt; TestPlaceOrder'</pre>
+<p>会话保留任务开始时的未提交改动。新建或仅追加内容的常规测试源码会复制到临时基线，原始文件保持不变。改写测试、缺少具名用例、旧版构建错误都无法证明修复。报告可追溯契约编号、用例、两侧结果和回放的测试文件。</p>
+<h3 id="projects">同一份改动可以涉及多个项目</h3>
+<p>比如修复一次结算错误，同时改动 <code>web/src/total.ts</code> 和 <code>api/total.py</code>。Pigo 从每个文件向上查找匹配的项目，最远到启动目录。相同项目只安排一组检查。前端失败后继续检查后端，未改动的模块和间接依赖不保证覆盖。</p>
+<pre>示例　/verify --diff
+node@web    npm run test      total rounds once     pass → fail
+python@api  python3 -m pytest  test_total.py::test_tax  fail → pass
+结论　violated　前端仍有一项回归。</pre>
+<table><thead><tr><th>识别项目</th><th>默认验收</th><th>深度验收</th></tr></thead><tbody>
+<tr><td>Go</td><td>按 go.mod 定位受影响包，构建、测试并检查测试弱化风险。</td><td>追加 <code>go test -race</code>。</td></tr>
+<tr><td>Python</td><td>检测 pytest 配置及依赖声明，缺省用 unittest。优先使用项目虚拟环境。</td><td>编译检查，启用开发模式并将警告视为错误。</td></tr>
+<tr><td>JavaScript / TypeScript</td><td>按 package.json 和锁文件选择 npm、pnpm、Yarn 或 Bun 运行 test。无脚本时尝试 Node 内置测试。</td><td>依次运行已有的 typecheck、lint、build。</td></tr>
+<tr><td>Java / Kotlin</td><td>Maven 或 Gradle 的 test，优先使用项目包装脚本，读取新生成的 JUnit XML。</td><td>Maven verify 或 Gradle check。</td></tr>
+<tr><td>Rust</td><td><code>cargo test --offline</code></td><td>启用全部目标和特性。</td></tr>
+<tr><td>其他常见源码</td><td>找不到专用清单时尝试已有的 <code>make test</code>。建议输出 TAP，例如 <code>ok 1 - total</code>。</td><td>沿用同一目标。</td></tr>
+</tbody></table>
+<p>先准备本机工具链和依赖。Node 会复制本地已安装的依赖到临时工作树，大型项目可能耗时。Maven、Gradle 和 Cargo 使用离线参数，包装脚本和测试代码仍可自行联网。外部环境和依赖没有独立快照，更新依赖后应重新验收。</p>
+<p>可识别的结果包括 unittest、pytest、TAP、Node 内置测试、Cargo 和标准目录的 JUnit XML。Jest 或 Vitest 仅有全数通过摘要时，可用于普通验收，<code>--diff</code> 会标明缺少具名结果。脚本退出成功但没有可识别测试结果、缺工具或测试跳过，都会留下未知项。对照时若测试定义发生变化，报告会提醒人工检查。</p>
+<h3>三个入口各自回答什么问题？</h3>
+<table class="modes"><thead><tr><th>入口</th><th>适用场景与发布状态</th></tr></thead><tbody>
+<tr><td><code>/verify</code></td><td><strong>已实现。</strong>刚才的任务完成了吗？使用当前会话保存的任务、基线和证据。加 <code>--diff</code> 只比较该任务开始与现在。</td></tr>
+<tr><td><code>pigo verify</code></td><td><strong>V2.1 已实现。</strong>这次提交可以进入下一阶段吗？供脚本或 CI 在无会话时明确指定验收范围，获取稳定的退出码和机器可读报告。</td></tr>
+<tr><td><code>pigo behavior diff</code></td><td><strong>V3 已实现。</strong>升级后用户能观察到什么变化？比较两个提交的具名测试、显式观察值和执行耗时。</td></tr>
+</tbody></table>
+<h3 id="cli-verify">V2.1　让项目声明自己的验收方法</h3>
+<p>在启动目录放置 <code>.pigo/verify.toml</code>。例如一家商店把结算规则写成独立脚本，前端或后端价格发生变化时都要检查。下面两条命令由示例项目提供。</p>
+<pre>version = 1
+
+[[checks]]
+name = "结算规则"
+command = ["python3", "scripts/check_total.py"]
+paths = ["web/**", "api/**", "scripts/**"]
+report = "json"
+requirements = ["结算只取整一次 =&gt; round_once"]
+timeout_seconds = 30
+
+[[checks]]
+name = "并发订单"
+dir = "api"
+command = ["./gradlew", "--offline", "test"]
+report = "junit"
+deep = true</pre>
+<p>第一条命令的标准输出可以是 <code>{"tests":[{"name":"round_once","status":"passed"}]}</code>。用例名必须唯一，状态可选 <code>passed</code>、<code>failed</code> 或 <code>skipped</code>。还支持扁平 TAP、JUnit XML 和 Maven、Gradle 标准目录的新报告。诊断信息写到标准错误。</p>
+<table class="modes"><thead><tr><th>命令</th><th>选中什么</th></tr></thead><tbody>
+<tr><td><code>pigo verify</code></td><td>执行配置中所有常规检查。没有配置时从项目清单和测试文件识别。无需对话、模型或 API Key。</td></tr>
+<tr><td><code>pigo verify --deep</code></td><td>同时执行标记为 deep 的检查。默认总时限为 2 分钟，可用 <code>--timeout 5m</code> 调整。</td></tr>
+<tr><td><code>pigo verify --base origin/main</code></td><td>根据指定提交与当前工作区之间的变化筛选检查，包含本地改动。默认运行当前版本。加 <code>--regression</code> 或绑定修复项后，还会在基线上运行同一组检查。</td></tr>
+<tr><td><code>pigo verify --strict --json</code></td><td>给 CI 输出版本化报告，包含裁决、候选快照和每项检查的运行证据。未知也会阻止通过。</td></tr>
+</tbody></table>
+<p>按路径筛选时，<code>**</code> 匹配零层或多层目录。未指定 paths 的检查适用于所有改动。匹配到的文件交给项目声明的检查，其他源码仍由内置逻辑识别。全量验收以配置列出的检查为准。</p>
+<aside><strong>先审查项目和配置，再执行</strong><p>在可信项目中，首次使用或更改配置后运行 <code>pigo verify --trust-config</code> 记住当前目录和配置内容。脚本与依赖需另行审查。<code>--approve</code> 可单次信任项目与配置，仅适用于已审查的代码。临时工作树无法限制脚本访问主机和网络。</p></aside>
+<p>退出码 0 表示无阻断项，1 表示有失败项，2 表示调用、授权、配置或整体执行错误。普通模式允许未知项，严格模式把未知也计为 1。机器报告中的 <code>passed</code> 只有在验收通过时才为真。</p>
+<h3 id="independent">V2.3　现有测试都通过，还漏了什么？</h3>
+<p>假设折扣函数原来允许输入 0。重构后，开发者只检查了正数。验收 Agent 读到任务、验收条件、源文件变更片段和测试名，提出再试一次 <code>discount(0)</code>。Pigo 在两份独立工作树中运行同一个临时断言。</p>
+<div id="probe-demo" class="lab">
+<small>离线示例　·　常规测试全部通过</small>
+<h3>折扣为零时，预期返回 0</h3>
+<div class="btns" role="group" aria-label="选择新版本运行结果">
+<button type="button" aria-pressed="true">返回 1</button><button type="button" aria-pressed="false">返回 0</button><button type="button" aria-pressed="false">执行异常</button><button type="button" aria-pressed="false">两版均返回 1</button>
+</div>
+<div aria-live="polite" aria-atomic="true"><div class="result"><strong>violated</strong><small>pass → fail</small></div>
+<p>基线满足断言，新版本的实际结果与预期不符。自动模式可请求修复，修复前应核对这次变化是否符合原始要求。</p></div>
+</div>
+<p>将 <code>reviewer</code> 换成用户配置中已有的连接名。手动命令只生成报告。会话使用任务开始时的基线，CLI 使用指定提交，省略 <code>--base</code> 时对照 HEAD。</p>
+<pre>/verify --deep --agent reviewer
+pigo verify --deep --agent reviewer --base origin/main --strict --json</pre>
+<div class="grid"><div class="card"><h3>提案能做什么</h3><p>一次独立请求，不带工具、对话历史或测试日志。只允许选函数编号、最多 5 个参数和单个预期值，类型限布尔值、整数和短字符串。最多 3 个场景。模型建议只供参考。</p></div>
+<div class="card"><h3>测试能证明什么</h3><p>Pigo 用固定模板验证 Go 简单单返回函数、Python 顶层函数、Node 可直接加载的 JS/TS 具名导出。Java、Kotlin 和 Rust 暂只提风险。结果在 <code>independent_review</code> 单列，不改变契约覆盖率。</p></div></div>
+<p>自动执行需在用户配置的 <code>[review]</code> 下同时设置 <code>enabled = true</code>、<code>level = "thorough"</code> 和 <code>agent_connection = "reviewer"</code>。每次请求限时 25 秒，最多请求 1024 个输出 token。修复重试沿用首轮场景。没有可执行场景、连接不可用或候选无法完成比较时报告 <code>unknown</code>。普通检查失败仍会阻止交付。</p>
+<aside><strong>先确认代码和数据可以交给这个连接</strong><p>最多发送 6 个变更源文件的片段，常见凭据过滤无法识别所有秘密。测试会真实调用项目函数，可能产生副作用。仅对可信项目启用。手动省略 <code>--agent</code> 即可使用离线验收。</p></aside>
+</section>
+<section id="behavior">
+<b class="num">V3　/　跨版本行为对比</b>
+<h2>两版测试都通过，退款却多执行了一次</h2>
+<p>假设结算测试只断言返回成功。旧版调用一次退款接口，新版在重试时调用了两次。给测试加上调用次数的观察记录，就能在发布前发现这个差异。</p>
+<pre>pigo behavior diff HEAD~1 HEAD
+pigo behavior diff origin/main HEAD --strict --json</pre>
+<div id="behavior-demo" class="lab">
+<small>离线示例　·　project/checkout　/　refund</small>
+<h3>同一笔退款，观察到两次调用</h3>
+<div class="grid"><div><small>基线 v1　·　PASS</small><p>code=ok　calls=1</p></div><div><small>候选 v2　·　PASS</small><p>code=ok　calls=2</p></div></div>
+<div class="btns" role="group" aria-label="选择经过审阅的行为约定">
+<button type="button" aria-pressed="true">未约定次数</button><button type="button" aria-pressed="false">只允许一次</button><button type="button" aria-pressed="false">允许两次调用</button></div>
+<div aria-live="polite" aria-atomic="true"><div class="result"><strong>unknown · changed</strong><small>严格模式退出 1</small></div>
+<p>观察值不同。先确认调用是否幂等，以及是否真的产生了第二笔退款。</p></div>
+</div>
+<p>基线决定运行哪些检查，候选提交无法通过替换配置文件选择另一条命令。两边都在独立工作树执行，不带入当前工作区的未提交源码。工具链和本地依赖仍会影响结果。确认两个版本都可信后再运行。</p>
+<table class="modes"><thead><tr><th>观察到的变化</th><th>裁决依据</th></tr></thead><tbody>
+<tr><td>通过 → 失败</td><td>可比的具名用例出现回归，报告 <code>regression</code>，退出 1。</td></tr>
+<tr><td>失败 → 通过</td><td>报告 <code>fixed</code>。其他用例和证据缺口仍然单独判断。</td></tr>
+<tr><td>失败 → 失败</td><td>普通对比标为已有失败，等待处理。若明确约定了预期且候选违反它，报告 <code>contract_violation</code>。</td></tr>
+<tr><td>证据不足</td><td>测试定义变化、缺失、跳过或没有可比结果时为 <code>unknown</code>。CI 建议使用 <code>--strict</code>。单次耗时只提供线索。</td></tr>
+</tbody></table>
+<h3>把观察记录保存为可重复运行的契约</h3>
+<p>在名为 <code>checkout</code> 的项目检查中使用 <code>report = "json"</code>。测试可以用任何语言实现。下面是测试在标准输出中写入的一条结果。</p>
+<pre>{"tests":[{"name":"refund","status":"passed",
+  "observations":["code=ok","calls=1"]}]}</pre>
+<pre>pigo verify --json &gt; report.json
+pigo behavior capture report.json &gt; cases.json
+# 审查 cases.json，确认采用的预期
+pigo behavior diff v1 v2 --contract cases.json --strict</pre>
+<div class="grid"><div class="card"><h3>具名观察值</h3><p>普通报告导出已通过用例的观察值。核对检查 ID、用例名及有序的预期结果。Go 测试也能用 <code>PIGO_OBSERVE</code> 标记观察值。</p></div>
+<div class="card"><h3>独立验收场景</h3><p>V2.3 独立验收报告可导出至少一侧实际匹配过的函数、输入和预期。重跑时使用固定模板，无需再次调用模型。</p></div></div>
+<aside><strong>导出的是草案</strong><p>审查输入、预期和敏感数据后再纳入版本管理。<code>--contract</code> 读取你指定的本地文件，只比较它选中的场景。历史报告不会作为这次验收的通过证据。</p></aside>
+</section>
+<section id="regression">
+<b class="num">V3.1　/　回归溯源</b>
+<h2>第一次出错，可能比二分找到的提交更早</h2>
+<p>同一条折扣规则在 A 通过，在 E 失败。二分检查中间的 C，发现它也通过了。此时 D 是可疑提交，但还有一种可能，B 引入过同样的故障，随后 C 修复了它。</p>
+<pre>pigo behavior bisect v1.0 HEAD --contract cases.json --strict</pre>
+<div class="lab" id="history-demo">
+<small>离线推演　·　选择早期版本的运行结果</small>
+<div class="commits" aria-label="第一父链上的五个提交"><span data-state="good"><b>A</b>通过</span><span data-state="bad"><b>B</b>失败</span><span data-state="good"><b>C</b>通过</span><span data-state="bad"><b>D</b>失败</span><span data-state="bad"><b>E</b>失败</span></div>
+<div class="btns" role="group" aria-label="提交 B 的结果"><button type="button" aria-pressed="true">B 失败</button><button type="button" aria-pressed="false">B 通过</button><button type="button" aria-pressed="false">B 无法运行</button></div>
+<div aria-live="polite" aria-atomic="true"><div class="result"><strong>首次回归在 B</strong><small>first_bad = B</small></div><p>B 首次引入故障，C 修复，D 再次引入。检查 A 到 B 的变更。</p></div></div>
+<p>命令沿第一父链检查仍在目标版本出现的回归。默认最多比较 64 个版本，先二分，再核对更早的提交。证据不足时保留区间。找到首个回归后会列出提交标题、变更文件、前 200 个文本变更块的行号和查看补丁的命令。变更范围供定位使用，仍需阅读代码判断根因。</p>
+<h3>V3.2　把反例缩到能看懂的大小</h3>
+<pre>pigo behavior shrink v1.0 HEAD --contract cases.json --out small.json
+pigo behavior bisect v1.0 HEAD --contract cases.json --shrink --out first.json</pre>
+<div class="flow"><div><b>原始参数</b>−14，abc折扣，true</div><span aria-hidden="true">→</span><div><b>两端反复执行</b>旧版通过，新版失败</div><span aria-hidden="true">→</span><div><b>已复测的输入</b>−3，折，false</div></div>
+<p>这个例子来自本地回归测试。输入 0 时函数抛异常，没有完成断言，因此 0 被排除。整数向零收缩，字符串按字符删除片段，布尔值尝试 false。默认 48 次对比内保留能复现的较小输入，最后单独确认。观察值契约只能缩减到一条失败规则。结果不保证全局最小。</p>
+<aside><strong>执行边界</strong><p>只对已审查的历史使用单次授权。回放可能多次执行真实项目代码。临时工作树无法撤销外部写入。确认回归时退出 1，未知在严格模式下也退出 1。输出文件只允许新建。</p></aside>
+<h3>V3.3　让行为约定有明确的退役过程</h3>
+<pre>pigo behavior contract list cases.json
+pigo behavior contract evolve cases.json draft.json --reason "新增边界场景" --out r2.json
+pigo behavior contract diff cases.json r2.json
+pigo behavior contract deprecate r2.json "$RULE" --reason "迁移中" --out r3.json
+pigo behavior contract retire r3.json "$RULE" --reason "迁移完成" --out r4.json</pre>
+<p>用 <code>list</code> 返回的 ID 替换 <code>$RULE</code>。也可以在回放、溯源或缩减时加 <code>--rule</code>，只追查这一条。修改预期不改变规则 ID。每次编辑生成新修订，记录原因，不自动删除旧规则。</p>
+<table><thead><tr><th>状态</th><th>执行方式</th><th>兼容性</th></tr></thead><tbody><tr><td>生效</td><td>参与验收</td><td>新增兼容，改变原预期会破坏兼容性。</td></tr><tr><td>弃用</td><td>继续执行</td><td>兼容。可指定替代规则。</td></tr><tr><td>退役</td><td>保留历史，停止执行</td><td>须先弃用。兼容性检查退出 1。全部退役时，运行验收仍为未知。</td></tr></tbody></table>
+<p><code>contract diff</code> 只比较两份本地契约，不运行代码。<code>behavior diff</code> 在两个提交上实际验证约定。建议把契约、审阅记录和相应的代码变更一起纳入版本管理。</p>
+</section>
+<section id="delivery">
+<b class="num">02　/　自动验收</b>
+<h2>把“运行结束”和“验收通过”分开</h2>
+<p>用 <code>--review</code> 或 <code>[review].enabled</code> 开启自动验收，默认关闭。关闭时仍可手动验收。启用后，普通代码任务和 <code>/goal</code> 在准备交付时使用同一套验收逻辑。纯问答和只读规划不自动执行测试。</p>
+<div class="flow"><div><b>任务开始</b>保存基线与验收清单</div><span aria-hidden="true">→</span><div><b>准备交付</b>核对权限，收集证据</div><span aria-hidden="true">→</span><div><b>报告结果</b>逐项解释结论</div></div>
+<ol>
+<li><strong>固定验收范围。</strong>从原始要求和已批准的计划提取可检查项，保留无法自动验证的要求。把清单与任务基线绑定，包含用户已有改动。恢复同一目标时沿用原契约。配置改变后需要审查并另开任务。</li>
+<li><strong>独立检查。</strong>在自然收尾或收到 <code>goal_complete</code> 时，由交付流程统一调度检查。模型声明单独记录。相同快照和计划只调度一次，不能依赖可能被跳过的续跑回调。</li>
+<li><strong>按授权修复。</strong>仅在任务已经允许改代码、存在明确失败且预算充足时，将失败证据交回 Agent。最多两轮修复。每次变更后重新核对证据。没有新改动、只缺证据或预算耗尽时停止。</li>
+<li><strong>结束与取消。</strong>取消后停止在途检查，不再启动新命令。出错、取消或预算耗尽时只汇总已有证据。每次运行只发一次 <code>agent_end</code>，验收报告另列停止原因。</li>
+</ol>
+<table><thead><tr><th>交付结论</th><th>判定规则</th></tr></thead><tbody>
+<tr><td>未验收<br><code>unassessed</code></td><td>本次没有发起验收，或没有适用的任务。明确标出原因。</td></tr>
+<tr><td>失败<br><code>violated</code></td><td>至少一条必需条件有当前有效的反例。即使另有未知项，也保留失败结论。</td></tr>
+<tr><td>未知<br><code>unknown</code></td><td>已发起验收且没有明确反例，但有要求无法验证、测试未命中、证据过期、执行受阻或缺少对照。不能将零项检查判为通过。</td></tr>
+<tr><td>通过<br><code>satisfied</code></td><td>至少有一项必需条件，且每一项都具备匹配当前候选、计划和环境的有效运行证据，无冲突。模型总结不能充当通过证据。</td></tr>
+</tbody></table>
+<h3>复用现有模块</h3>
+<p>由 <code>internal/cli/prompts</code> 登记命令并报告同名冲突。TUI 和 REPL 共享参数解析与验收函数。<code>workspace</code> 提供基线和独立工作树，<code>verification</code> 运行检查并收集证据，<code>review</code> 负责裁决，<code>runtime</code> 记录结束原因。保留原有 SDK 事件与退出码。</p>
+<aside><strong>权限随实际动作检查</strong><p>验证器启动进程前必须检查项目可信度、命令权限和隔离条件。只运行内置检查或用户授权的项目命令。工作树只能隔离文件，无法限制进程访问凭据或网络。未受信任的代码缺少可用沙箱时不执行，记录为未知。只读模式下仅允许查看已有报告。</p></aside>
+</section>
+<section id="first"><b class="num">03　/　第一版实施与验收</b><h2>先验证最容易漏掉的结束路径</h2>
+<p>基线版本 v0.5.44 将模型声明、循环结束和独立检查放在不同位置。一个临时 Go 测试给 <code>agentLoop</code> 安装计数回调，输入固定模型消息，记录到下列结果。两组都从 active 开始。</p>
+<table><thead><tr><th>输入</th><th>目标状态</th><th>后续回调</th><th>agent_end</th></tr></thead><tbody><tr><td>自然收尾</td><td>active</td><td>1 次</td><td>1 次</td></tr><tr><td>仅 goal_complete</td><td>complete</td><td>0 次</td><td>1 次</td></tr></tbody></table>
+<p class="note">这次实验只验证控制流。测试没有接入完整 CLI 或真实 DeliveryGate，无法用来估计线上误报率。仓库默认关闭 review。一个目标的完成声明可以合法结束运行，仍需单独回答是否有证据。</p>
+<h3>第一版回归检查清单</h3>
+<table><thead><tr><th>交付顺序</th><th>可重复的验收场景</th><th>退出条件</th></tr></thead><tbody>
+<tr><td>1　手动验收与历史报告</td><td>在 REPL 和 TUI 对同一任务执行 <code>/verify</code>。先让一个必需测试失败，再修复并重跑，最后改动文件后查看 <code>--last</code>。</td><td>两端依次给出失败、通过、历史过期。查看历史不启动进程。未知参数、空历史和缺少任务都有明确提示。</td></tr>
+<tr><td>2　交付前自动验收</td><td>分别覆盖自然结束、仅调用 <code>goal_complete</code>、混合工具批次、取消、出错和耗尽预算。关闭自动验收再重复一遍。</td><td>有权限且应验收的候选恰好检查一次。关闭开关时无自动检查，手动入口仍可用。取消后无新动作，旧 SDK 事件顺序保持不变。</td></tr>
+<tr><td>3　深度检查与前后对照</td><td>用 <code>ui/ask</code> 固定样例对照基线和引入超时的候选。再模拟竞态检测不可用、缺少基线、无权限和测试零命中。</td><td>定位到无头调用这一项回归。缺失条件逐项标记未知，不误报通过。保留用户原有的未提交改动，清理临时工作树。</td></tr>
+<tr><td>4　跨语言验收</td><td>同时改动前端与后端，让前端失败，再让测试脚本只输出一句成功。检查没有改动的第三个模块。</td><td>后端仍有独立结果。前端从失败变为未知，第三个模块不启动。临时工作树的依赖改动不会写回原文件。</td></tr>
+</tbody></table>
+<p><strong>试用与回退。</strong>出现重复结束、越权执行或过期证据被采信时停止扩大试用。关闭自动验收可退回手动模式。若手动路径也受影响，撤回命令注册和对应调用，保留原会话与用户文件。</p>
+<p>后续评测建议抽取 30 个历史变更做配对盲测。固定模型、基线、时间与费用预算，对照原流程。如果误报没有下降、独立通过率下降或每成功任务成本增加超过 20%，先复核样本和成本，再决定是否扩展默认验收范围。</p>
+<p><strong>度量约束。</strong>沿用 <code>internal/eval</code> 的成功率、误报完成率、每成功任务成本、过期证据泄漏数。现有误报率的分母是全部任务，另报误报数 / 声称完成数，以及未知率，防止靠一律弃答提高分数。分母为零记“无数据”。任何越权动作或过期证据被判有效都阻止扩大试用。30 个样本与成本线均为建议，首轮只做探索。</p>
+</section>
+<section id="future"><b class="num">04　/　2077 年的一次维护</b><h2>用户能审阅两种未来的区别</h2>
+<p>维护者提出一个请求，“让插件在断线后继续提问。老脚本要能照常退出，用户取消过的问题不要再弹，也别代替用户回答。”</p>
+<p>Pigo 先展示一段能区分两个实现的最短操作。插件提问，用户取消，连接断开，插件重发同一个问题。方案 A 重新弹窗，方案 B 返回已取消。两者在正常交互下完全一样。维护者选择 B 后，这段操作成为以后每个实现都要面对的回归样例。</p>
+<aside><strong>真正需要人决定的地方</strong><p>插件复用了问题编号，却换掉了问题内容。维护者希望它报协议冲突，还是发起一轮新交互？系统把两种后果演给人看，在选择前保留“未规定”。任何旧回答都不得自动移植到新问题。</p></aside>
+<p>此后即使终端换成语音界面，取消的动作可以改变，取消带来的后果仍可验收。只有在身份、请求边界和可观察结果都能对应时，跨界面比较才有意义。</p>
+<div class="grid"><div class="card"><h3>信息论 · 先寻找分歧</h3><p>两个候选在现有测试上同样通过时，优先生成能让它们产生不同后果的输入。搜索有预算上限。没有找到反例时，给出搜索范围。</p></div><div class="card"><h3>控制论 · 由外部读数闭环</h3><p>让模型提出改变，让独立观察器读取用户可见结果。测试缺席、观察器出错和行为违约要分别记录，各自触发不同的下一步。</p></div><div class="card"><h3>遗传学 · 让实现可替换</h3><p>在隔离环境故意植入“忽略取消”“默认同意”等变体。还能通过的变体暴露验收盲区。保留下来的是能区分好坏实现的样例。</p></div><div class="card"><h3>制度设计 · 给承诺设退役程序</h3><p>旧行为可能来自缺陷。观察到的事实先作为线索。维护者明确选择保留、允许变化或废弃，并记录受影响的调用者和迁移期限。</p></div></div></section>
+<section id="experiment"><b class="num">05　/　远期行为差异预览</b><h2>哪一次重试会改变用户的决定？</h2><p>以仓库已有的插件 <code>ui/ask</code> 为起点。下方是拟议协议的离线模拟，使用固定场景，没有运行插件。假定候选 A 每次收到请求都从头处理，候选 B 在同一授权范围内保留请求终态，并校验内容。</p>
+<div class="lab"><small>01　选择情境</small><div class="btns" id="cases"></div><small>02　选择候选策略</small><div class="btns" id="policies"></div><div id="out" aria-live="polite"></div></div>
+<table id="matrix"><thead><tr><th>情境</th><th>A · 逐次处理</th><th>B · 保留终态</th></tr></thead><tbody></tbody></table>
+<p class="note">已知边界来自 v0.5.44 的交互与无头处理。跨连接识别、取消记录和冲突处理均属新提案。连接内的 JSON-RPC ID 不足以识别一次跨连接操作，需双方协商稳定的操作 ID。</p>
+<h3>这条需求还会产生三种新能力</h3><ol><li><strong>行为差异审阅。</strong>显示谁会看到新行为、能触发它的最短已知操作、哪项变化获准。代码评审可以从一个可播放的反例进入具体改动。</li><li><strong>追溯设计原因。</strong>选中“已取消”这个结果，反查谁决定保留它、哪次变更首次违反它、最后一次在哪个环境验证。摘要丢失后仍能查询。</li><li><strong>预演删除。</strong>在副本里删除兼容分支，回放已登记调用场景。列出会受损的客户端和从未覆盖的客户端。由维护者据此决定能否退役。</li></ol></section>
+<section id="kernel"><b class="num">06　/　长期目标架构</b><h2>把用户依赖的行为纳入版本控制</h2><p>一项持久约定最少记录五件事。谁在什么条件下，做了什么，允许看到哪些结果，绝不能发生什么，以及谁有权改变约定。每次发布附带三份差异，分别描述代码、可观察行为、尚无证据覆盖的范围。三者可以独立变化。</p>
+<div class="flow"><div><b>约定 v3</b>场景 · 禁止项 · 授权人</div><span>→</span><div><b>相同刺激，隔离执行</b>基线 / 候选 / 反例</div><span>→</span><div><b>行为差异</b>允许 · 违约 · 未知</div></div>
+<pre>示意条目　ask.cancel.v1
+范围　　　同一主体、插件实例、会话与操作 ID，在有效期内
+刺激　　　提问 Q → 取消 → 断线 → 重放同一 Q
+观察　　　插件收到 cancelled，重复弹窗次数为 0
+禁止　　　替用户回答、复用其他主体的记录
+未知　　　记录到期后的旧请求、新旧版本混连
+依据　　　维护者决议 + 独立测试夹具 + 观察器版本</pre>
+<p>复杂协议用状态机表达，例如“取消”为终态，禁止回到“等待回答”。并发操作用因果先后关系描述，避免强行规定线程调度顺序。文本生成只约束必要属性。偏好和主观体验交给人评审，允许其保持未决。</p>
+<table><thead><tr><th>职责与归属</th><th>唯一维护的状态</th><th>对现有 Pigo 的改造</th></tr></thead><tbody>
+<tr><td>行为约定<br><code>internal/contract</code><br>拟新增</td><td>仓库中经评审的版本、适用范围、例外与废弃记录。模型只产生草案。</td><td>把可执行部分编译为现有 <code>ValidationPlan</code>，附带观察规则。冻结后，候选不能修改自己的裁判。</td></tr>
+<tr><td>执行与预算<br><code>runtime</code></td><td>每个运行的事件序号、停止原因、授权范围、预算余额。只重建进度。</td><td>两层循环负责生成候选。模型、技能、插件和 swarm 都可替换，也可只调用确定性工具。</td></tr>
+<tr><td>工作区<br><code>workspace</code></td><td>基线、候选快照、补丁与生命周期。</td><td>复用 Manager。基线含用户已有改动。对照实验从同一基线派生，外部动作使用模拟器。</td></tr>
+<tr><td>观察与证据<br><code>verification</code></td><td>不可覆盖的原始观察、运行环境和测试清单。新观察追加记录。</td><td>扩展 Verifier，对同一输入比较可观察输出。证据按候选、计划、环境、观察器版本核对，缺项即降为未知。</td></tr>
+<tr><td>验收裁决<br><code>review</code></td><td>从约定与证据计算出的唯一交付结论，缓存可丢弃。</td><td>把 DeliveryGate 的检查逻辑与“是否再问模型”拆开。各前端和 SDK 读取同一结果，避免各自猜测。</td></tr>
+<tr><td>记忆与界面<br><code>memory / dream</code></td><td>可重建的检索索引、用户偏好和未经核实的推测。</td><td>按需取回决议及反例。摘要不能直接升级成项目约定，删除来源后同步移除派生索引。</td></tr>
+</tbody></table>
+<h3>让运行结果和交付结果分别可查</h3>
+<pre>拟议的 Go 接口轮廓，省略包限定符
+Compile(rev Revision, scope Scope) (ValidationPlan, error)
+Compare(rule Rule, before, after Trace) Delta
+Decide(plan ValidationPlan, binding Binding, items []Evidence) Verdict
+
+RunEnd    = settled | terminated | cancelled | error | budget
+Verdict   = satisfied | violated | unknown | unassessed</pre>
+<p>模型的完成声明单独记录。未启用验收或无适用约定时显示 unassessed。任何适用的硬约束有有效反例就判 violated。全部必需项都有当前有效证据且无冲突才判 satisfied。其余为 unknown。旧实现的输出仅是对照，不能单独决定正确答案。</p>
+<p>运行结束统一记账一次，终态回调只读取已有证据。主动验收在有授权、剩余预算且未取消时单独调度。取消立即停止发起新工作。进程崩溃且没有结束记录时，恢复为中断待核对。保留既有 <code>agent_end</code> 顺序，新增结果通过显式选择的版本化报告返回。</p>
+<h3>三条不能靠提示词维持的边界</h3><ul>
+<li><strong>副作用。</strong>先登记操作 ID 与授权，再执行并核对回执。崩溃时若外部服务不支持幂等或查询，标记“结果未知”，禁止自动重放。回滚补丁无法撤销已发生的外部操作。</li>
+<li><strong>隔离。</strong>工作树只分开文件。运行不受信任的代码需要操作系统隔离、受控网络和最小凭据。缺少隔离能力就跳过该实验并显示原因。验证成功本身不授权合并、发布或外发。</li>
+<li><strong>隐私。</strong>默认保留脱敏的最小输入与结果类别。取消记录有范围和期限，敏感答案不进回放库。有效期外的旧请求无法可靠辨认时要求新操作，不声称永久去重。</li></ul></section>
+<section id="evolution"><b class="num">07　/　五十年研究路线</b><h2>每一步都要经得起一次替换</h2><p>年份是设计视距。能否进入下一阶段，取决于前一阶段的证据。</p>
+<div class="stages">
+<div class="card"><h3>2027—2028 · 替换模型</h3><p>先做本地行为差异和独立验收。用两个模型与一段固定脚本提交相同的候选。相同输入证据必须得到相同裁决。用本地文件、Git 和现有 Go 包即可开始。</p></div>
+<div class="card"><h3>2029—2032 · 替换界面</h3><p>让同一场景在 REPL、TUI、脚本、SDK 上运行。比较取消、错误类别和动作次数，明确哪些差异合理。允许调用方把最小失败样例随插件一同发布。</p></div>
+<div class="card"><h3>2033—2042 · 替换实现</h3><p>举行独立重建演习。新团队只能阅读协议、行为约定与公开样例，从零实现一个插件宿主。另一组维护者保留隐藏场景。比较违约、未知与新发现的歧义。</p></div>
+<div class="card"><h3>2043—2077 · 替换维护组织</h3><p>让多个项目各自保存可带走的兼容约定，离线交换经授权的合成样例。一次演习中撤掉原模型、中央服务与原作者，验证继任者能解释、重建、修改和废弃哪些承诺。</p></div></div>
+<aside><strong>长期衡量方式</strong><p>每年冻结一组外部维护者提供的隐藏场景。报告独立实现通过数 / 全部适用场景数，同时单列未知数、严重违约和维护工时。公开已废弃条目的理由，防止删掉困难场景来美化数字。有限样例无法证明开放世界里的完全等价。</p></aside></section>
+<section id="sources"><b class="num">08　/　设计依据</b><h2>哪些已有，哪些值得新增</h2>
+<p>基于 <code>aed0675</code>。仓库的 <code>docs/design-semantic-sandbox-review.md</code> 已提出冻结基线、候选、独立验证与版本绑定证据，并注明精简后移除了手动投机入口。本提案新增跨版本的行为决议、最小分歧、独立重建与退役机制。常规任务保持单候选，优先拿基线作对照。</p>
+<table><thead><tr><th>代码位置</th><th>可核查的事实</th></tr></thead><tbody>
+<tr><td>原有结束路径</td><td>基线版本中，<code>internal/agenttool/goal_tool.go</code> 的 Execute 会 MarkComplete 并要求终止。<code>internal/runtime/loop.go</code> 的 allTerminate 分支在 GetFollowUpMessages 之前返回。</td></tr>
+<tr><td>验收路径</td><td>第一版由 <code>internal/review/projects.go</code> 识别项目，<code>internal/verification/suite.go</code> 读取测试证据，<code>internal/review/verify.go</code> 汇总结果。<code>internal/cli/config/features.go</code> 定义开关默认值。</td></tr>
+<tr><td>复用基础</td><td><code>internal/verification/types.go</code> 含 Criterion、ValidationPlan、Evidence 和 TestLedger。<code>internal/workspace/manager.go</code> 提供候选创建、冻结与销毁。<code>docs/sandboxing.md</code> 解释权限边界。</td></tr>
+<tr><td>行为与评测</td><td><code>internal/plugin/ask.go</code>、<code>internal/plugin/ask_test.go</code> 和 <code>internal/cli/tui/ask_dialog_test.go</code> 记录问答及取消语义。<code>internal/eval/harness.go</code> 定义评测口径。</td></tr></tbody></table>
+<h3>路线取舍</h3><p>三案按同一组问题评估。以下 1—5 分是设计判断，非实测性能。这组评分只用于比较长期路线。第一版沿用现有模块，先验证手动与自动验收是否可靠。</p>
+<table><thead><tr><th>路线</th><th>现有增量</th><th>长期价值</th><th>状态归属</th><th>异常控制</th><th>可验证性</th></tr></thead><tbody><tr><td>A 任务日志</td><td>4</td><td>3</td><td>4</td><td>5</td><td>5</td></tr><tr><td>B 行为版本库</td><td>5</td><td>5</td><td>5</td><td>4</td><td>5</td></tr><tr><td>C 实验调度</td><td>4</td><td>5</td><td>3</td><td>3</td><td>4</td></tr></tbody></table>
+<p>以 B 为主，因为它能在更换实现后继续回答“用户依赖什么”。采纳 A 的中断恢复和操作对账，舍弃全量重放。采纳 C 的分歧搜索，舍弃默认并行竞赛。先用固定样例做比较，只有当新实验可能改变决策且预算允许时，才追加候选。</p>
+<p>基线检查通过 7 项现有定向测试，另用 Go overlay 进行了 1 项双路径实验。以上检查只覆盖所述路径，未来协议与指标尚待验证。</p></section>
+<footer>PIGO　/　2077　　架构与产品研究提案　·　独立离线文档　·　不连接模型、仓库或外部服务</footer></main>
+<script>
+const historyDemo = document.querySelector('#history-demo');
+const historyStates = [
+ ['bad','失败','首次回归在 B','first_bad = B',historyDemo.querySelector('[aria-live] p').textContent],
+ ['good','通过','首次回归在 D','first_bad = D','A、B、C 都通过了。检查 C 到 D 的变更。'],
+ ['unknown','未知','尚不能确定首次回归','A .. D','B 的证据缺失。虽然 C 通过、D 失败，仍无法排除 B 早已出现过同一故障。']
+];
+const historyButtons = historyDemo.querySelectorAll('button');
+historyButtons.forEach((button,i) => button.addEventListener('click', () => {
+ const [state,label,title,code,detail] = historyStates[i];
+ historyButtons.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+ const commit = historyDemo.querySelector('.commits span:nth-child(2)');
+ commit.dataset.state = state;
+ commit.lastChild.textContent = label;
+ historyDemo.querySelector('strong').textContent = title;
+ historyDemo.querySelector('.result small').textContent = code;
+ historyDemo.querySelector('[aria-live] p').textContent = detail;
+}));
+const behaviorDemo = document.querySelector('#behavior-demo');
+const behaviorStates = [
+ ['unknown · changed', 1, behaviorDemo.querySelector('[aria-live] p').textContent],
+ ['violated · contract_violation', 1, '契约规定调用一次。候选实际调用了两次，即使测试返回成功也会阻止通过。'],
+ ['satisfied · accepted', 0, '假设维护者已确认重试具有幂等保护，并明确批准两次调用。候选符合新契约。']
+];
+const behaviorButtons = behaviorDemo.querySelectorAll('button');
+behaviorButtons.forEach((button, i) => button.addEventListener('click', () => {
+ const [verdict, code, detail] = behaviorStates[i];
+ behaviorButtons.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+ behaviorDemo.querySelector('strong').textContent = verdict;
+ behaviorDemo.querySelector('.result small').textContent = '严格模式退出 ' + code;
+ behaviorDemo.querySelector('[aria-live] p').textContent = detail;
+}));
+const probeDemo = document.querySelector('#probe-demo');
+const probeStates = [
+ ['violated', 'pass → fail', probeDemo.querySelector('p').textContent],
+ ['satisfied', 'pass → pass', '两个版本都满足这个断言。该场景通过，原有契约的覆盖率保持不变。'],
+ ['unknown', 'pass → unknown', '函数抛出异常，未完成比较。报告保留执行证据，等待人工检查。'],
+ ['unknown', 'fail → fail', '两个版本都不满足模型预期。可能存在旧缺陷，也可能是预期有误，不能据此自动修复。']
+];
+const probeButtons = probeDemo.querySelectorAll('button');
+probeButtons.forEach((button, i) => button.addEventListener('click', () => {
+ const [verdict, delta, detail] = probeStates[i];
+ probeButtons.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+ probeDemo.querySelector('strong').textContent = verdict;
+ probeDemo.querySelector('.result small').textContent = delta;
+ probeDemo.querySelector('p').textContent = detail;
+}));
+const replayStates = [
+ ['2/3','2/3','unknown','已复现并修复　重复取消只恢复一次。'],
+ ['1/3','1/3','unknown','未知　旧代码也通过，未复现重复归还库存的问题。'],
+ ['2/3','1/3','violated','失败　新版本仍会重复归还库存。'],
+ ['1/3','1/3','unknown','未知　缺少对照，无法判断旧版行为。']
+];
+const demo = document.querySelector('#replay-demo');
+const choices = demo.querySelectorAll('button');
+choices.forEach((choice, i) => choice.addEventListener('click', () => {
+ const [covered, passed, verdict, detail] = replayStates[i];
+ choices.forEach((b, j) => b.setAttribute('aria-pressed', String(i === j)));
+ demo.querySelector('strong').textContent = '覆盖 ' + covered + '　·　通过 ' + passed;
+ demo.querySelector('.result small').textContent = '总裁决　' + verdict;
+ demo.querySelector('li').textContent = detail;
+}));
+// 四份固定报告彼此独立，切换视图不会执行命令或更改历史。
+const reports = [
+  ['验收失败', '候选 B　·　1 项通过，1 项失败',
+    ['通过　用户取消后，插件收到 cancelled。', '失败　无头脚本等待输入，超过约定的 2 秒上限。'],
+    '复现条件为未安装交互处理器时调用 ui/ask。检查插件是否能收到明确错误。'],
+  ['验收失败', '候选 B　·　1 项通过，1 项失败，1 项未知',
+    ['通过　取消提问后，插件只收到一次取消结果。', '失败　无头脚本未在 2 秒内返回错误。', '未知　当前工具链不支持竞态检测。'],
+    '保留常规验收发现的失败，单列深度检查缺少的证据。'],
+  ['发现 1 项回归', '基线 A → 候选 B　·　同一组输入',
+    ['保持一致　按下 Esc，两版均返回 cancelled。', '发生变化　无头调用从立即返回不可交互错误变为等待超时。'],
+    '只比较这两个已执行场景，未覆盖断线重连。'],
+  ['历史报告已过期', '上次验收 A　·　当前候选 B',
+    ['上次通过　取消操作和无头调用均符合要求。', '证据失效　验收后插件实现发生了变化。'],
+    '本次未执行任何检查。运行 /verify 可重新验收候选 B。']
+];
+const modeButtons = document.querySelectorAll('#modes button');
+modeButtons.forEach((button, index) => {
+  button.addEventListener('click', () => {
+    modeButtons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+    const [title, scope, evidence, note] = reports[index];
+    const report = document.getElementById('report');
+    report.querySelector('strong').textContent = title;
+    report.querySelector('small').textContent = scope;
+    report.querySelector('ul').replaceChildren(...evidence.map(text => {
+      const row = document.createElement('li');
+      row.textContent = text;
+      return row;
+    }));
+    report.querySelector('p').textContent = note;
+  });
+});
+
+const rows=[
+['取消后重连','用户取消 → 连接断开 → 同一操作重发','再次弹窗。违反“取消后不再问”。','返回已取消，新增弹窗 0 次。满足有效期内的约定。','只关心用户是否被再次打扰。不能用插件最终拿到的单个回答代替弹窗次数。'],
+['无头脚本','脚本模式 → 插件提问 → 没有交互入口','返回不可交互错误，脚本可继续处理。','返回相同错误，不保存虚构的用户决定。','这条场景区分不了两个方案，但能淘汰“默认答应”或“一直等待”的实现。'],
+['编号冲突','同一操作 ID → 问题从“选颜色”变为“是否发布”','作为新问题展示，未报告冲突。','拒绝复用旧记录，提示协议冲突。','两种策略都不得沿用旧答案。冲突应直接报错还是要求新请求，由维护者决定。'],
+['记录已过期','旧请求在保留期后重发 → 已无法核实终态','再次弹窗，无法判断是否重复。','若可识别为旧请求，则要求新操作。无法识别时标记未知。','永久识别与有限留存存在冲突。可协商带有效期的操作标识，拒绝到期请求。'],
+['外部回执丢失','插件可能已执行 → 回执前崩溃 → 没有查询接口','直接重试可能重复产生外部动作。','停止自动重放，报告结果未知，等待核对。','本地终态记录不能证明远端是否执行。没有幂等或查询协议时，系统必须承认这个限制。']];
+let scene=0, policy=1;
+const byId=id=>document.getElementById(id);
+function buttons(id,labels,choose){labels.forEach((label,i)=>{const el=document.createElement('button');el.textContent=label;el.onclick=()=>{choose(i);render()};byId(id).append(el)})}
+function render(){for(const [id,index] of [['cases',scene],['policies',policy]]){Array.from(byId(id).children).forEach((el,i)=>el.setAttribute('aria-pressed',String(i===index)))}const r=rows[scene];const out=byId('out');out.replaceChildren();for(const [tag,value] of [['h3',r[1]],['strong',r[policy+2]],['p',r[4]]]){const el=document.createElement(tag);el.textContent=value;out.append(el)}}
+buttons('cases',rows.map(r=>r[0]),i=>scene=i);buttons('policies',['A　逐次处理','B　保留终态与对账'],i=>policy=i);render();for(const r of rows){const tr=byId('matrix').tBodies[0].insertRow();for(const i of [0,2,3])tr.insertCell().textContent=r[i]}
+</script></body></html>

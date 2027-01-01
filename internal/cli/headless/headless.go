@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/agenttool"
 	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/cli/ui"
 	"github.com/smallnest/pigo/internal/plugin"
@@ -30,6 +31,7 @@ import (
 // run.SetupEnv — so their distinct exit codes stay at the call site; Run owns
 // the rest of the run lifecycle.
 type RunParams struct {
+	Approve         bool
 	Mode            runtime.HeadlessMode
 	Env             run.Env
 	Prompt          string
@@ -158,16 +160,18 @@ func Run(ctx context.Context, p RunParams, out, errOut io.Writer) int {
 	}
 
 	runCfg := run.NewConfig(p.Model, env.ProviderName, thinking, env.Provider, creds, run.ToolRegistry(env.Tools), run.RemindersForEnv(env.Tools, env.Memory), env.Schedule)
-	if env.DeliveryGate != nil {
-		prevFollowUp := runCfg.GetFollowUpMessages
-		runCfg.GetFollowUpMessages = func(ctx context.Context, agentCtx *agentcore.AgentContext) []agentcore.AgentMessage {
-			if prevFollowUp != nil {
-				if msgs := prevFollowUp(ctx, agentCtx); len(msgs) > 0 {
-					return msgs
-				}
-			}
-			return env.DeliveryGate.FollowUpMessages(ctx, agentCtx)
+	if gate := env.DeliveryGate; gate != nil {
+		tool, _ := runCfg.Batch.ToolExecutorConfig.Registry.Get("bash")
+		_, allowed := tool.(*agenttool.BashTool)
+		gate.BeginTask(ctx, hs.header.ID, p.Prompt, allowed && (p.Approve || run.Trusted(env.Cwd)))
+		if hint := gate.ContractReminder(); hint != "" {
+			runCfg.Reminders = runCfg.Reminders.Clone()
+			runCfg.Reminders.Register(runtime.NewOneShotReminder("acceptance", hint))
 		}
+		runCfg.BeforeDelivery = func(ctx context.Context, _ *agentcore.AgentContext, _ bool) []agentcore.AgentMessage {
+			return gate.Deliver(ctx, true)
+		}
+		runCfg.OnRunEnd = gate.EndRun
 	}
 	runCfg.SessionID = hs.header.ID
 	runCfg.Subagents = tracker

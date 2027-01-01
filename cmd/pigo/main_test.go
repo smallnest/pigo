@@ -787,7 +787,7 @@ func TestPrintSubcommandHelp(t *testing.T) {
 		t.Errorf("printSubcommandHelp missing Subcommands header:\n%s", out)
 	}
 	for _, want := range []string{
-		"init", "doctor", "provider", "session",
+		"init", "doctor", "verify", "behavior", "provider", "session",
 		"install", "list", "uninstall", "update",
 	} {
 		found := false
@@ -815,6 +815,8 @@ func TestCommandHelpListsSubcommands(t *testing.T) {
 		"Subcommands:",
 		"  init        ",
 		"  doctor      ",
+		"  verify      ",
+		"  behavior    ",
 		"  provider    ",
 		"  session     ",
 		"  install     ",

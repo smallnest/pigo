@@ -261,3 +261,13 @@ func FormatPlanStatus(snap PlanSnapshot) string {
 	b.WriteString("\ncommands:  /plan <task> | on | off | status | proceed [notes] | goal [--tokens N] [notes]")
 	return b.String()
 }
+
+// VerificationTask includes the original task and the reviewed draft only
+// when executing an approved plan. Never carry its checks into unrelated turns.
+func (s *PlanState) VerificationTask(prompt string) string {
+	if !strings.HasPrefix(prompt, FormatPlanProceedPrompt("")) && !strings.HasPrefix(prompt, FormatPlanGoalObjective(PlanSnapshot{}, "")) {
+		return prompt
+	}
+	snap := s.Snapshot()
+	return strings.TrimSpace(snap.Task + "\n" + prompt + "\n" + snap.LastPlan)
+}

@@ -210,10 +210,13 @@ no_skills = false
 # [workspace]
 # mode = "direct"
 
-# [review] enables the automatic, silent delivery verification gate for Go
-# edits (runs go build, go test -json -count=1, and AST test-weakening checks
-# before a turn finishes; bounces failures back to the agent automatically).
+# [review] checks affected projects before delivery. Supports Go, Python,
+# JS/TS, Maven, Gradle, Cargo and make test. Run only in trusted repositories.
+# Confirmed failures can trigger up to two repair attempts.
 # level: "minimal" | "standard" | "thorough"
 # [review]
 # enabled = false
 # level = "standard"
+# Optional, for enabled + thorough only. Sends task and source excerpts to
+# the named [connections.reviewer] and runs temporary tests in trusted repos.
+# agent_connection = "reviewer"

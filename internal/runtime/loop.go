@@ -61,6 +61,12 @@ type StopDecision struct {
 // config (embedded LoopConfig), the batch tool-execution config, and the four
 // loop-level hooks. Every hook is optional (nil = default behavior).
 type RunConfig struct {
+	// BeforeDelivery may request remediation on natural or tool-requested
+	// completion. Cancellation, errors and forced stops never start new work.
+	BeforeDelivery func(context.Context, *agentcore.AgentContext, bool) []agentcore.AgentMessage
+	// OnRunEnd is bookkeeping only and runs once before terminal events.
+	OnRunEnd func(reason string)
+
 	LoopConfig
 	// Batch holds the tool registry and the prepare/before/after hooks used to
 	// execute each assistant message's tool calls.
@@ -183,7 +189,14 @@ func runLoop(ctx context.Context, agentCtx *agentcore.AgentContext, cfg RunConfi
 	// prior emit error), records the run result, and closes the stream exactly
 	// once. Telemetry is emitted first so a consumer sees the run's structured
 	// metrics immediately before the terminal event.
+	reason := "error"
 	finish := func() {
+		if cfg.OnRunEnd != nil {
+			if ctx.Err() != nil {
+				reason = "cancelled"
+			}
+			cfg.OnRunEnd(reason)
+		}
 		_ = emit(tel.summary())
 		msgs := newMessages()
 		_ = emit(agentcore.AgentEndEvent{Messages: msgs})
@@ -196,6 +209,19 @@ func runLoop(ctx context.Context, agentCtx *agentcore.AgentContext, cfg RunConfi
 		return
 	}
 
+	deliver := func(terminated bool) bool {
+		if cfg.BeforeDelivery != nil && ctx.Err() == nil {
+			if msgs := cfg.BeforeDelivery(ctx, agentCtx, terminated); len(msgs) > 0 && ctx.Err() == nil {
+				agentCtx.Messages = append(agentCtx.Messages, msgs...)
+				return false
+			}
+		}
+		reason = "settled"
+		if terminated {
+			reason = "terminated"
+		}
+		return true
+	}
 	for { // outer loop: pending / follow-up messages
 		for { // inner loop: turns until no tool calls
 			if err := emit(agentcore.TurnStartEvent{}); err != nil {
@@ -224,11 +250,15 @@ func runLoop(ctx context.Context, agentCtx *agentcore.AgentContext, cfg RunConfi
 					return
 				}
 				if afterTurn(ctx, agentCtx, &cfg, true, emit, tel) {
+					reason = "stopped"
 					finish()
 					return
 				}
 				continue
 			case agentcore.StopReasonError, agentcore.StopReasonAborted:
+				if assistant.StopReason == agentcore.StopReasonAborted {
+					reason = "cancelled"
+				}
 				// Terminal failure: emit the turn end and stop.
 				_ = emit(agentcore.TurnEndEvent{Message: assistant})
 				finish()
@@ -243,6 +273,7 @@ func runLoop(ctx context.Context, agentCtx *agentcore.AgentContext, cfg RunConfi
 					return
 				}
 				if afterTurn(ctx, agentCtx, &cfg, false, emit, tel) {
+					reason = "stopped"
 					finish()
 					return
 				}
@@ -267,11 +298,14 @@ func runLoop(ctx context.Context, agentCtx *agentcore.AgentContext, cfg RunConfi
 				return
 			}
 			if allTerminate {
-				// Every tool asked to terminate the run.
+				if !deliver(true) {
+					continue
+				}
 				finish()
 				return
 			}
 			if afterTurn(ctx, agentCtx, &cfg, true, emit, tel) {
+				reason = "stopped"
 				finish()
 				return
 			}
@@ -300,7 +334,9 @@ func runLoop(ctx context.Context, agentCtx *agentcore.AgentContext, cfg RunConfi
 				continue // outer loop: keep the run alive
 			}
 		}
-		break
+		if deliver(false) {
+			break
+		}
 	}
 
 	finish()

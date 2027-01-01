@@ -85,6 +85,17 @@ func (p *PatchSet) IsEmpty() bool {
 // touched in either the baseline overlay or the candidate worktree relative to
 // BaseCommit.
 func DiffAgainstBaseline(ctx context.Context, baseline *Baseline, candidateDir, candidateID string) (*PatchSet, error) {
+	return diffFrom(ctx, baseline, candidateDir, candidateID, "")
+}
+
+// DiffFromCommit includes paths already committed between the base and HEAD
+// as well as staged, unstaged and untracked worktree changes. Use both sides
+// of renames so selection can run checks for both affected directories.
+func DiffFromCommit(ctx context.Context, base, current *Baseline) (*PatchSet, error) {
+	return diffFrom(ctx, base, current.RepoRoot, current.ID, current.BaseCommit)
+}
+
+func diffFrom(ctx context.Context, baseline *Baseline, candidateDir, candidateID, head string) (*PatchSet, error) {
 	if baseline == nil {
 		return nil, errors.New("workspace: nil baseline")
 	}
@@ -93,6 +104,17 @@ func DiffAgainstBaseline(ctx context.Context, baseline *Baseline, candidateDir, 
 		touched[rel] = true
 	}
 
+	if head != "" && baseline.BaseCommit != head {
+		names, err := gitOutputBytes(ctx, candidateDir, "diff", "--name-only", "--no-renames", "-z", baseline.BaseCommit, head, "--")
+		if err != nil {
+			return nil, err
+		}
+		for part := range bytes.SplitSeq(names, []byte{0}) {
+			if len(part) > 0 && !isExcludedRel(string(part), nil) {
+				touched[string(part)] = true
+			}
+		}
+	}
 	rawStatus, err := gitOutputBytes(ctx, candidateDir, "status", "--porcelain=v1", "-z", "-uall")
 	if err != nil {
 		return nil, fmt.Errorf("workspace: candidate git status: %w", err)
@@ -258,7 +280,7 @@ func stateFromBaseline(ctx context.Context, b *Baseline, rel string) (FileState,
 		return f, true, nil
 	}
 	// Fall back to the git object in BaseCommit for clean tracked paths.
-	lsOut, err := gitOutput(ctx, b.RepoRoot, "ls-tree", b.BaseCommit, "--", rel)
+	lsOut, err := gitOutput(ctx, b.RepoRoot, "--literal-pathspecs", "ls-tree", b.BaseCommit, "--", rel)
 	if err != nil {
 		return FileState{}, false, err
 	}

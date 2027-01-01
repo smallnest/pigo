@@ -465,6 +465,197 @@ pigo(gpt-5)> !git status --short
 - 执行期间按 `Ctrl-C`（REPL）会通过进程组结束整条命令。命令运行时（TUI）暂停接受新的输入，避免输出交错。
 - 只输入一个 `!` 会打印用法提示。
 
+### 独立验收与 CI（`pigo verify`）
+
+在已有提交的可信 Git 项目中运行，默认无需模型、API Key 或会话。`-C` 指定项目目录。默认运行项目配置中的全部常规检查，未配置时根据项目清单和测试文件自动识别。`--base` 只筛选与指定提交相比发生变化的路径，包含本地已暂存、未暂存和未跟踪的修改。默认只执行当前版本的测试。需要复现修复前的失败时使用 `--regression` 或下文的 `fix:` 绑定。要比较同一任务前后的实际结果，请在会话里使用 `/verify --diff`。
+
+```bash
+pigo verify
+pigo verify --deep --timeout 5m
+pigo verify --base origin/main --strict --json
+```
+
+在启动目录创建 `.pigo/verify.toml` 即可接入其他语言或业务测试。下面的例子验证项目是否提供许可证文件，可直接在有 `sh` 的项目中试用。
+
+```toml
+version = 1
+
+[[checks]]
+name = "许可证"
+command = ["sh", "-c", "if test -s LICENSE; then echo 'ok 1 - license'; else echo 'not ok 1 - license'; fi"]
+report = "tap"
+paths = ["LICENSE", "src/**"]
+timeout_seconds = 10
+```
+
+- `command` 使用参数数组，默认不经过 shell。`dir` 默认为 `.`，只能指向项目内的目录。`deep = true` 表示只在深度模式运行。总时限默认 2 分钟，`timeout_seconds` 可以收紧单项时限。
+- `paths` 相对启动目录，`*` 匹配单层，`**` 可跨零层或多层。省略时匹配所有改动。`--base`、`/verify` 和自动验收选择所有命中项，未匹配的源码仍使用内置检查。修改配置会选中全部适用项。无 `--base` 的全量模式以配置为准，请把需要的常规测试也列入配置。
+- `report` 可选 `tap`（扁平 TAP）、`junit`（标准输出中的 XML，或 Maven、Gradle 标准目录新生成的 JUnit XML）、`json`（标准输出形如 `{"tests":[{"name":"license","status":"passed"}]}`）。JSON 用例名须唯一，状态为 `passed`、`failed`、`skipped`。诊断日志写到标准错误。测试失败或非零退出会影响结论，空报告、跳过和无法解析的成功输出无法证明通过。
+- 首次使用和配置变化后，先检查配置及其调用的脚本。在已信任的项目运行 `pigo verify --trust-config` 保存这份配置的授权并验收，`/verify` 和自动验收也会读取授权。授权只绑定目录和 TOML 内容，不包含被调用的脚本或依赖。`--approve` 仅在本次调用中信任项目和配置。请勿对不可信的外部 PR 直接使用它。工作树不提供主机或网络沙箱。
+
+在隔离且代码可信的 CI 环境中，可用 `pigo verify --approve --strict --json`。`--json` 输出版本 1 的单个对象，含 `verdict`、`passed`、`base_commit`、`candidate`、`checks` 和可选的 `gaps`。每项证据包含命令、相对目录、状态和可用的测试明细。避免在命令参数或用例名称中放入秘密。退出码 `0` 表示没有阻断项，`1` 表示验收失败，`2` 表示参数、授权、配置或整体运行错误。**非严格模式下 `unknown` 也可能返回 0，CI 建议始终启用 `--strict`。**
+
+### 交互式验收（`/verify`）
+
+在受信任且已有提交的 Git 仓库或项目子目录启动 Pigo，保留内置 `bash` 工具。让 Agent 完成一次代码修改后，在 TUI 或 REPL 里输入以下命令。手动验收只返回报告，不会自动修复。只有显式指定 `--agent` 才会请求验收模型。
+
+| 命令 | 检查范围 |
+|---|---|
+| `/verify` | 按最近一次代码任务的改动文件就近查找项目，分别运行检查。一个模块失败后继续检查其他模块。 |
+| `/verify --deep` | 按项目增加竞态检测、类型检查或更全面的测试，详见下表。 |
+| `/verify --deep --agent reviewer` | 通过用户配置里的 `reviewer` 连接寻找遗漏场景，运行临时测试。 |
+| `/verify --diff` | 比较任务开始时的工作区和当前候选，包括当时已有的未提交修改。按测试名称显示结果变化。 |
+| `/verify --last` | 只读查看当前会话最近的报告，文件或检查环境变化时标记 `STALE`。计划模式仅允许此用法。 |
+
+识别范围限于启动目录及其子目录。例如同时改动 `web/src/page.ts` 和 `api/value.py`，报告会分别列出 `node@web` 和 `python@api` 的命令与结果。未改动的模块和下游依赖不会自动全量回归。
+
+| 项目 | 常规检查 | 深度检查 |
+|---|---|---|
+| Go | 受影响包的构建、测试及测试弱化分析 | 追加 `go test -race` |
+| Python | 识别 pytest 配置或依赖声明，否则用 unittest 发现测试 | 编译检查、开发模式及警告转错误 |
+| JavaScript / TypeScript | 用 npm、pnpm、Yarn 或 Bun 执行 test 脚本，缺省尝试 Node 内置测试 | 追加项目已有的 typecheck、lint、build 脚本 |
+| Java / Kotlin | Maven 或 Gradle 的 test，读取 JUnit XML | Maven verify 或 Gradle check |
+| Rust | `cargo test --offline` | 增加所有目标和特性 |
+| 其他常见源码 | 找不到专用项目清单时尝试已有的 `make test`，建议输出 TAP | 同常规检查 |
+
+请先准备本机工具链和依赖。Node 验收复制已安装的 `node_modules`，Python 优先使用项目的 `.venv/bin/python`。Maven、Gradle 和 Cargo 使用离线参数，包装脚本和项目代码仍可能访问网络。验收只识别部分测试输出，包括 unittest、pytest、TAP、Node 内置测试、Cargo 和标准目录中的 JUnit XML。Jest 和 Vitest 的全数通过摘要可用于普通验收，缺少具名结果时 `--diff` 会提示无法逐项对比。命令返回 0 但无法识别测试结果时报告 `unknown`。历史报告无法感知所有外部依赖变化，环境更新后请重跑。更多示例见[验收与架构说明](docs/pigo-2077.html)。
+
+#### 验收契约和反例验证（V2.2）
+
+在任务或已批准的计划中写明验收条件。会话开始执行时，Pigo 把条件、项目配置摘要和工作区基线绑定。自动修复和同进程内恢复同一 `/goal` 时沿用这份契约。修改 `.pigo/verify.toml` 后需要审查配置并开启新任务，避免新配置悄悄替换旧要求。
+
+```text
+修复取消订单后重复归还库存的问题
+- [ ] 重复取消只恢复一次 => fix:TestCancelTwice
+- [ ] 正常下单仍扣减库存 => TestPlaceOrder
+- [ ] 人工核对取消后的提示文案
+```
+
+`=>` 右侧是测试名称。`fix:` 要求同一用例在基线上失败、在当前候选上通过。普通绑定只要求当前候选通过。也可在 `[[checks]]` 下写 `requirements = ["取整只发生一次 => fix:round_once"]`，只在该检查选中时生效。用例名称重复时可指定报告里的完整路径。
+
+```bash
+# 对指定测试验证修复，其他检查照常执行
+pigo verify --base origin/main --strict --json \
+  --require '重复取消只恢复一次 => fix:TestCancelTwice' \
+  --require '正常下单仍扣减库存 => TestPlaceOrder'
+
+# 自动寻找至少一条先失败、后通过的具名用例
+pigo verify --regression --base HEAD --strict
+```
+
+`--require` 可以重复。`--regression` 将命令行指定的测试都作为修复项，没有指定用例时自动寻找反例。独立命令的基线默认是 HEAD，`--base` 可指定其他提交。会话内则保留任务开始时已有的未提交改动。两侧分别在临时工作树运行，新增或仅在末尾追加的常规 Go、Python、JS/TS、Java/Kotlin 测试文件及 Rust 集成测试会按相同内容放入基线副本。覆盖已有测试、改动测试入口、编译失败或只有汇总数字时，无法据此确认修复。基线代码和测试脚本也必须可信。
+
+解析采用本地规则，支持 Markdown 待办、验收标准列表、常见的“确保”“必须”约束和 `TestXxx`、`test_xxx` 等测试名。以“修复”或 `fix` 开头的任务会自动要求反例。若没有明确绑定，`inferred` 只说明发现了一个从失败变为通过的用例，不能证明它与业务需求必然相关。关键条件请显式绑定，未绑定的人工项保留为 `unknown`。规则无法穷尽自然语言中的隐含要求。
+
+JSON 报告新增 `contract_id`、`requirements`、`coverage`、`baseline_checks`、`replayed_tests`。覆盖数为通过项加失败项，未知项不计入覆盖。没有识别到要求时省略覆盖数据。`satisfied` 仅表示列出的要求和执行的检查通过。
+
+在固定测试场景中使用 `t.Logf("PIGO_OBSERVE code=%s calls=%d", code, calls)` 记录稳定的观察值。`--diff` 会按顺序展示这些值的变化。两边测试都通过但观察值不同，需要人工确认，报告为 `unknown`。请勿记录敏感信息。
+
+自动验收默认关闭。使用 `--review` 或在配置中的 `[review]` 下设置 `enabled = true`，普通任务和 `/goal` 在交付前会运行验收。明确失败时最多发起两轮修复，候选没有改变时不会重复请求。临时 Git 工作树隔离文件改动，不能限制进程的网络或主机访问。只对可信代码执行测试，参见[沙箱说明](docs/sandboxing.md)。基线和最近报告保存在当前进程内，恢复历史对话不会从磁盘恢复验收证据。
+
+#### 独立验收 Agent（V2.3）
+
+假设已在用户的 `config.toml` 配置 `[connections.reviewer]`，可将 `reviewer` 换成其他已配置的连接名。会话中输入 `/verify --deep --agent reviewer`。CI 可执行以下命令，用指定提交做对照。省略 `--base` 时，独立验收对比 HEAD 和工作区的改动。
+
+```bash
+pigo verify --deep --agent reviewer --base origin/main --strict --json
+```
+
+需要在交付前自动启用时，在用户配置中设置以下三项。单独运行 `--deep` 仍不调用模型。项目的 `.pigo/verify.toml` 不能启用验收模型。
+
+```toml
+[review]
+enabled = true
+level = "thorough"
+agent_connection = "reviewer"
+```
+
+- 验收连接会收到任务、验收要求、已执行的测试名和最多 6 个变更源文件的前后片段。仅做常见凭据过滤，可能残留敏感内容。仅在允许发送这些数据时启用。请求不带工具、原对话和测试日志，限时 25 秒，请求最多 1024 个输出 token。自动重试复用初次提案，`/goal` 计入提供方返回的输出用量。
+- 模型最多提出 3 个场景，只能选函数编号，提供布尔值、整数或短字符串形式的输入和预期。Pigo 生成固定模板，在独立工作树分别运行。支持 Go 简单单返回函数、Python 顶层函数、Node 可直接加载的 JS/TS 具名导出。Java、Kotlin、Rust 可提风险建议。未覆盖复杂类型、类方法或需要专门构建的模块。测试会执行项目代码，工作树无法阻止函数访问主机或网络。
+- `independent_review` 单列模型、建议、场景、两侧结果与执行证据。临时测试不会代替契约绑定的测试或增加契约覆盖率。候选断言通过只证明该场景通过。基线通过而候选明确不匹配时记为 `violated`，自动模式可请求修复。有意改变旧行为时需核对原始要求。双方都失败、候选抛异常、无可执行场景或模型不可用记为 `unknown`。常规检查的失败始终优先。
+
+### 跨版本行为对比（V3）
+
+用 `pigo behavior diff BASE TARGET` 比较两个本地 Git 引用。两端都固定到具体提交，在临时工作树中运行，不包含当前工作区的未提交源码。比较本次会话的修改仍用 `/verify --diff`。行为对比和契约导出均不请求模型。
+
+```bash
+pigo behavior diff HEAD~1 HEAD
+pigo behavior diff origin/main HEAD --strict --json
+pigo behavior diff v1.0 v2.0 -C api --deep --timeout 5m
+```
+
+- 默认执行基线提交的整套常规检查。优先读取基线的 `.pigo/verify.toml`，否则按基线项目清单与测试文件识别。两端使用相同命令。只在已审查两个版本的可信仓库运行。基线配置须已有对应内容的授权，或用 `--approve` 单次批准两个版本及基线配置。工作树无法隔离网络、主机或外部副作用。依赖与工具链来自本机，Node 会复制本地安装的依赖。
+- `--json` 返回版本 1 报告，包含两个提交、计划标识、两侧检查证据、逐项 `deltas` 和证据缺口 `gaps`。检查耗时 `timings` 是单次命令的墙钟时间，含构建和缓存影响，仅供参考。输出、错误类别、写入次数等业务结果需要测试显式记录。
+- 新回归 `regression` 和违反显式契约 `contract_violation` 退出 1。修复 `fixed`、保持通过 `unchanged` 和契约允许的变化 `accepted` 可通过。两版都失败、用例新增或缺失、观察值发生未批准的变化、检测到测试定义或执行脚本改变、缺少可比证据等记为 `unknown`。默认允许未知，CI 使用 `--strict` 使未知也退出 1。参数、权限、引用或执行错误退出 2。
+
+#### 保存并回放行为契约
+
+普通 `pigo verify --json` 可以导出已通过用例的具名观察值。Go 使用 `t.Log("PIGO_OBSERVE calls=1")`，任意语言都可以通过 `report = "json"` 的检查输出有序字符串数组。示例输出如下。
+
+```json
+{"tests":[{"name":"refund","status":"passed","observations":["code=ok","calls=1"]}]}
+```
+
+```bash
+pigo verify --json > report.json
+pigo behavior capture report.json > cases.json
+# 审查场景、输入和预期后，再将 cases.json 纳入版本管理
+pigo behavior diff origin/main HEAD --contract cases.json --strict
+```
+
+`capture -` 从标准输入读取。普通报告生成 `observations` 契约，按检查 ID、用例全名和顺序匹配观察值。若报告含 V2.3 的 `independent_review`，生成 `cases` 契约，只保留至少一侧实际匹配的函数场景。也可直接编写以下 JSON。
+
+```json
+{"version":1,"cases":[{"path":"price.py","function":"discount","args":[0],"expected":0}]}
+```
+
+每份文件仅使用一种契约。函数场景最多 32 个，沿用 V2.3 的类型与工具链限制。观察规则最多 1024 条，运行对应的整项检查，只比较所选用例。`--contract` 路径相对 `-C` 的启动目录，读取本地审阅过的文件，不能和 `--deep` 同用。旧报告只提供草案，每次对比都会重新执行。契约可能包含输入和输出中的敏感内容，保存前请检查。完整示例见 [Pigo 2077](docs/pigo-2077.html#behavior)。
+
+#### 找到第一次回归（V3.1）
+
+```bash
+pigo behavior bisect v1.0 HEAD --contract cases.json --strict
+pigo behavior bisect v1.0 HEAD --max-steps 80 --timeout 10m --json
+```
+
+`bisect` 沿目标提交的第一父链定位回归。基线必须是这条链上更早的提交。合并引入的回归会定位到合并提交。只追查基线满足且目标仍违反的场景，其他测试的偶发失败不改变搜索方向。可省略契约，改用基线的具名测试。三个命令 `diff`、`bisect`、`shrink` 都可用 `--contract FILE --rule ID` 选中一条有效规则。
+
+先二分收窄范围，再复查更早的提交，以识别修复后再次出现的故障。最坏情况下需要线性次数的比较。`--max-steps` 默认 64 次，含目标版本。只有更早的版本都已排除，才输出 `first_bad`、提交标题、变更文件、前 200 个文本变更块的行号和查看补丁的命令。`hunks` 中的 `-旧起点,行数 +新起点,行数` 标记该提交的变更范围，根因仍需对照代码判断。若中间存在未知结果或预算用尽，报告 `last_verified_good` 到 `first_known_bad` 的可疑区间，裁决为 `unknown`。不会修改分支、索引或 Git 的 bisect 状态。
+
+#### 自动缩减反例（V3.2）
+
+```bash
+pigo behavior shrink v1.0 HEAD --contract cases.json --out small.json
+pigo behavior bisect v1.0 HEAD --contract cases.json --shrink --out first.json --json
+```
+
+单独执行 `shrink` 时比较指定的两个版本。联用 `bisect --shrink` 时比较首个回归提交及其第一父提交。默认选取文件顺序中第一条确认回归的规则。函数参数保持类型、数量和预期值，尝试让整数趋近零、删除 Unicode 字符片段、将布尔值改为 false。具名观察规则仅提取失败用例，保留原始观察序列。每轮重跑两端，最后独立复测。只有基线仍通过、候选仍明确违反预期时，才输出可复用的单条契约。异常和缺失结果不会当作反例。
+
+`--max-runs` 默认 48 次对照，至少 2 次，包含首次检测和最终确认。结果为已验证的局部缩减，耗尽预算时标记 `budget_exhausted`，不保证全局最小。`--out` 相对 `-C`，只创建新文件。找到回归时即使成功写出反例也退出 1。未复现或证据不足时不会写出反例。以上命令共享 `--timeout` 总时限（默认 2 分钟），`--strict` 把未知也计为 1。仅对信任整个历史区间及其测试的项目使用 `--approve`。测试可能反复调用项目函数，涉及外部写入时请在隔离环境中使用模拟服务。
+
+#### 契约演进、兼容性与退役（V3.3）
+
+```bash
+pigo behavior contract list cases.json --json
+pigo behavior contract evolve cases.json draft.json --reason '增加零折扣场景' --out r2.json
+pigo behavior contract diff cases.json r2.json
+pigo behavior contract list r2.json
+# RULE 和 SUCCESSOR 使用 list 输出中的规则 ID
+pigo behavior contract deprecate r2.json "$RULE" --replacement "$SUCCESSOR" --reason '旧客户端迁移中' --out r3.json
+pigo behavior contract retire r3.json "$RULE" --reason '迁移完成' --out r4.json
+pigo behavior contract diff r3.json r4.json --json
+```
+
+契约管理命令只读写本地 JSON，不运行项目代码。编辑命令默认把新文档写到标准输出，指定 `--out` 时拒绝覆盖已有文件。`version` 是文件格式版本，旧文件的 `revision` 默认为 1。规则 ID 由目标和输入或检查 ID 与用例名确定，改变预期后 ID 保持不变。`evolve` 合入同类型、无历史的草案，保留未提及的规则，记录原因和旧预期。历史保存在文档里，建议在 Git 中审阅并保存每次变更。
+
+| 状态 | 运行时行为 | 兼容性 |
+|---|---|---|
+| `active` | 默认执行 | 新增规则兼容，修改预期破坏兼容性 |
+| `deprecated` | 仍然执行，可注明替代规则 | 弃用兼容 |
+| `retired` | 保留记录，跳过执行。全部退役时为未知 | 须先弃用。退役属于破坏性变化 |
+
+`contract diff OLD NEW` 判断新版是否保留旧约定。兼容退出 0，改写已有历史、删除规则、修改预期或退役退出 1，参数或文件错误退出 2。它不会检查实现是否符合契约，实际回放仍用 `behavior diff`。参见 [V3 交互示例](docs/pigo-2077.html#regression)。
+
 ### 会话模型
 
 会话保存在 `~/.pigo/sessions/<session-id>.jsonl`。文件头（`SessionHeader`）记录会话名称、工作目录、模型、Provider、命名连接、base URL、协议、推理强度、系统提示词以及当前活动分支（active leaf）。续跑时按以下优先级恢复运行配置：**显式 CLI 参数 > 恢复会话中保存的配置 > `config.toml` > 默认值**。API Key 等密钥不会写入会话文件。
@@ -495,7 +686,7 @@ Opt-in 模式：GitHub webhook 收到 PR `ready_for_review` 事件后，自动�
 - webhook secret 通过**环境变量名间接引用**（`--github-webhook-secret-env`），高熵值（`openssl rand -hex 32`），与 GitHub webhook 配置中的 secret 一致；
 - 事件验签（HMAC-SHA256）、按 delivery id 去重防重放；只处理 `pull_request` 的 `ready_for_review` action，其余事件 202 忽略。
 
-REPL 中的内置斜杠命令包括 `/model`、`/models`、`/think`、`/plan`、`/goal`、`/steer`、`/help`、`/compact`、`/fork`、`/clone`、`/tree`、`/rewind`、`/export`、`/import`、`/copy`、`/session`、`/resume`、`/rename`、`/branch`、`/clear`、`/recap`、`/status`、`/exit` 等。其中 `/think [off|minimal|low|medium|high|xhigh|max]` 可在运行时查看或切换推理强度（reasoning effort），空参展示当前级别，切换后自下一轮生效。`/plan [<task>|on|off|status|proceed|goal]` 对标 Antigravity 的只读规划模式：隐藏并拦截 `write`/`edit`/`bash`/`task`/`swarm` 等修改类工具，先调研并产出可评审的实现计划（TUI 中也可用 `Shift+Tab` 切换），评审通过后执行 `/plan proceed` 直接落地或 `/plan goal` 转交自主目标模式。`/goal [--tokens N] <objective> | pause | resume | cancel | clear` 持续自主推进直到每个交付项经证据验证并调用 `goal_complete`（或被阻塞/取消/触发安全阀）。`/steer <instructions>` 用于在不打断或重启当前任务的前提下补充引导或修正约束（在 TUI 中运行期间也会排入队列并在下一轮边界自动注入，支持 `/steer clear` 清空待生效队列）。`/rewind [n]` 是编辑回滚（对标 Claude Code 的 Esc-Esc）：空参列出各轮产生的还原点，`/rewind n` 会把 write/edit 工具改动的文件恢复到该轮之前的内容，并同时把对话回退到那一轮之前（暂不含 bash 改动的文件）。`/resume`、`/rename`、`/branch`、`/clear` 的语义见[会话模型](#会话模型)。`/recap` 会调用当前模型生成一条不超过 400 字符的单行会话概况，且不会修改对话历史或写入会话文件；TUI 默认在每轮结束、至少完成 1 轮后，再经过 `[recap] idle_seconds`（默认 60 秒）自动生成并显示。`/status` 一次性展示运行时模型配置、上下文占用与压缩、项目环境（信任 / 技能 / 插件）、凭据连通性，以及遥测数据（累计与最近一次 run 的轮次、工具耗时、上下文利用率）。
+REPL 中的内置斜杠命令包括 `/model`、`/models`、`/think`、`/plan`、`/goal`、`/verify`、`/steer`、`/help`、`/compact`、`/fork`、`/clone`、`/tree`、`/rewind`、`/export`、`/import`、`/copy`、`/session`、`/resume`、`/rename`、`/branch`、`/clear`、`/recap`、`/status`、`/exit` 等。其中 `/think [off|minimal|low|medium|high|xhigh|max]` 可在运行时查看或切换推理强度（reasoning effort），空参展示当前级别，切换后自下一轮生效。`/plan [<task>|on|off|status|proceed|goal]` 对标 Antigravity 的只读规划模式：隐藏并拦截 `write`/`edit`/`bash`/`task`/`swarm` 等修改类工具，先调研并产出可评审的实现计划（TUI 中也可用 `Shift+Tab` 切换），评审通过后执行 `/plan proceed` 直接落地或 `/plan goal` 转交自主目标模式。`/goal [--tokens N] <objective> | pause | resume | cancel | clear` 持续自主推进直到每个交付项经证据验证并调用 `goal_complete`（或被阻塞/取消/触发安全阀）。`/steer <instructions>` 用于在不打断或重启当前任务的前提下补充引导或修正约束（在 TUI 中运行期间也会排入队列并在下一轮边界自动注入，支持 `/steer clear` 清空待生效队列）。`/rewind [n]` 是编辑回滚（对标 Claude Code 的 Esc-Esc）：空参列出各轮产生的还原点，`/rewind n` 会把 write/edit 工具改动的文件恢复到该轮之前的内容，并同时把对话回退到那一轮之前（暂不含 bash 改动的文件）。`/resume`、`/rename`、`/branch`、`/clear` 的语义见[会话模型](#会话模型)。`/recap` 会调用当前模型生成一条不超过 400 字符的单行会话概况，且不会修改对话历史或写入会话文件；TUI 默认在每轮结束、至少完成 1 轮后，再经过 `[recap] idle_seconds`（默认 60 秒）自动生成并显示。`/status` 一次性展示运行时模型配置、上下文占用与压缩、项目环境（信任 / 技能 / 插件）、凭据连通性，以及遥测数据（累计与最近一次 run 的轮次、工具耗时、上下文利用率）。
 
 在交互终端输入时，pigo 会用灰色文字提示最近匹配的输入或斜杠命令；
 输入 `/model ` 时还会从最近使用的模型和内置模型目录中匹配。按 `Tab`

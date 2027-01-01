@@ -3,6 +3,8 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/agenttool"
 	"github.com/smallnest/pigo/internal/provider"
+	"github.com/smallnest/pigo/internal/review"
 )
 
 func newPlanGoalTestModel(t *testing.T, prov provider.Provider, tools ...agentcore.AgentTool) (Model, *runSession) {
@@ -364,5 +367,82 @@ loop:
 	}
 	if !found {
 		t.Fatal("queued steering guidance did not reach second turn of goal run")
+	}
+}
+
+func TestTUIVerifyLast(t *testing.T) {
+	m, s := newPlanGoalTestModel(t, nil)
+	s.plan.Enter("read only")
+	for _, tc := range []struct{ cmd, want string }{{"/verify --last", "No verification report"}, {"/verify --deep", "Read-only"}, {"/verify --deep --diff", "usage: /verify"}} {
+		next, cmd := m.runSlash(tc.cmd)
+		m = next.(Model)
+		if !m.running || cmd == nil {
+			t.Fatal("expected background verification")
+		}
+		for _, run := range cmd().(tea.BatchMsg) {
+			if result, ok := run().(verifyDoneMsg); ok {
+				m = apply(t, m, result)
+				break
+			}
+		}
+		if m.running || m.verifyCancel != nil || !hasSystemBlockContaining(m.transcript, tc.want) {
+			t.Fatalf("%s: %v", tc.cmd, blockTexts(m.transcript))
+		}
+	}
+	if len(s.agentCtx.Messages) != 0 {
+		t.Fatal("verification entered model context")
+	}
+}
+
+// The provider changes the fixture between BeginTask and a terminating
+// goal_complete call. The third request must be a remediation, not a normal
+// goal continuation, and must still use the original task baseline.
+type repairProvider struct{ goalRecordingProvider }
+
+func (p *repairProvider) StreamCompletion(ctx context.Context, req provider.CompletionRequest) (*provider.AssistantMessageEventStream, error) {
+	value := "0"
+	if p.calls == 2 {
+		value = "2"
+	}
+	if err := os.WriteFile("value.go", []byte("package verify\nconst Value="+value+"\n"), 0644); err != nil {
+		return nil, err
+	}
+	return p.goalRecordingProvider.StreamCompletion(ctx, req)
+}
+func TestGoalCompleteRunsDeliveryGate(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for name, src := range map[string]string{"go.mod": "module example.org/verify\n\ngo 1.24\n", "value.go": "package verify\nconst Value=1\n", "value_test.go": "package verify\nimport \"testing\"\nfunc TestValue(t *testing.T){if Value!=2{t.Fatal(Value)}}\n"} {
+		if err := os.WriteFile(name, []byte(src), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git: %s %v", out, err)
+		}
+	}
+	prov := &repairProvider{}
+	_, s := newPlanGoalTestModel(t, prov, &agenttool.BashTool{Dir: dir})
+	s.gate = review.NewDeliveryGate(review.GateConfig{Cwd: dir})
+	s.goal.Start(goalIDForTest(), "fix TestValue", 0)
+	ch, _ := s.startGoalRun("fix TestValue")
+	timeout := time.After(60 * time.Second)
+	for {
+		select {
+		case msg := <-ch:
+			if end, ok := msg.(runEndMsg); ok {
+				if end.err != nil || prov.calls != 3 || s.goal.Snapshot().Status != agenttool.GoalComplete {
+					t.Fatalf("end=%v calls=%d goal=%+v", end.err, prov.calls, s.goal.Snapshot())
+				}
+				if outcome := s.gate.LastOutcome(); outcome == nil || !outcome.Passed || outcome.Retries != 1 {
+					t.Fatalf("outcome=%+v", outcome)
+				}
+				return
+			}
+		case <-timeout:
+			s.interrupt()
+			t.Fatal("goal did not settle")
+		}
 	}
 }

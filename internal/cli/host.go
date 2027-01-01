@@ -17,6 +17,7 @@ import (
 	"github.com/smallnest/pigo/internal/plugin"
 	"github.com/smallnest/pigo/internal/programstatus"
 	"github.com/smallnest/pigo/internal/provider"
+	"github.com/smallnest/pigo/internal/review"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
 	"github.com/smallnest/pigo/internal/trust"
@@ -37,6 +38,8 @@ var ErrLineInterrupted = errors.New("line input interrupted")
 // The setters cover the fields a command may advance mid-session: the active
 // session leaf, the persisted-message count, and the last /btw side thread.
 type Host interface {
+	Plan() *runtime.PlanState
+	Verification() *review.DeliveryGate
 	// Session collaborators.
 	Store() *session.Store
 	Header() session.SessionHeader

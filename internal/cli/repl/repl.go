@@ -127,7 +127,7 @@ type replDeps struct {
 	// dreamCfg holds the resolved [dream] configuration for /dream status and /memory.
 	dreamCfg dream.Config
 
-	// gate automatically verifies changed Go packages before a run settles.
+	// gate automatically verifies affected projects before a run settles.
 	gate *review.DeliveryGate
 
 	// lastBtw holds the most recent /btw side thread from this process (US-004,
@@ -231,6 +231,9 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 	// deps.in, and is ignored once deps.in is populated.
 	if deps.in == nil {
 		deps.in = bufio.NewReaderSize(in, replScanBufInit)
+	}
+	if deps.gate == nil {
+		deps.gate = review.NewDeliveryGate(review.GateConfig{Cwd: deps.cwd, ManualOnly: true})
 	}
 	if deps.goal == nil {
 		deps.goal = agenttool.NewGoalState()
@@ -559,6 +562,14 @@ func runREPL(in io.Reader, out io.Writer, deps replDeps) error {
 			status.RunStatus(out, &deps)
 			continue
 		}
+		if cli.IsVerify(line) {
+			ctx, cancel := context.WithCancel(context.Background())
+			setCancel(cancel)
+			fmt.Fprintln(out, cli.Verify(ctx, &deps, line))
+			cancel()
+			setCancel(nil)
+			continue
+		}
 		if line == "/memory" || strings.HasPrefix(line, "/memory ") {
 			// /memory prints the persistent-memory + infinite-context report.
 			// Like /status it needs live state (the memory store, memory root,
@@ -798,19 +809,10 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 			cfg.Batch.ToolExecutorConfig.BeforeToolCall,
 		)
 	} else if deps.gate != nil {
-		deps.gate.BeginRun(ctx)
+		cli.WireDelivery(ctx, &deps, &cfg, prompt, "")
 		deps.gate.SetOnNotice(func(msg string) {
 			fmt.Fprintf(out, "\n%s\n", ui.Colorize(ui.Enabled(), ui.Dim, msg))
 		})
-		prevFollowUp := cfg.GetFollowUpMessages
-		cfg.GetFollowUpMessages = func(ctx context.Context, agentCtx *agentcore.AgentContext) []agentcore.AgentMessage {
-			if prevFollowUp != nil {
-				if msgs := prevFollowUp(ctx, agentCtx); len(msgs) > 0 {
-					return msgs
-				}
-			}
-			return deps.gate.FollowUpMessages(ctx, agentCtx)
-		}
 	}
 	stream := runtime.StartRun(ctx, deps.agentCtx, cfg)
 
@@ -942,7 +944,7 @@ func streamRun(ctx context.Context, out io.Writer, deps replDeps, prompt string)
 		if deps.plan != nil && deps.plan.Active() {
 			fmt.Fprintln(out, ui.Colorize(ui.Enabled(), ui.Dim, "plan mode (read-only) — refine, /plan proceed to execute, /plan goal for autonomous execution, or /plan off to exit"))
 		}
-		if deps.gate != nil {
+		if deps.gate != nil && (deps.plan == nil || !deps.plan.Active()) {
 			if gateSummary := deps.gate.LastSummary(); gateSummary != "" {
 				fmt.Fprintln(out, ui.Colorize(ui.Enabled(), ui.Dim, gateSummary))
 			}

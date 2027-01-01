@@ -199,3 +199,13 @@ func TestGoalStateMarkCancelled(t *testing.T) {
 		t.Fatalf("after Clear status = %q, want %q", snap.Status, GoalIdle)
 	}
 }
+
+func TestGoalReviewBudget(t *testing.T) {
+	st := NewGoalState()
+	st.Start("goal-id", "objective", 1000)
+	st.RecordIteration(400, true)
+	st.RecordReviewTokens(45)
+	if snap := st.Snapshot(); snap.TokensUsed != 445 || snap.Iterations != 1 || snap.NoProgress != 0 {
+		t.Fatal(snap)
+	}
+}

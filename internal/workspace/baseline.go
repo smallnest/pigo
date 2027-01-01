@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -91,6 +92,76 @@ func isExcludedRel(rel string, extraDirs []string) bool {
 		return true
 	}
 	return false
+}
+
+// CommitBaseline resolves a revision once and deliberately omits the current
+// working tree overlay. A ref cannot be interpreted as a git option.
+func CommitBaseline(ctx context.Context, cwd, ref string) (*Baseline, error) {
+	root, err := gitOutput(ctx, cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, err
+	}
+	root = strings.TrimSpace(root)
+	commit, err := gitOutput(ctx, root, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+	if err != nil {
+		return nil, fmt.Errorf("resolve verification base %q: %w", ref, err)
+	}
+	b := &Baseline{RepoRoot: root, BaseCommit: strings.TrimSpace(commit), CreatedAt: time.Now().UTC()}
+	b.ID = computeBaselineID(b)
+	return b, nil
+}
+
+// FirstParentRange returns the integration history including both endpoints.
+// A side branch can be an ancestor but not part of this first-parent chain.
+func FirstParentRange(ctx context.Context, base, target *Baseline) ([]string, error) {
+	history, err := gitOutput(ctx, base.RepoRoot, "rev-list", "--first-parent", "--reverse", base.BaseCommit+".."+target.BaseCommit, "--")
+	if err != nil {
+		return nil, err
+	}
+	commits := strings.Fields(history)
+	if len(commits) > 0 {
+		parent, err := gitOutput(ctx, base.RepoRoot, "rev-parse", "--verify", commits[0]+"^1")
+		if err == nil && strings.TrimSpace(parent) == base.BaseCommit {
+			return append([]string{base.BaseCommit}, commits...), nil
+		}
+	}
+	return nil, fmt.Errorf("base must be an earlier commit on the target's first-parent history")
+}
+
+func CommitSubject(ctx context.Context, b *Baseline) (string, error) {
+	subject, err := gitOutput(ctx, b.RepoRoot, "show", "-s", "--format=%s", b.BaseCommit, "--")
+	return strings.TrimSpace(subject), err
+}
+
+// ChangedPaths compares two resolved commits, independently of the index and
+// local edits. Treat a rename as removal and addition so both paths are checked.
+func ChangedPaths(ctx context.Context, base, target *Baseline) ([]string, error) {
+	raw, err := gitOutputBytes(ctx, base.RepoRoot, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base.BaseCommit, target.BaseCommit, "--")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for part := range bytes.SplitSeq(raw, []byte{0}) {
+		if len(part) > 0 {
+			paths = append(paths, string(part))
+		}
+	}
+	return paths, nil
+}
+
+// ProjectFiles lists tracked and non-ignored files relative to the invocation directory.
+func ProjectFiles(ctx context.Context, cwd string) ([]string, error) {
+	raw, err := gitOutputBytes(ctx, cwd, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ".")
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for part := range bytes.SplitSeq(raw, []byte{0}) {
+		if len(part) > 0 && !isExcludedRel(string(part), nil) {
+			names = append(names, string(part))
+		}
+	}
+	return names, nil
 }
 
 // CaptureBaseline snapshots the current git repository state into an immutable
@@ -240,9 +311,40 @@ func computeBaselineID(b *Baseline) string {
 	return "base-" + hex.EncodeToString(h.Sum(nil))[:12]
 }
 
+// WithFiles returns a distinct snapshot without changing the original dirty
+// overlay. Verification uses it to replay a test on the pre-fix code.
+func (b *Baseline) WithFiles(files []FileChange) (*Baseline, error) {
+	if len(files) == 0 {
+		return b, nil
+	}
+	overlay := *b
+	overlay.Files = maps.Clone(b.Files)
+	if overlay.Files == nil {
+		overlay.Files = map[string]FileState{}
+	}
+	for _, ch := range files {
+		rel := filepath.FromSlash(ch.Path)
+		if !filepath.IsLocal(rel) || filepath.Clean(rel) != rel || isExcludedRel(ch.Path, nil) || ch.AfterKind != KindFile || ch.Binary || !ch.AfterMode.IsRegular() {
+			return nil, fmt.Errorf("invalid overlay file %q", ch.Path)
+		}
+		data := bytes.Clone(ch.AfterBytes)
+		sum := sha256.Sum256(data)
+		overlay.Files[ch.Path] = FileState{RelPath: ch.Path, Kind: KindFile, Mode: ch.AfterMode.Perm(), Digest: hex.EncodeToString(sum[:]), Size: int64(len(data)), Content: data}
+	}
+	overlay.ID = computeBaselineID(&overlay)
+	return &overlay, nil
+}
+
 // applyBaselineOverlay materializes the baseline's dirty/untracked overlay onto
 // a freshly checked-out HEAD worktree directory.
 func applyBaselineOverlay(b *Baseline, dstDir string) error {
+	// An overlay can replace a tracked symlink with a regular file. Never
+	// follow the old target when materializing an isolated candidate.
+	root, err := os.OpenRoot(dstDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	keys := make([]string, 0, len(b.Files))
 	for k := range b.Files {
 		keys = append(keys, k)
@@ -250,24 +352,26 @@ func applyBaselineOverlay(b *Baseline, dstDir string) error {
 	sort.Strings(keys)
 	for _, k := range keys {
 		f := b.Files[k]
-		dst := filepath.Join(dstDir, filepath.FromSlash(k))
+		dst := filepath.FromSlash(k)
 		if f.Deleted {
-			if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := root.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("workspace: overlay delete %s: %w", k, err)
 			}
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := root.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return fmt.Errorf("workspace: overlay mkdir %s: %w", k, err)
 		}
+		if err := root.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("workspace: overlay replace %s: %w", k, err)
+		}
 		if f.Kind == KindSymlink {
-			_ = os.Remove(dst)
-			if err := os.Symlink(f.LinkTarget, dst); err != nil {
+			if err := root.Symlink(f.LinkTarget, dst); err != nil {
 				return fmt.Errorf("workspace: overlay symlink %s: %w", k, err)
 			}
 			continue
 		}
-		if err := os.WriteFile(dst, f.Content, f.Mode); err != nil {
+		if err := root.WriteFile(dst, f.Content, f.Mode); err != nil {
 			return fmt.Errorf("workspace: overlay write %s: %w", k, err)
 		}
 	}
