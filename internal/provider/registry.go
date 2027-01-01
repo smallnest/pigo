@@ -214,6 +214,13 @@ var providerRegistry = []ProviderSpec{
 		AuthScheme:     AuthBearer,
 	},
 	{
+		Name:           "infron",
+		EnvVars:        []string{"INFRON_API_KEY"},
+		DefaultBaseURL: "https://llm.onerouter.pro/v1",
+		Protocol:       ProtocolOpenAI,
+		AuthScheme:     AuthBearer,
+	},
+	{
 		Name:           "novita",
 		EnvVars:        []string{"NOVITA_API_KEY"},
 		DefaultBaseURL: "https://api.novita.ai/openai/v1",
