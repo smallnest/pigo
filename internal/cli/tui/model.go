@@ -1074,7 +1074,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var next tea.Model = m
 		if strings.HasPrefix(text, "!") {
 			next, cmd = m.runShellEscape(text)
-		} else if strings.HasPrefix(text, "/") {
+		} else if strings.HasPrefix(text, "/") || cli.ReviewCommand(text) != "" {
 			next, cmd = m.runSlash(text)
 		} else {
 			m.transcript.addUser(text)
@@ -1296,7 +1296,7 @@ func (m Model) submit() (tea.Model, tea.Cmd) {
 	// A "/name ..." line is a slash-command invocation, not a prompt: resolve it
 	// against the shared registry (same as the REPL) rather than sending it to the
 	// agent verbatim.
-	if strings.HasPrefix(prompt, "/") {
+	if strings.HasPrefix(prompt, "/") || cli.ReviewCommand(prompt) != "" {
 		return m.runSlash(prompt)
 	}
 	// A "!cmd" line is a shell escape (mirroring Claude Code / Codex): run it
@@ -1460,12 +1460,12 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 	if strings.TrimSpace(line) == "/swarm board" {
 		return m.runSwarmBoardCommand(line)
 	}
-	if cli.IsVerify(line) {
+	if name := cli.ReviewCommand(line); name != "" {
 		m.transcript.addUser(line)
 		m.input.Clear()
 		m.menu.close()
 		if m.session == nil || m.running || m.shellRunning {
-			m.transcript.addSystem("/verify requires an idle session")
+			m.transcript.addSystem(name + " requires an idle session")
 			m.relayout()
 			return m, nil
 		}
@@ -1477,7 +1477,7 @@ func (m Model) runSlash(line string) (tea.Model, tea.Cmd) {
 		m.relayout()
 		session := m.session
 
-		return m, tea.Batch(func() tea.Msg { return verifyDoneMsg(cli.Verify(ctx, session, line)) }, m.tickSpinner(), m.workingStatus("Verifying project changes"))
+		return m, tea.Batch(func() tea.Msg { return verifyDoneMsg(cli.RunReview(ctx, session, line)) }, m.tickSpinner(), m.workingStatus("Verifying project changes"))
 	}
 	// /memory is intercepted before registry resolution (like /rebuild): it
 	// prints the persistent-memory + infinite-context report, reading the live

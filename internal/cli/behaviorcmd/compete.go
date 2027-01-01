@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -29,7 +28,7 @@ Compare 2–4 implementations using BASE's checks plus optional reviewed cases.
 Worktrees isolate files, not host access or the network. Run untrusted code in a disposable sandbox.
 Exit 0 for a unique winner, 1 for a tie, unknown or no winner, 2 for errors.`
 
-func compete(args []string, out, diag io.Writer) int {
+func (cmd invocation) compete(ctx context.Context, args []string, out, diag io.Writer) int {
 	var o review.CompetitionOptions
 	var contract, output, patchDir string
 	var models, agents []string
@@ -53,7 +52,7 @@ func compete(args []string, out, diag io.Writer) int {
 	f.BoolVar(&o.Selection.NoNewDependencies, "no-new-dependencies", false, "disallow detected new imports")
 	f.StringVar(&memory, "max-memory", "", "reject measured check peak RSS above N, NKB, NMB, NGB or MiB/GiB")
 	f.IntVar(&o.Selection.Samples, "samples", 0, "repeat suite serially 2–100 times (default 3 for runtime metrics)")
-	f.StringVarP(&o.Cwd, "cwd", "C", ".", "project directory")
+	cmd.project(f, &o.Cwd)
 	f.BoolVar(&o.Approve, "approve", false, "trust selected revisions and base checks for this run")
 	f.BoolVar(&o.Deep, "deep", false, "include deep project checks")
 	f.BoolVar(&asJSON, "json", false, "write versioned evidence and decisions")
@@ -67,7 +66,7 @@ func compete(args []string, out, diag io.Writer) int {
 	f.BoolVar(&o.AllowGenerated, "allow-generated", false, "allow sending selected inputs and executing unreviewed generated code")
 	f.StringVar(&output, "out", "", "create a new patch file only for a unique winner")
 	f.StringVar(&patchDir, "patch-dir", "", "create a new directory with all admitted patches for manual review")
-	if err := f.Parse(args); errors.Is(err, pflag.ErrHelp) {
+	if err := cmd.parse(f, args); errors.Is(err, pflag.ErrHelp) {
 		return 0
 	} else if err != nil {
 		fmt.Fprintln(diag, err)
@@ -113,7 +112,7 @@ func compete(args []string, out, diag io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	if !o.Approve && !run.Trusted(o.Cwd) {
+	if !o.Approve && !cmd.trusted(o.Cwd) {
 		return fail(fmt.Errorf("untrusted project: review selected revisions and use --approve for this run"))
 	}
 	resolve := func(path string) string {
@@ -137,8 +136,6 @@ func compete(args []string, out, diag io.Writer) int {
 	for _, name := range agents {
 		o.Agents = append(o.Agents, review.Implementer{Connection: name, Generate: run.DevelopmentAgent(name)})
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
 	r, err := review.Compete(ctx, o)
 	if err != nil {
 		return fail(err)

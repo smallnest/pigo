@@ -6,13 +6,69 @@ import (
 
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/agenttool"
+	"github.com/smallnest/pigo/internal/cli/behaviorcmd"
 	"github.com/smallnest/pigo/internal/cli/run"
+	"github.com/smallnest/pigo/internal/cli/shellexec"
 	"github.com/smallnest/pigo/internal/runtime"
 )
 
-func IsVerify(line string) bool {
-	f := strings.Fields(line)
-	return len(f) > 0 && f[0] == "/verify"
+// ReviewCommands are intercepted by both interactive frontends before prompt expansion.
+var ReviewCommands = []runtime.SlashCommand{
+	{Name: "verify", ArgumentHint: "[--deep [--agent CONNECTION] | --diff | --last | --status]", Description: "verify changes, compare the baseline or inspect settings and evidence. --agent sends source excerpts"},
+	{Name: "auto", ArgumentHint: "plan|run|resume TASK [flags] | history", Description: "plan or verify a repair, compare candidates, resume a checkpoint or view project history"},
+	{Name: "behavior", ArgumentHint: "diff|compete|distinguish|bisect|shrink", Description: "compare Git revisions and test competing implementations"},
+	{Name: "cause", ArgumentHint: "analyze|minimize [BASE [TARGET]]", Description: "identify required changes and export a smaller repair"},
+	{Name: "bench", ArgumentHint: "--count N [--ref REF]", Description: "replay Go history to measure missed regressions"},
+}
+
+func ReviewCommand(line string) string {
+	if !strings.HasPrefix(strings.TrimSpace(line), "/") {
+		return naturalReview(line).command
+	}
+	fields := strings.Fields(line)
+	if len(fields) > 0 {
+		for _, command := range ReviewCommands {
+			if fields[0] == "/"+command.Name {
+				return fields[0]
+			}
+		}
+	}
+	return ""
+}
+
+func RunReview(ctx context.Context, h Host, line string) string {
+	if req := naturalReview(line); req.command != "" {
+		if req.hint != "" {
+			return req.hint
+		}
+		var labels string
+		if req.inferBase {
+			if !canVerify(h) || h.Plan().Active() || h.Cwd() == "" {
+				return "比较分支需要受信任的项目、内置 bash 工具和非只读会话。"
+			}
+			labels = "c1 = " + req.args[2] + "，c2 = " + req.args[3] + "\n"
+			if err := req.resolveBase(ctx, h.Cwd()); err != nil {
+				return err.Error()
+			}
+		}
+		translated := strings.Join(append([]string{req.command}, req.args...), " ")
+		return labels + translated + "\n" + runReviewCommand(ctx, h, translated)
+	}
+	return runReviewCommand(ctx, h, line)
+}
+
+func runReviewCommand(ctx context.Context, h Host, line string) string {
+	name := ReviewCommand(line)
+	if name == "/verify" {
+		return Verify(ctx, h, line)
+	}
+	args, err := runtime.SplitArgs(strings.TrimPrefix(strings.TrimSpace(line), name))
+	if err != nil {
+		return name + ": " + err.Error()
+	}
+	buf := shellexec.NewLimitBuffer(64 << 10)
+	behaviorcmd.Session(ctx, h.Cwd(), name, args, canVerify(h), h.Plan().Active(), buf)
+	return strings.TrimSpace(buf.String())
 }
 
 func canVerify(h Host) bool {

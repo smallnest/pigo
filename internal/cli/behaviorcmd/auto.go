@@ -25,6 +25,12 @@ Only execute trusted code. Worktrees do not isolate the host or network.
 Exit 0 for planned/satisfied, 1 for unresolved checks, 2 for usage/execution errors.`
 
 func RunAuto(args []string, out, diag io.Writer) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return invocation{}.auto(ctx, args, out, diag)
+}
+
+func (cmd invocation) auto(ctx context.Context, args []string, out, diag io.Writer) int {
 	fail := func(e error) int { fmt.Fprintln(diag, e); return 2 }
 	if len(args) == 0 {
 		return fail(errors.New(autoUsage))
@@ -48,7 +54,7 @@ func RunAuto(args []string, out, diag io.Writer) int {
 	var asJSON, clear bool
 	var contract, patch, report string
 	var agents []string
-	f.StringVarP(&o.Cwd, "cwd", "C", ".", "project directory")
+	cmd.project(f, &o.Cwd)
 	f.BoolVar(&asJSON, "json", false, "emit JSON evidence")
 	if args[0] == "history" {
 		f.BoolVar(&clear, "clear", false, "forget scheduling outcomes for this project directory")
@@ -76,12 +82,23 @@ func RunAuto(args []string, out, diag io.Writer) int {
 			f.StringVar(&report, "report", "", "create full JSON report")
 		}
 	}
-	if err := f.Parse(args[1:]); errors.Is(err, pflag.ErrHelp) {
+	if err := cmd.parse(f, args[1:]); errors.Is(err, pflag.ErrHelp) {
 		return 0
 	} else if err != nil {
 		return fail(err)
 	}
-	if f.NArg() != 0 || f.Changed("contract") && contract == "" || f.Changed("report") && report == "" || f.Changed("out") && patch == "" || f.Changed("checkpoint") && o.Checkpoint == "" {
+	if cmd.readOnly && clear {
+		return fail(errors.New("Read-only plan mode: cannot clear project history."))
+	}
+	if cmd.dir != "" && args[0] != "history" && !f.Changed("task") && f.NArg() > 0 {
+		o.Task = strings.Join(f.Args(), " ")
+	} else if f.NArg() != 0 {
+		return fail(errors.New(autoUsage))
+	}
+	if cmd.dir != "" && args[0] != "history" && strings.TrimSpace(o.Task) == "" {
+		return fail(errors.New(cmd.usage))
+	}
+	if f.Changed("contract") && contract == "" || f.Changed("report") && report == "" || f.Changed("out") && patch == "" || f.Changed("checkpoint") && o.Checkpoint == "" {
 		return fail(errors.New(autoUsage))
 	}
 	dir, err := filepath.Abs(o.Cwd)
@@ -109,7 +126,7 @@ func RunAuto(args []string, out, diag io.Writer) int {
 		}
 		return 0
 	}
-	if !o.PlanOnly && !o.Approve && !run.Trusted(o.Cwd) {
+	if !o.PlanOnly && !o.Approve && !cmd.trusted(o.Cwd) {
 		return fail(errors.New("untrusted project; review code before using --approve"))
 	}
 	for _, ref := range append([]string{o.Base}, o.Refs...) {
@@ -138,8 +155,6 @@ func RunAuto(args []string, out, diag io.Writer) int {
 		}
 		o.Agents = append(o.Agents, review.Implementer{Connection: name, Generate: run.DevelopmentAgent(name)})
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
 	r, err := review.Auto(ctx, o)
 	if err != nil {
 		return fail(err)
@@ -165,6 +180,9 @@ func RunAuto(args []string, out, diag io.Writer) int {
 		err = json.NewEncoder(out).Encode(r)
 	} else {
 		_, err = io.WriteString(out, r.Text())
+		if cmd.dir != "" && patch != "" && r.Verdict == "satisfied" && err == nil {
+			_, err = fmt.Fprintf(out, "Saved patch: %s (not applied)\n", patch)
+		}
 	}
 	if err != nil {
 		return fail(err)

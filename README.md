@@ -505,7 +505,62 @@ timeout_seconds = 10
 | `/verify --deep` | 按项目增加竞态检测、类型检查或更全面的测试，详见下表。 |
 | `/verify --deep --agent reviewer` | 通过用户配置里的 `reviewer` 连接寻找遗漏场景，运行临时测试。 |
 | `/verify --diff` | 比较任务开始时的工作区和当前候选，包括当时已有的未提交修改。按测试名称显示结果变化。 |
-| `/verify --last` | 只读查看当前会话最近的报告，文件或检查环境变化时标记 `STALE`。计划模式仅允许此用法。 |
+| `/verify --last` | 只读查看当前会话最近的验收报告，文件或检查环境变化时标记 `STALE`。 |
+| `/verify --status` | 查看会话自动验收是否开启、默认检查级别、是否按风险和项目经验调整检查，以及权限或计划模式是否阻止执行。 |
+
+### 直接说出要检查的行为
+
+在 TUI 或 REPL 中，可以把具体的输入和期望结果写进修复需求。例如在有常规测试的商城项目里输入一句话。
+
+```text
+修复负数价格，Price(-2) 应该返回 0，Price(1) 仍然返回 1。
+```
+
+Pigo 在任务开始时记下这两个例子。开启自动验收后，交付前会在临时工作树分别检查新旧代码。未开启时，可在修改完成后输入 `/verify`。报告逐项列出结果。第一个例子若从失败变成通过，可以作为复现和修复的证据。“仍然”要求两次都通过。即使常规测试全绿，第二个例子失败也会阻止验收通过。
+
+目前每次最多运行四个例子。支持修改文件中可唯一定位的 Go、Python、JavaScript 或 TypeScript 顶层函数，示例使用单个整数参数和整数返回值。用逗号、分号、句号或换行分隔例子。目标不明确、超出数量限制或执行结果不完整时，相关检查会列为未知。请只对可信且无外部副作用的函数使用。复杂场景可继续指定具名测试或行为契约。
+
+以下独立指令会直接调用本地检查，报告会显示对应的斜杠命令。普通问句和未识别的表达仍走原有对话流程。
+
+| 在对话框里说 | Pigo 的操作 |
+|---|---|
+| 帮我验收刚才的改动 | `/verify` |
+| 对比修改前后的测试结果 | `/verify --diff` |
+| 查看上次验收报告 | `/verify --last` |
+| 查看自动验收配置 | `/verify --status` |
+| 预览本次验收计划 | `/auto plan`，查看当前改动的计划 |
+| 查看验收历史 | `/auto history` |
+| 比较 main 和 feature/shop 这两个分支 | `/behavior diff main feature/shop` |
+| 帮我比较 fix 和 free，用 cases.json 验收，挑出更好的实现 | `/behavior compete`，以两个分支唯一的共同合并基准出题 |
+
+若两个版本有直接祖先关系，可明确说“以 base 为基准，比较 fix 和 free，挑出更好的实现”。比较不会合并分支、写入补丁或选取新模型。无法确定唯一胜者时保留比较结果。
+
+### 在会话里比较改法和导出补丁
+
+平时修 bug 可以直接提需求。开启自动验收后，Pigo 会在交付前检查改动。想单独比较几份代码，可以在 TUI 或 REPL 中输入下面的斜杠命令。单独输入命令名查看用法。结果显示在会话里，不会覆盖 `/verify --last` 的报告。
+
+| 我想做什么 | 在会话里输入 |
+|---|---|
+| 预览检查计划，不执行项目测试或调用模型 | `/auto plan 修复负数价格 --file price.go` |
+| 检验工作区相对 HEAD 的改动，保存检查点 | `/auto run 修复负数价格 --file price.go --checkpoint price` |
+| 按同一组输入恢复并重新检查 | `/auto resume 修复负数价格 --file price.go --checkpoint price` |
+| 查看当前项目的验收记录 | `/auto history` |
+| 比较两个提交，定位或缩小回归 | `/behavior diff base free`，也支持 `distinguish`、`bisect` 和 `shrink` |
+| 用相同的题比较不同改法 | `/behavior compete base fix free --contract cases.json` |
+| 分析哪些修改起作用，或导出精简补丁 | `/cause analyze base fix`、`/cause minimize base fix --out small.patch` |
+| 回放 Go 项目的历史提交 | `/bench --count 5` |
+
+例如，已把原版和两种改法分别标为 Git 标签 `base`、`fix`、`free`，且已备好行为契约 `cases.json`。要一次完成比较、精简和复测，在会话里输入一行。
+
+```text
+/auto run 修复负数价格 --base base --candidate fix --candidate free --contract cases.json --out repair.patch
+```
+
+任务描述也可写为 `--task '修复负数价格'`。没有唯一胜者时停止，成功时新建补丁，保留工作区原样。只在确认要删除当前项目的经验记录时使用 `/auto history --clear`。
+
+这些命令使用会话启动目录，路径写相对路径，不接受 `-C`。执行前须信任项目并允许内置 bash 工具，`--approve` 不能绕过会话权限。只读计划模式可查看 `/verify --last`、`/verify --status`、`/auto plan` 和 `/auto history`。使用生成候选功能需明确指定连接和 `--allow-generated`，会向该连接发送所选源码。CI、离线报告处理和契约管理仍可用下文的终端子命令。
+
+#### 各类项目的验收范围
 
 识别范围限于启动目录及其子目录。例如同时改动 `web/src/page.ts` 和 `api/value.py`，报告会分别列出 `node@web` 和 `python@api` 的命令与结果。未改动的模块和下游依赖不会自动全量回归。
 

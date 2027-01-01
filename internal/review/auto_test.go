@@ -168,6 +168,7 @@ func TestAdaptiveGate(t *testing.T) {
 		return ReviewAnswer{}, nil
 	}})
 	g.BeginTask(t.Context(), "demo", "退款", true)
+	wantReport(t, g.Verify(t.Context(), "demo", "/verify --status", false, true), "enabled=true", "adaptive=true learn=true", "Read-only", "Checks blocked")
 	writeProject(t, o.Cwd, "value.py", "a=1\n")
 	g.Deliver(t.Context(), false)
 	r := g.LastOutcome()

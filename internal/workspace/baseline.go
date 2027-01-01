@@ -394,3 +394,19 @@ func gitOutputBytes(ctx context.Context, dir string, args ...string) ([]byte, er
 	}
 	return stdout.Bytes(), nil
 }
+
+// CommonAncestor returns a single unambiguous merge base for two pinned commits.
+func CommonAncestor(ctx context.Context, left, right *Baseline) (string, error) {
+	if left.RepoRoot != right.RepoRoot {
+		return "", fmt.Errorf("candidates must belong to the same repository")
+	}
+	raw, err := gitOutput(ctx, left.RepoRoot, "merge-base", "--all", "--", left.BaseCommit, right.BaseCommit)
+	if err != nil {
+		return "", err
+	}
+	bases := strings.Fields(raw)
+	if len(bases) != 1 {
+		return "", fmt.Errorf("no unique merge base, specify BASE explicitly with /behavior compete")
+	}
+	return bases[0], nil
+}

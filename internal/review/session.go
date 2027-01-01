@@ -96,7 +96,7 @@ func (g *DeliveryGate) EndRun(reason string) {
 	}
 }
 
-const usage = "usage: /verify [--deep [--agent CONNECTION] | --diff | --last]"
+const usage = "usage: /verify [--deep [--agent CONNECTION] | --diff | --last | --status]"
 
 // Verify is the sole interactive entry point. It never returns a repair message.
 func (g *DeliveryGate) Verify(ctx context.Context, session, line string, allowed, readOnly bool) string {
@@ -111,6 +111,17 @@ func (g *DeliveryGate) VerifyWithReviewer(ctx context.Context, session, line str
 	mode := "standard"
 	if len(args) == 2 {
 		switch args[1] {
+		case "--status":
+			auto := !g.cfg.ManualOnly
+			adaptive := auto && g.cfg.Adaptive
+			status := fmt.Sprintf("[review] enabled=%t level=%s adaptive=%t learn=%t", auto, g.cfg.Level, adaptive, adaptive && g.cfg.Learn)
+			if readOnly {
+				status += "\nRead-only plan mode: checks paused."
+			}
+			if !allowed {
+				status += "\nChecks blocked: trusted project and allowed bash tool required."
+			}
+			return status
 		case "--last":
 			g.mu.Lock()
 			defer g.mu.Unlock()
@@ -131,7 +142,7 @@ func (g *DeliveryGate) VerifyWithReviewer(ctx context.Context, session, line str
 		}
 	}
 	if readOnly {
-		return "Read-only plan mode: only /verify --last is available."
+		return "Read-only plan mode: use /verify --last or /verify --status."
 	}
 	if !allowed {
 		return "Verification unknown: trusted project and allowed bash tool required."

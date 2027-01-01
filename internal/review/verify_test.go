@@ -36,6 +36,7 @@ func TestVerifyManualTaskLifecycle(t *testing.T) {
 		}
 	}
 	call("/verify", "unassessed")
+	call("/verify --status", "enabled=false")
 	call("/verify --last", "No verification")
 	call("/verify --deep --last", "usage:")
 	call("/verify --bad", "usage:")

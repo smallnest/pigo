@@ -14,7 +14,7 @@ nav>div{flex-wrap:wrap;gap:0 20px}nav a{padding:10px 0}header strong{color:#b3f4
 <header><div>
 <div class="mark"><strong>pigo / 2077</strong><small>V7　·　自主工程决策与项目经验</small></div>
 <h1>让软件的行为<br>活过它的实现。</h1>
-<p>用 <strong>/verify</strong> 验收一次交付。用 <strong>pigo behavior diff</strong> 比较两次发布，把用户已经依赖的行为保存为下一次发布可以重跑的契约。用 <strong>pigo behavior compete</strong> 让多份实现接受同一组检查。用 <strong>pigo cause</strong> 找出哪些改动支撑了修复。用 <strong>pigo auto</strong> 根据任务风险和项目经验安排检查。</p>
+<p>在会话里用 <strong>/verify</strong> 验收刚才的改动，或开启交付前自动验收。想比较几份代码，用 <strong>/behavior compete</strong>。想查清哪些改动修好了问题，用 <strong>/cause</strong>。用 <strong>/auto</strong> 可以一次完成比较、精简和复测。</p>
 </div></header>
 <nav aria-label="本页目录"><div>
 <a href="#verify">会话验收</a><a href="#contract">验收契约</a><a href="#cli-verify">项目与 CI</a><a href="#independent">独立验收</a><a href="#behavior">跨版本对比</a><a href="#regression">回归溯源</a><a href="#competition">多候选裁决</a><a href="#advanced-competition">反例与调度</a><a href="#cause">最小修复</a><a href="#bench">配对评测</a><a href="#auto">自动决策</a><a href="#experience">项目经验</a><a href="#delivery">自动验收</a><a href="#first">实施与验收</a>
@@ -22,7 +22,11 @@ nav>div{flex-wrap:wrap;gap:0 20px}nav a{padding:10px 0}header strong{color:#b3f4
 </div></nav><main>
 <section id="verify">
 <b class="num">01　/　验收入口</b>
-<h2>一个入口，四种验收方式</h2>
+<h2>在会话里验收代码</h2>
+<aside><strong>直接写出输入和期望结果</strong>
+<pre>修复负数价格，Price(-2) 应该返回 0，Price(1) 仍然返回 1。</pre>
+<p>在已有常规测试的项目里，交付前自动验收或手动执行 <code>/verify</code> 时，Pigo 会在临时工作树里试这两个例子。第一项从失败变成通过可以证明问题已复现并修复。第二项要求新旧版本都通过。每次最多执行四个单整数输入、整数输出的例子。目标必须能在改动中唯一定位，例子仅适用于可信、无外部副作用的函数。</p>
+<p>要翻报告，直接输入“查看上次验收报告”。要比较两份实现，可输入“帮我比较 fix 和 free，用 cases.json 验收，挑出更好的实现”。Pigo 会固定两个提交，以唯一的合并基准作比较，并显示对应命令。若一个版本是另一个版本的祖先，请明确指定更早的基准。只有匹配本地规则的独立指令才会触发这些操作。</p></aside>
 <p>Pigo 在 TUI 和 REPL 中提供 <code>/verify</code>。默认验收当前会话最近一次代码任务，报告显示任务、检查范围、候选版本和每条要求的证据。没有可识别的任务时，提示缺少目标，不猜测用户要验收什么。</p>
 <aside><strong>开始使用</strong><p>在受信任且已有提交的 Git 仓库或项目子目录启动 Pigo，允许内置 <code>bash</code> 工具。完成一次代码任务后输入 <code>/verify</code>。任务开始时会保存未提交的改动，验收在临时工作树中进行。报告和基线仅保存在当前进程的会话内。</p></aside>
 <div class="lab" id="preview">
@@ -46,6 +50,7 @@ nav>div{flex-wrap:wrap;gap:0 20px}nav a{padding:10px 0}header strong{color:#b3f4
 <tr><td><code>/verify --deep</code></td><td>按项目选择更严格的检查。例如前端运行已有的类型检查和构建脚本，Go 追加竞态检测。另加 <code>--agent reviewer</code> 可请求独立验收。</td></tr>
 <tr><td><code>/verify --diff</code></td><td>在任务开始时保存的基线和当前候选上运行同一组已定义场景，比较具名测试结果及测试通过 <code>PIGO_OBSERVE</code> 显式记录的输出、错误类别或副作用次数。没有基线或隔离条件时报告无法比较，不擅自用 HEAD 替代。</td></tr>
 <tr><td><code>/verify --last</code></td><td>只读查看本会话最近一份验收报告，不调用模型或执行命令。检测到文件或环境变化时标明过期，无历史记录时显示空状态。</td></tr>
+<tr><td><code>/verify --status</code></td><td>查看自动验收开关、默认级别、风险和历史记录设置。只读模式或执行权限受限时会提示原因。</td></tr>
 </tbody></table>
 <p><code>satisfied</code> 只针对列出的检查。可指定必需测试名。没有测试名的 <code>- [ ]</code> 待办会保留为人工检查项。<code>--deep</code>、<code>--diff</code>、<code>--last</code> 互斥。只有 <code>--deep</code> 可以附加验收连接。手动验收不会修改源码，也不会自动开始修复。</p>
 <h3 id="contract">V2.2　怎样证明这次改动修复了问题？</h3>
@@ -314,6 +319,11 @@ pigo bench --pairs pairs.json</pre>
 </section>
 <section id="auto"><b class="num">V6　/　自主工程决策</b>
 <h2>修复退款金额时，Pigo 怎么选检查？</h2>
+<aside><strong>在会话输入框中操作</strong><p>假设原版和两个改法的 Git 标签分别为 base、fix 和 free，且当前目录有 cases.json。第一行只看计划，第二行实际比较并尝试导出补丁，第三行查看项目记录。</p>
+<pre>/auto plan 修复负数价格 --base base --candidate fix --candidate free --contract cases.json
+/auto run 修复负数价格 --base base --candidate fix --candidate free --contract cases.json --out repair.patch
+/auto history</pre>
+<p>只想做其中一步，可以用 <code>/behavior diff</code> 比较提交，<code>/behavior compete</code> 评选改法，<code>/cause minimize</code> 精简补丁。用 <code>/bench --count 5</code> 回放 Go 历史。单独输入命令名查看用法。以上命令使用会话启动目录，需信任项目并允许内置 bash 工具。只读计划模式下可以看计划和历史。生成候选需另行授权。下面的 <code>pigo</code> 子命令在终端或 CI 中使用。</p></aside>
 <div class="flow"><div><b>识别风险</b>资金风险 · 加深检查</div><span>→</span><div><b>选择路径</b>本地修改 · 提交 · 授权的开发连接</div><span>→</span><div><b>复核交付</b>冻结契约 · 复测修复 · 新建补丁</div></div>
 <pre>pigo auto plan --task '修复退款金额' --file price.js
 pigo auto run --task '修复退款金额' --file price.js --granularity line --checkpoint refund --report decision.json --out repair.patch

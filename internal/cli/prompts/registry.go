@@ -432,12 +432,10 @@ func RegisterLiveCommands(reg *runtime.SlashRegistry, live *cli.LiveConfig, cred
 			Action:      func(string) string { return "" },
 		})
 	}
-	reg.AddBuiltin(runtime.SlashCommand{
-		Name:         "verify",
-		ArgumentHint: "[--deep [--agent CONNECTION] | --diff | --last]",
-		Description:  "verify changes, compare the baseline or inspect evidence. --agent sends source excerpts",
-		Action:       func(string) string { return "" },
-	})
+	for _, cmd := range cli.ReviewCommands {
+		cmd.Action = func(string) string { return "" }
+		reg.AddBuiltin(cmd)
+	}
 	reg.AddBuiltin(runtime.SlashCommand{
 		Name:         "dream",
 		ArgumentHint: "[--dry-run | status]",

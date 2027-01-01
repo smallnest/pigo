@@ -14,7 +14,6 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/smallnest/pigo/internal/cli/run"
 	"github.com/smallnest/pigo/internal/review"
 )
 
@@ -29,6 +28,15 @@ no observed fix or incomplete evidence, 2 for usage or execution errors.
 Explain reads saved JSON offline, default stdin.`
 
 func RunCause(args []string, in io.Reader, out, diag io.Writer) int {
+	if len(args) > 0 && (args[0] == "explain") {
+		return invocation{}.cause(context.Background(), args, in, out, diag)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return invocation{}.cause(ctx, args, in, out, diag)
+}
+
+func (cmd invocation) cause(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) int {
 	fail := func(err error) int { fmt.Fprintln(diag, err); return 2 }
 	if len(args) == 0 {
 		fmt.Fprintln(diag, causeUsage)
@@ -72,7 +80,7 @@ func RunCause(args []string, in io.Reader, out, diag io.Writer) int {
 	f.Usage = func() { fmt.Fprintln(diag, causeUsage); f.PrintDefaults() }
 	var asJSON bool
 	var patch, contract, report string
-	f.StringVarP(&o.Cwd, "cwd", "C", ".", "project directory")
+	cmd.project(f, &o.Cwd)
 	f.StringVar(&contract, "contract", "", "additional reviewed behavior contract, relative to -C")
 	f.StringArrayVar(&o.Files, "file", nil, "test only changes to this implementation path (relative to -C, repeatable)")
 	f.StringVar(&o.Granularity, "granularity", "hunk", "group edits by file, hunk or line")
@@ -85,7 +93,7 @@ func RunCause(args []string, in io.Reader, out, diag io.Writer) int {
 	if o.Minimize {
 		f.StringVar(&patch, "out", "", "create a new confirmed patch relative to -C, never apply it")
 	}
-	if err := f.Parse(args[1:]); errors.Is(err, pflag.ErrHelp) {
+	if err := cmd.parse(f, args[1:]); errors.Is(err, pflag.ErrHelp) {
 		return 0
 	} else if err != nil {
 		return fail(err)
@@ -107,7 +115,7 @@ func RunCause(args []string, in io.Reader, out, diag io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	if !o.Approve && !run.Trusted(o.Cwd) {
+	if !o.Approve && !cmd.trusted(o.Cwd) {
 		return fail(fmt.Errorf("untrusted project: review all revisions and intermediate checks before using --approve"))
 	}
 	resolve := func(path string) string {
@@ -125,8 +133,6 @@ func RunCause(args []string, in io.Reader, out, diag io.Writer) int {
 			return fail(err)
 		}
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
 	r, err := review.AnalyzeCause(ctx, o)
 	if err != nil {
 		return fail(err)

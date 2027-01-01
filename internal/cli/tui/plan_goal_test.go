@@ -446,3 +446,49 @@ func TestGoalCompleteRunsDeliveryGate(t *testing.T) {
 		}
 	}
 }
+
+func TestTUIReviewCommands(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	m, s := newPlanGoalTestModel(t, nil, &agenttool.BashTool{})
+	s.cwd = t.TempDir()
+	s.trust.SetSessionTrust(s.cwd)
+	s.plan.Enter("read only")
+	for _, tc := range []struct{ cmd, want string }{{"/auto history", "0 project outcomes"}, {"/auto run 'fix price'", "Read-only"}, {"/behavior diff a b", "Read-only"}, {"/cause minimize", "Read-only"}, {"/bench --count 1", "Read-only"}} {
+		next, cmd := m.runSlash(tc.cmd)
+		m = next.(Model)
+		if !m.running || cmd == nil {
+			t.Fatalf("%s did not start", tc.cmd)
+		}
+		for _, run := range cmd().(tea.BatchMsg) {
+			if result, ok := run().(verifyDoneMsg); ok {
+				if !strings.Contains(string(result), tc.want) {
+					t.Fatalf("%s: %s", tc.cmd, result)
+				}
+				m = apply(t, m, result)
+				break
+			}
+		}
+		if m.running || m.verifyCancel != nil || len(s.agentCtx.Messages) != 0 {
+			t.Fatalf("%s did not finish locally", tc.cmd)
+		}
+	}
+}
+
+func TestTUINaturalReview(t *testing.T) {
+	m, s := newPlanGoalTestModel(t, nil, &agenttool.BashTool{})
+	m.input.SetValue("帮我查看上次验收报告")
+	next, cmd := m.submit()
+	m = next.(Model)
+	if !m.running || cmd == nil {
+		t.Fatal("local command not started")
+	}
+	for _, run := range cmd().(tea.BatchMsg) {
+		if result, ok := run().(verifyDoneMsg); ok {
+			m = apply(t, m, result)
+			break
+		}
+	}
+	if m.running || !hasSystemBlockContaining(m.transcript, "/verify --last") || len(s.agentCtx.Messages) != 0 {
+		t.Fatal(blockTexts(m.transcript))
+	}
+}

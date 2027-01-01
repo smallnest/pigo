@@ -755,3 +755,32 @@ func TestREPLVerifyLocalCommand(t *testing.T) {
 		t.Error("manual verification started a model turn")
 	}
 }
+
+func TestREPLReviewCommands(t *testing.T) {
+	p := &replProvider{reply: "unexpected"}
+	deps, _ := newTestDeps(t, p)
+	var out bytes.Buffer
+	if err := runREPL(strings.NewReader("/auto\n/behavior\n/cause\n/bench\n/auto run price --approve\n/exit\n"), &out, deps); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"/auto plan", "/behavior diff", "/cause analyze", "/bench --count", "Trusted project"} {
+		if !strings.Contains(out.String(), want) {
+			t.Error(out.String())
+		}
+	}
+	if p.calls != 0 || len(deps.agentCtx.Messages) != 0 {
+		t.Fatal("slash command entered model context")
+	}
+}
+
+func TestREPLNaturalReview(t *testing.T) {
+	p := &replProvider{reply: "normal response"}
+	deps, _ := newTestDeps(t, p)
+	var out bytes.Buffer
+	if err := runREPL(strings.NewReader("查看自动验收配置\n帮我比较这两个分支，挑出更好的实现\n怎么查看自动验收配置？\n/exit\n"), &out, deps); err != nil {
+		t.Fatal(err)
+	}
+	if p.calls != 1 || !strings.Contains(out.String(), "enabled=false") || !strings.Contains(out.String(), "请写明两个分支名") || !strings.Contains(out.String(), "normal response") {
+		t.Fatalf("calls=%d %s", p.calls, out.String())
+	}
+}
