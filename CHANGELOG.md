@@ -11,6 +11,20 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.47] - 2027-01-01
+
+### Added
+- In the TUI or REPL, ask Pigo in Chinese to export a smaller patch, replay
+  Go history, or save and resume a verification checkpoint. For example,
+  `回放最近 30 组历史改动` runs `/bench --count 30`. Supported phrases are
+  matched locally and the session shows the equivalent slash command.
+- For alternative phrasing of minimization, replay or recovery, prefix a
+  request with `验收助手，`. If local matching fails, Pigo can ask the current
+  model to extract parameters from that one request, without tools, code or
+  chat history. Pigo validates the response against the request and enforces
+  the usual trust and plan-mode restrictions. See the
+  [session examples](https://github.com/smallnest/pigo/blob/v0.5.47/README.md#直接说出要检查的行为).
+
 ## [0.5.46] - 2027-01-01
 
 ### Added
@@ -975,7 +989,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.46...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.47...HEAD
+[0.5.47]: https://github.com/smallnest/pigo/compare/v0.5.46...v0.5.47
 [0.5.46]: https://github.com/smallnest/pigo/compare/v0.5.45...v0.5.46
 [0.5.45]: https://github.com/smallnest/pigo/compare/v0.5.44...v0.5.45
 [0.5.44]: https://github.com/smallnest/pigo/compare/v0.5.43...v0.5.44
