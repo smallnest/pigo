@@ -213,12 +213,15 @@ no_skills = false
 # [review] checks affected projects before delivery. Supports Go, Python,
 # JS/TS, Maven, Gradle, Cargo and make test. Run only in trusted repositories.
 # Confirmed failures can trigger up to two repair attempts.
-# level: "minimal" | "standard" | "thorough"
+# Opt-in example. The three switches default to false. Edit an existing
+# [review] section in place, restart Pigo and run /verify --status.
 # [review]
-# adaptive = false  # escalate local checks for high-risk tasks
-# learn = false     # use and record local scheduling outcomes with adaptive review
-# enabled = false
-# level = "standard"
-# Optional, for enabled + thorough only. Sends task and source excerpts to
-# the named [connections.reviewer] and runs temporary tests in trusted repos.
+# enabled = true
+# level = "standard"  # minimal | standard (default) | thorough
+# adaptive = true     # deepen local checks on high-risk tasks
+# learn = true        # record and use project outcomes with adaptive review
+#
+# Optional independent review: change level above to "thorough" and set the
+# name of an existing connection below. This shares the task and source
+# excerpts with that model. Adaptive escalation alone never sends source.
 # agent_connection = "reviewer"

@@ -353,6 +353,24 @@ pigo auto history --clear</pre>
 <b class="num">02　/　自动验收</b>
 <h2>把“运行结束”和“验收通过”分开</h2>
 <p>用 <code>--review</code> 或 <code>[review].enabled</code> 开启自动验收，默认关闭。关闭时仍可手动验收。启用后，普通代码任务和 <code>/goal</code> 在准备交付时使用同一套验收逻辑。纯问答和只读规划不自动执行测试。</p>
+<h3>配置自动验收</h3>
+<p>打开 <code>~/.config/pigo/config.toml</code>。若设置了 <code>XDG_CONFIG_HOME</code>，请使用 <code>$XDG_CONFIG_HOME/pigo/config.toml</code>。已有 <code>[review]</code> 时直接修改原段。下例先按标准级别检查，遇到高风险改动或近期同类任务反复失败时，再加深本地检查。</p>
+<pre>[review]
+enabled = true
+level = "standard"
+adaptive = true
+learn = true</pre>
+<p>只设 <code>enabled = true</code> 即可自动验收。<code>adaptive</code> 开启风险判断，<code>learn</code> 在此基础上记录并参考项目经验。可用 <code>/auto history</code> 查看记录。两个开关默认关闭。</p>
+<p>如果每次都要深度检查，并允许<a href="#independent">独立验收模型</a>接收任务和变更源码片段，用下面这段替换上例。请将 <code>reviewer</code> 换成已配置的连接名。只做本地深度检查时，删掉 <code>agent_connection</code> 这一行。</p>
+<pre>[review]
+enabled = true
+level = "thorough"
+agent_connection = "reviewer"
+adaptive = true
+learn = true</pre>
+<p>保存并重新启动 Pigo，在会话中输入 <code>/verify --status</code> 或“查看自动验收配置”。第二种配置的第一行如下，第一种则显示 <code>level=standard</code>。</p>
+<pre>[review] enabled=true level=thorough adaptive=true learn=true</pre>
+<p>状态命令不测试模型连接。若提示检查暂停，请确认已退出只读规划模式、信任项目且允许内置 <code>bash</code>。手动命令和中文指令默认可用。多候选比较、补丁导出、历史回放和恢复检查点仍需单独发起。</p>
 <div class="flow"><div><b>任务开始</b>保存基线与验收清单</div><span aria-hidden="true">→</span><div><b>准备交付</b>核对权限，收集证据</div><span aria-hidden="true">→</span><div><b>报告结果</b>逐项解释结论</div></div>
 <ol>
 <li><strong>固定验收范围。</strong>从原始要求和已批准的计划提取可检查项，保留无法自动验证的要求。把清单与任务基线绑定，包含用户已有改动。恢复同一目标时沿用原契约。配置改变后需要审查并另开任务。</li>

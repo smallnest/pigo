@@ -508,6 +508,30 @@ timeout_seconds = 10
 | `/verify --last` | 只读查看当前会话最近的验收报告，文件或检查环境变化时标记 `STALE`。 |
 | `/verify --status` | 查看会话自动验收是否开启、默认检查级别、是否按风险和项目经验调整检查，以及权限或计划模式是否阻止执行。 |
 
+#### 开启交付前自动验收
+
+自动验收默认关闭。只想在当前会话试用，可以在终端运行 `pigo --review`。要长期启用，在 `~/.config/pigo/config.toml` 中添加下面这段。设置过 `XDG_CONFIG_HOME` 时，文件位于 `$XDG_CONFIG_HOME/pigo/config.toml`。已有 `[review]` 就在原段内修改。
+
+```toml
+[review]
+enabled = true
+level = "standard"
+adaptive = true
+learn = true
+```
+
+- 只设 `enabled = true` 就能让 Pigo 在代码任务和 `/goal` 交付前验收。纯问答和只读规划不会自动执行测试。
+- `level` 可选 `minimal`、`standard`（默认）或 `thorough`。使用 `standard` 时，`adaptive = true` 允许按风险加深本地检查。`learn = true` 还会记录并参考本项目同类任务的结果，需要同时开启 `adaptive`。在会话里输入 `/auto history` 查看记录。
+- 想每次都做深度检查，把 `level` 改为 `"thorough"`。若还要让独立模型补充测试场景，参见[独立验收 Agent](#独立验收-agentv23)。
+
+保存并重新启动 Pigo。在会话里输入 `/verify --status` 或“查看自动验收配置”。以上面的配置为例，第一行会显示四个设置。
+
+```text
+[review] enabled=true level=standard adaptive=true learn=true
+```
+
+若另有暂停或权限提示，请退出只读规划模式，确认项目可信且允许内置 `bash`。手动斜杠命令和下表的中文指令无需开启自动验收。比较多个候选、导出补丁、回放历史和恢复检查点都需要单独发起。
+
 ### 直接说出要检查的行为
 
 在 TUI 或 REPL 中，可以把具体的输入和期望结果写进修复需求。例如在有常规测试的商城项目里输入一句话。
@@ -615,7 +639,7 @@ JSON 报告新增 `contract_id`、`requirements`、`coverage`、`baseline_checks
 
 在固定测试场景中使用 `t.Logf("PIGO_OBSERVE code=%s calls=%d", code, calls)` 记录稳定的观察值。`--diff` 会按顺序展示这些值的变化。两边测试都通过但观察值不同，需要人工确认，报告为 `unknown`。请勿记录敏感信息。
 
-自动验收默认关闭。使用 `--review` 或在配置中的 `[review]` 下设置 `enabled = true`，普通任务和 `/goal` 在交付前会运行验收。明确失败时最多发起两轮修复，候选没有改变时不会重复请求。临时 Git 工作树隔离文件改动，不能限制进程的网络或主机访问。只对可信代码执行测试，参见[沙箱说明](docs/sandboxing.md)。基线和最近报告保存在当前进程内，恢复历史对话不会从磁盘恢复验收证据。
+自动验收明确失败且任务允许修改代码时，最多发起两轮修复。候选没有改变时不会重复请求。临时 Git 工作树隔离文件改动，不能限制进程的网络或主机访问。只对可信代码执行测试，参见[沙箱说明](docs/sandboxing.md)。基线和最近报告保存在当前进程内，恢复历史对话不会从磁盘恢复验收证据。
 
 #### 独立验收 Agent（V2.3）
 
@@ -625,14 +649,18 @@ JSON 报告新增 `contract_id`、`requirements`、`coverage`、`baseline_checks
 pigo verify --deep --agent reviewer --base origin/main --strict --json
 ```
 
-需要在交付前自动启用时，在用户配置中设置以下三项。单独运行 `--deep` 仍不调用模型。项目的 `.pigo/verify.toml` 不能启用验收模型。
+需要在交付前自动请求独立验收模型时，在原有 `[review]` 段中将 `level` 改为 `"thorough"`，再填入已配置的连接名。下面的完整示例保留了项目经验记录。只开启本地深度检查时，省略 `agent_connection`。
 
 ```toml
 [review]
 enabled = true
 level = "thorough"
 agent_connection = "reviewer"
+adaptive = true
+learn = true
 ```
+
+此时 `/verify --status` 会显示 `level=thorough`，不会测试模型连接。按风险临时加深检查、手动运行 `/verify --deep` 或配置项目的 `.pigo/verify.toml` 都不会自动调用独立验收模型。
 
 - 验收连接会收到任务、验收要求、已执行的测试名和最多 6 个变更源文件的前后片段。仅做常见凭据过滤，可能残留敏感内容。仅在允许发送这些数据时启用。请求不带工具、原对话和测试日志，限时 25 秒，请求最多 1024 个输出 token。自动重试复用初次提案，`/goal` 计入提供方返回的输出用量。
 - 模型最多提出 3 个场景，只能选函数编号，提供布尔值、整数或短字符串形式的输入和预期。Pigo 生成固定模板，在独立工作树分别运行。支持 Go 简单单返回函数、Python 顶层函数、Node 可直接加载的 JS/TS 具名导出。Java、Kotlin、Rust 可提风险建议。未覆盖复杂类型、类方法或需要专门构建的模块。测试会执行项目代码，工作树无法阻止函数访问主机或网络。
