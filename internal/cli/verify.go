@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 
+	"github.com/kballard/go-shellquote"
+
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/agenttool"
 	"github.com/smallnest/pigo/internal/cli/behaviorcmd"
@@ -38,6 +40,9 @@ func ReviewCommand(line string) string {
 
 func RunReview(ctx context.Context, h Host, line string) string {
 	if req := naturalReview(line); req.command != "" {
+		if req.assist != "" {
+			req = req.resolveIntent(ctx, h)
+		}
 		if req.hint != "" {
 			return req.hint
 		}
@@ -51,8 +56,11 @@ func RunReview(ctx context.Context, h Host, line string) string {
 				return err.Error()
 			}
 		}
-		translated := strings.Join(append([]string{req.command}, req.args...), " ")
-		return labels + translated + "\n" + runReviewCommand(ctx, h, translated)
+		translated := shellquote.Join(append([]string{req.command}, req.args...)...)
+		if req.command == "/verify" {
+			return translated + "\n" + Verify(ctx, h, translated)
+		}
+		return labels + translated + "\n" + runReviewArgs(ctx, h, req.command, req.args)
 	}
 	return runReviewCommand(ctx, h, line)
 }
@@ -66,6 +74,10 @@ func runReviewCommand(ctx context.Context, h Host, line string) string {
 	if err != nil {
 		return name + ": " + err.Error()
 	}
+	return runReviewArgs(ctx, h, name, args)
+}
+
+func runReviewArgs(ctx context.Context, h Host, name string, args []string) string {
 	buf := shellexec.NewLimitBuffer(64 << 10)
 	behaviorcmd.Session(ctx, h.Cwd(), name, args, canVerify(h), h.Plan().Active(), buf)
 	return strings.TrimSpace(buf.String())

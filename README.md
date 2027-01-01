@@ -532,8 +532,17 @@ Pigo 在任务开始时记下这两个例子。开启自动验收后，交付前
 | 查看验收历史 | `/auto history` |
 | 比较 main 和 feature/shop 这两个分支 | `/behavior diff main feature/shop` |
 | 帮我比较 fix 和 free，用 cases.json 验收，挑出更好的实现 | `/behavior compete`，以两个分支唯一的共同合并基准出题 |
+| 分析哪些改动修复了问题 | `/cause analyze` |
+| 把 base 到 fix 的改动精简成 small.patch，用 cases.json 验收 | `/cause minimize base fix --contract cases.json --out small.patch` |
+| 回放最近 30 组历史改动 | `/bench --count 30`，最多选取 30 组符合条件的 Go 提交 |
+| 验收任务 修复负数价格，文件是 price.go，保存检查点 price | `/auto run 修复负数价格 --file price.go --checkpoint price` |
+| 从检查点 price 继续修复负数价格，文件是 price.go | `/auto resume 修复负数价格 --file price.go --checkpoint price` |
 
 若两个版本有直接祖先关系，可明确说“以 base 为基准，比较 fix 和 free，挑出更好的实现”。比较不会合并分支、写入补丁或选取新模型。无法确定唯一胜者时保留比较结果。
+
+也可以说“把这次修复精简成 small.patch”，检查当前工作区相对 HEAD 的改动。精简成功后只新建补丁，已有同名文件会报错。回放数量可指定 1 到 100。恢复时要沿用原任务、文件、检查点和代码状态。若保存时还指定了候选、契约等参数，请用带原参数的 `/auto resume`。
+
+**换个说法试试**。精简补丁、历史回放、恢复检查点这三项还支持以“验收助手，”开头的单独请求。例如“验收助手，把最近的 12 组历史改动再跑一遍”。本地能识别时直接执行。需要模型协助时，只把本次指令发给当前模型一次，不附带源码、聊天记录或工具，限时 15 秒，最多 256 个输出 token。模型只提取操作和参数，Pigo 在本地核对原文，按原有项目权限执行并回显命令。识别失败或参数不符时停止。普通聊天不会触发这次额外调用。
 
 ### 在会话里比较改法和导出补丁
 

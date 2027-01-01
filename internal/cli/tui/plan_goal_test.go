@@ -492,3 +492,25 @@ func TestTUINaturalReview(t *testing.T) {
 		t.Fatal(blockTexts(m.transcript))
 	}
 }
+
+func TestTUIReviewPromptsRespectPlanMode(t *testing.T) {
+	for _, line := range []string{"把 base 到 fix 的改动精简成 small.patch，用 cases.json 验收", "回放最近 30 组历史改动", "从检查点 price 继续修复负数价格，文件是 price.go", "验收助手，把最近的 12 组历史改动再跑一遍"} {
+		m, s := newPlanGoalTestModel(t, nil, &agenttool.BashTool{})
+		m = apply(t, m, tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+		m.input.SetValue(line)
+		next, cmd := m.submit()
+		m = next.(Model)
+		if !m.running || cmd == nil {
+			t.Fatal(line)
+		}
+		for _, run := range cmd().(tea.BatchMsg) {
+			if result, ok := run().(verifyDoneMsg); ok {
+				m = apply(t, m, result)
+				break
+			}
+		}
+		if m.running || len(s.agentCtx.Messages) != 0 || !(hasSystemBlockContaining(m.transcript, "Read-only plan mode") || hasSystemBlockContaining(m.transcript, "非只读会话")) {
+			t.Fatal(line, blockTexts(m.transcript))
+		}
+	}
+}

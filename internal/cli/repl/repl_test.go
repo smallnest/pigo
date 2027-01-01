@@ -24,6 +24,7 @@ import (
 	"github.com/smallnest/pigo/internal/provider"
 	"github.com/smallnest/pigo/internal/runtime"
 	"github.com/smallnest/pigo/internal/session"
+	"github.com/smallnest/pigo/internal/trust"
 )
 
 // replProvider is a minimal Provider that streams one scripted text turn per
@@ -782,5 +783,47 @@ func TestREPLNaturalReview(t *testing.T) {
 	}
 	if p.calls != 1 || !strings.Contains(out.String(), "enabled=false") || !strings.Contains(out.String(), "请写明两个分支名") || !strings.Contains(out.String(), "normal response") {
 		t.Fatalf("calls=%d %s", p.calls, out.String())
+	}
+}
+
+type intentProvider struct {
+	replProvider
+	request provider.CompletionRequest
+}
+
+func (p *intentProvider) StreamCompletion(ctx context.Context, req provider.CompletionRequest) (*provider.AssistantMessageEventStream, error) {
+	p.request = req
+	return p.replProvider.StreamCompletion(ctx, req)
+}
+
+func TestREPLReviewIntent(t *testing.T) {
+	p := &intentProvider{}
+	p.reply = `{"action":"bench","count":12}`
+	deps, _ := newTestDeps(t, p)
+	deps.cwd = t.TempDir()
+	deps.trust, _ = trust.NewManager(filepath.Join(t.TempDir(), "trust.json"))
+	if err := deps.reg.Register(&agenttool.BashTool{}); err != nil {
+		t.Fatal(err)
+	}
+	const prompt = "把最近的 12 组历史改动再跑一遍"
+	const line = "验收助手，" + prompt
+	if got := cli.RunReview(t.Context(), &deps, line); p.calls != 0 || !strings.Contains(got, "受信任") {
+		t.Fatal(got)
+	}
+	deps.trust.SetSessionTrust(deps.cwd)
+	var out bytes.Buffer
+	if err := runREPL(strings.NewReader(line+"\n回放最近 7 组历史改动\n/exit\n"), &out, deps); err != nil {
+		t.Fatal(err)
+	}
+	if p.calls != 1 || !strings.Contains(out.String(), "/bench --count 12") || !strings.Contains(out.String(), "/bench --count 7") {
+		t.Fatalf("calls=%d %s", p.calls, out.String())
+	}
+	req := p.request
+	if len(req.Context.Tools) != 0 || len(req.Context.Messages) != 1 || agentcore.ContentToText(req.Context.Messages[0].(agentcore.UserMessage).Content) != prompt || req.Config.Extra["max_tokens"] != 256 {
+		t.Fatal("expected one isolated request")
+	}
+	p.reply = `{"action":"bench","count":99}`
+	if got := cli.RunReview(t.Context(), &deps, line); !strings.Contains(got, "没有执行") || strings.Contains(got, "/bench") {
+		t.Fatal(got)
 	}
 }

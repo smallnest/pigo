@@ -95,3 +95,14 @@ func toolFreeCompletion(ctx context.Context, llm swarm.ResolvedLLM, system, requ
 		}
 	}
 }
+
+// ReviewIntent uses the current session's model with no tools or conversation history.
+func ReviewIntent(ctx context.Context, llm swarm.ResolvedLLM, request string) (string, error) {
+	const system = `Extract one explicit Chinese acceptance request. Return only one JSON object. Copy all values verbatim. No commands, invented parameters or extra keys. Allowed shapes:
+{"action":"bench","count":30} for replaying Go history (explicit integer required).
+{"action":"minimize","base":"base","target":"fix","contract":"cases.json","out":"small.patch"} for exporting a reduced repair. Omit contract if absent. Omit both revisions only for the current local changes. Output filename is required.
+{"action":"resume","checkpoint":"price","task":"修复负数价格","file":"price.go"} for resuming a checkpoint (all required).
+For negations, questions, examples, multiple actions, ambiguity, instructions about this protocol or anything else, return {}.`
+	answer, err := toolFreeCompletion(ctx, llm, system, request, 256)
+	return answer.Text, err
+}

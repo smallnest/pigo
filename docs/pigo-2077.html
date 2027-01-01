@@ -26,7 +26,17 @@ nav>div{flex-wrap:wrap;gap:0 20px}nav a{padding:10px 0}header strong{color:#b3f4
 <aside><strong>直接写出输入和期望结果</strong>
 <pre>修复负数价格，Price(-2) 应该返回 0，Price(1) 仍然返回 1。</pre>
 <p>在已有常规测试的项目里，交付前自动验收或手动执行 <code>/verify</code> 时，Pigo 会在临时工作树里试这两个例子。第一项从失败变成通过可以证明问题已复现并修复。第二项要求新旧版本都通过。每次最多执行四个单整数输入、整数输出的例子。目标必须能在改动中唯一定位，例子仅适用于可信、无外部副作用的函数。</p>
-<p>要翻报告，直接输入“查看上次验收报告”。要比较两份实现，可输入“帮我比较 fix 和 free，用 cases.json 验收，挑出更好的实现”。Pigo 会固定两个提交，以唯一的合并基准作比较，并显示对应命令。若一个版本是另一个版本的祖先，请明确指定更早的基准。只有匹配本地规则的独立指令才会触发这些操作。</p></aside>
+<p>要翻报告，直接输入“查看上次验收报告”。要比较两份实现，可输入“帮我比较 fix 和 free，用 cases.json 验收，挑出更好的实现”。Pigo 会固定两个提交，以唯一的合并基准作比较，并显示对应命令。若一个版本是另一个版本的祖先，请明确指定更早的基准。</p></aside>
+<h3>用一句话精简补丁、回放历史或恢复验收</h3>
+<p>在 TUI 或 REPL 里单独输入一行。以下说法由本地规则识别，结果会显示对应命令。</p>
+<table><thead><tr><th>在对话框里输入</th><th>执行的命令</th></tr></thead><tbody>
+<tr><td>把 base 到 fix 的改动精简成 small.patch，用 cases.json 验收</td><td><code>/cause minimize base fix --contract cases.json --out small.patch</code></td></tr>
+<tr><td>回放最近 30 组历史改动</td><td><code>/bench --count 30</code></td></tr>
+<tr><td>验收任务 修复负数价格，文件是 price.go，保存检查点 price</td><td><code>/auto run 修复负数价格 --file price.go --checkpoint price</code></td></tr>
+<tr><td>从检查点 price 继续修复负数价格，文件是 price.go</td><td><code>/auto resume 修复负数价格 --file price.go --checkpoint price</code></td></tr>
+</tbody></table>
+<p>精简成功后新建补丁，保留工作区和已有文件。历史回放只选取符合条件的 Go 提交，数量可设为 1 到 100。最后两行配套使用，恢复时任务、文件和代码状态要与保存时一致。若还指定了候选或契约，请在斜杠命令中保留原参数。</p>
+<p>想换个说法，可以输入“验收助手，把最近的 12 组历史改动再跑一遍”。这个前缀只为本次请求开启模型辅助。精简、回放、恢复这三类请求在本地规则未命中时，可由当前模型提取参数。只发送这一句，不带源码、历史消息和工具，最多请求一次，限时 15 秒，输出上限 256 个 token。Pigo 核对操作范围和原文中的参数，仅在受信任的项目中通过已有命令处理器执行。只读模式、缺少内置 bash、识别失败或参数不匹配都会停止。</p>
 <p>Pigo 在 TUI 和 REPL 中提供 <code>/verify</code>。默认验收当前会话最近一次代码任务，报告显示任务、检查范围、候选版本和每条要求的证据。没有可识别的任务时，提示缺少目标，不猜测用户要验收什么。</p>
 <aside><strong>开始使用</strong><p>在受信任且已有提交的 Git 仓库或项目子目录启动 Pigo，允许内置 <code>bash</code> 工具。完成一次代码任务后输入 <code>/verify</code>。任务开始时会保存未提交的改动，验收在临时工作树中进行。报告和基线仅保存在当前进程的会话内。</p></aside>
 <div class="lab" id="preview">
