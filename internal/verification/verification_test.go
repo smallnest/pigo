@@ -201,3 +201,11 @@ func TestRunBeforeAfterRegression(t *testing.T) {
 		t.Fatalf("unexpected before/after result: %+v", res)
 	}
 }
+
+func TestGoTestRecordsDetectorAndBuildErrors(t *testing.T) {
+	data := []byte("{\"Action\":\"output\",\"Output\":\"WARNING: DATA RACE\"}\n{\"Action\":\"fail\",\"Test\":\"TestPrice\",\"Package\":\"shop\"}\n")
+	ledger, status, _ := parseGoTestJSON(data, "[build failed]", nil, nil, nil)
+	if !ledger.RaceDetected || !ledger.BuildFailed || status != StatusFailed {
+		t.Fatalf("ledger=%+v status=%s", ledger, status)
+	}
+}

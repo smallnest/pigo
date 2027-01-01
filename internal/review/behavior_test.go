@@ -110,3 +110,24 @@ func TestBehaviorScopeInGoModule(t *testing.T) {
 		t.Fatal(groups, err)
 	}
 }
+
+func TestRaceRepeatsOnlyKnownAssertion(t *testing.T) {
+	failure := func(kind, name string) verification.Evidence {
+		return verification.Evidence{Executor: kind, CriterionID: "go@./" + kind, Status: verification.StatusFailed, ExitCode: 1, Ledger: &verification.TestLedger{ExecutedTests: []string{name}, FailedTests: []string{name}}}
+	}
+	regular := failure("go_test", "TestNegative")
+	checks := map[string]verification.Evidence{regular.CriterionID: regular}
+	race := failure("race", "TestNegative")
+	if !raceRepeatsFailure(race, checks) || raceRepeatsFailure(failure("race", "TestOther"), checks) || raceRepeatsFailure(race, nil) {
+		t.Fatal("matched unrelated failures")
+	}
+	race.Ledger.RaceDetected = true
+	if raceRepeatsFailure(race, checks) {
+		t.Fatal("ignored a data race")
+	}
+	race.Ledger.RaceDetected = false
+	race.Ledger.BuildFailed = true
+	if raceRepeatsFailure(race, checks) {
+		t.Fatal("ignored a build error")
+	}
+}

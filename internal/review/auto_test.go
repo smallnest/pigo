@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -242,5 +243,24 @@ func TestInterruptedAgentNeverRepurchased(t *testing.T) {
 	o.Resume = true
 	if _, err := Auto(t.Context(), o); err == nil || !strings.Contains(err.Error(), "no selected candidate") || calls != 1 {
 		t.Fatal(err, calls)
+	}
+}
+
+func TestAutoDeepGoRepair(t *testing.T) {
+	needTools(t, "go")
+	if data, err := exec.Command("go", "env", "CGO_ENABLED").Output(); err != nil || strings.TrimSpace(string(data)) != "1" {
+		t.Skip("go test -race requires cgo")
+	}
+	dir := initGateTestRepo(t, map[string]string{
+		"go.mod":        "module example.org/shop\n\ngo 1.24\n",
+		"price.go":      "package shop\nfunc Price(n int) int { return n }\n",
+		"price_test.go": "package shop\nimport \"testing\"\nfunc TestNegative(t *testing.T){if Price(-2)!=0 {t.Fail()}}\n",
+	})
+	writeProject(t, dir, "price.go", "package shop\nfunc Price(n int) int { return max(n,0) }\n")
+	r := runAuto(t, AutoOptions{Cwd: dir, Task: "修复负数价格", Deep: true, MaxRuns: 16, Timeout: 2 * time.Minute}, "satisfied")
+	for _, trial := range r.Cause.Trials {
+		if len(trial.Checks) != 3 || trial.Checks[2].Executor != "race" || trial.Checks[2].Status != trial.Checks[1].Status {
+			t.Fatalf("incomplete %s: %+v", trial.Stage, trial.Checks)
+		}
 	}
 }

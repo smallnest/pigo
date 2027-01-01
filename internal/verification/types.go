@@ -76,6 +76,9 @@ type Evidence struct {
 // TestLedger records expected versus actually executed tests so zero-match runs
 // or dropped tests can never masquerade as a pass.
 type TestLedger struct {
+	// A build or race detector failure cannot be explained by matching test names.
+	BuildFailed  bool `json:"build_failed,omitempty"`
+	RaceDetected bool `json:"race_detected,omitempty"`
 	// Observations are explicit PIGO_OBSERVE lines, never arbitrary log output.
 	Observations  map[string][]string `json:"observations,omitempty"`
 	ExpectedTests []string            `json:"expected_tests,omitempty"`

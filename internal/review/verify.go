@@ -461,6 +461,11 @@ func runInTree(ctx context.Context, b *workspace.Baseline, tree, scope, base str
 			return nil, err
 		}
 		out = append(out, ev...)
+		// A named failure can be the regression we are trying to reproduce.
+		// Collect the race run too, so both snapshots have comparable evidence.
+		if c.Verifier == "go_test" && len(ev) == 1 && namedGoFailure(ev[0]) {
+			continue
+		}
 		if len(ev) == 0 || ev[0].Status != verification.StatusPassed {
 			blocked[group] = true
 		}
