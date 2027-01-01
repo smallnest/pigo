@@ -203,6 +203,18 @@ func (report *GateOutcome) assess(c contract, planID, baselineID string, compara
 	report.Coverage = coverage
 	for _, r := range c.items {
 		item := evaluateItem(r, old, now, comparable)
+		if r.Source == "example" {
+			item = report.exampleResult(r)
+		} else if r.Source == "inferred" && r.Regression && comparable && item.Status == "unknown" {
+			for _, candidate := range c.items {
+				pair, ok := report.Examples[candidate.Text]
+				if ok && pair.Before == "fail" && pair.After == "pass" && pair.Verdict == "satisfied" {
+					item.Case, item.Before, item.After = candidate.Text, pair.Before, pair.After
+					item.Status, item.Reason = "satisfied", "reproduced and fixed"
+					break
+				}
+			}
+		}
 		report.Requirements = append(report.Requirements, item)
 		switch item.Status {
 		case "satisfied":

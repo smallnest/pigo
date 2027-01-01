@@ -266,6 +266,10 @@ func (g *DeliveryGate) evaluate(ctx context.Context, t *task, mode string, auto 
 			return unknown(t, ctx.Err().Error())
 		}
 	}
+	report.checkExamples(ctx, contract, scope, ps, t.base, current)
+	if ctx.Err() != nil {
+		return unknown(t, ctx.Err().Error())
+	}
 	if stamp != fingerprint(ctx, cwd) {
 		return unknown(t, "files changed during verification")
 	}
@@ -278,6 +282,11 @@ func (g *DeliveryGate) evaluate(ctx context.Context, t *task, mode string, auto 
 	racePassed := false
 	contractLines, missing := report.assess(contract, plan.ID, baseline.ID, len(replayGaps) == 0 && current.ID != baseline.ID)
 	lines = append(lines, contractLines...)
+	for _, req := range report.Requirements {
+		if req.Source == "example" && req.Status == "violated" {
+			failures = append(failures, req.Text+" · "+req.Reason)
+		}
+	}
 	gaps = append(gaps, missing...)
 	if paired {
 		lines = append(lines, "Baseline "+t.base.ID+" → "+current.ID)

@@ -34,8 +34,9 @@ type GateConfig struct {
 
 // GateOutcome summarizes the final result of the last gate evaluation in a run.
 type GateOutcome struct {
-	Strategy         *Strategy          `json:"strategy,omitempty"`
-	Independent      *IndependentReview `json:"independent_review,omitempty"`
+	Strategy         *Strategy              `json:"strategy,omitempty"`
+	Independent      *IndependentReview     `json:"independent_review,omitempty"`
+	Examples         map[string]ProbeResult `json:"examples,omitempty"`
 	failures         []string
 	ContractID       string                  `json:"contract_id,omitempty"`
 	Requirements     []RequirementResult     `json:"requirements,omitempty"`

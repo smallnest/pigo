@@ -62,6 +62,9 @@ func (c *contract) add(r Requirement) {
 // A bare checklist line is a manual requirement. An explicit binding works
 // across languages, even for case names containing whitespace or punctuation.
 func (c *contract) addLine(line, source, check string, regression bool) {
+	if (source == "acceptance" || source == "checklist" || source == "task") && c.addExample(strings.TrimSuffix(line, "。")) {
+		return
+	}
 	title, selector, bound := strings.Cut(line, "=>")
 	title = strings.TrimSpace(title)
 	if bound {
@@ -117,13 +120,17 @@ func taskContract(prompt string) contract {
 			continue
 		}
 		inList = false
-		// Preserve explicit constraints without guessing a test from prose.
-		if !strings.HasPrefix(line, "The implementation plan above") {
-			for _, clause := range constraint.FindAllString(line, -1) {
-				c.addLine(strings.TrimLeft(clause, "，,。；; "), "task", "", false)
+		for _, clause := range strings.FieldsFunc(line, func(r rune) bool { return strings.ContainsRune("，,。；;", r) }) {
+			if c.addExample(clause) {
+				continue
 			}
+			if !strings.HasPrefix(line, "The implementation plan above") {
+				for _, part := range constraint.FindAllString(strings.TrimSpace(clause), -1) {
+					c.addLine(part, "task", "", false)
+				}
+			}
+			names = append(names, testName.FindAllString(clause, -1)...)
 		}
-		names = append(names, testName.FindAllString(line, -1)...)
 	}
 	for _, name := range names {
 		if !slices.ContainsFunc(c.items, func(r Requirement) bool { return r.Test == name }) {
@@ -137,7 +144,7 @@ func taskContract(prompt string) contract {
 				named = append(named, i)
 			}
 		}
-		if len(named) == 1 {
+		if len(named) == 1 && !slices.ContainsFunc(c.items, func(r Requirement) bool { return r.Source == "example" }) {
 			c.items[named[0]].Regression = true
 		} else {
 			c.inferRepair()
