@@ -24,6 +24,35 @@ func TestLookupProviderSpec_Hit(t *testing.T) {
 	}
 }
 
+func TestInfronExplicitProvider(t *testing.T) {
+	const id = "openai/gpt-4o-mini"
+	env := func(k string) string {
+		return map[string]string{"INFRON_API_KEY": "gateway", "OPENROUTER_API_KEY": "router"}[k]
+	}
+	spec, ok := LookupProviderSpec("infron")
+	if !ok || spec.Protocol != ProtocolOpenAI || spec.AuthScheme != AuthBearer ||
+		ResolveBaseURL(spec, "", env) != "https://llm.onerouter.pro/v1" {
+		t.Fatalf("unexpected Infron spec: %+v", spec)
+	}
+
+	// An explicit provider must win without taking over the shared model ID.
+	for _, tc := range []struct{ flag, name, key string }{
+		{"infron", "infron", "gateway"},
+		{"", "openrouter", "router"},
+	} {
+		p, name, err := ResolveProvider(id, "", "", tc.flag, env)
+		if err != nil || name != tc.name || p.Name() != tc.name {
+			t.Fatalf("provider flag %q: got %q, %v, want %q", tc.flag, name, err, tc.name)
+		}
+		if ResolveAPIKey(name, env) != tc.key {
+			t.Errorf("wrong credential for %q", name)
+		}
+		if models := p.Models(); len(models) != 1 || models[0].ID != id {
+			t.Errorf("%q models = %+v, want the full ID %q", name, models, id)
+		}
+	}
+}
+
 func TestLookupProviderSpec_Miss(t *testing.T) {
 	if _, ok := LookupProviderSpec("does-not-exist"); ok {
 		t.Errorf("LookupProviderSpec(does-not-exist): expected miss, got hit")
@@ -121,7 +150,7 @@ func TestRegistryContainsAllExpectedProviders(t *testing.T) {
 		"anthropic", "openai", "ant-ling", "deepseek", "nvidia", "google",
 		"groq", "cerebras", "xai", "openrouter", "vercel-ai-gateway", "zai",
 		"zai-coding-cn", "mistral", "minimax", "minimax-cn", "moonshotai",
-		"moonshotai-cn", "huggingface", "fireworks", "together", "novita", "opencode",
+		"moonshotai-cn", "huggingface", "fireworks", "together", "infron", "novita", "opencode",
 		"opencode-go", "kimi-coding", "xiaomi", "xiaomi-token-plan-cn",
 		"xiaomi-token-plan-ams", "xiaomi-token-plan-sgp",
 		"qianfan", "volcengine", "dashscope", "hunyuan",

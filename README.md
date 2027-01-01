@@ -1409,6 +1409,7 @@ git push origin v0.2.0
 | `huggingface` | `HF_TOKEN` | `https://router.huggingface.co/v1` | openai |
 | `fireworks` | `FIREWORKS_API_KEY` | `https://api.fireworks.ai/inference` | openai |
 | `together` | `TOGETHER_API_KEY` | `https://api.together.ai/v1` | openai |
+| `infron` | `INFRON_API_KEY` | `https://llm.onerouter.pro/v1` | openai |
 | `novita` | `NOVITA_API_KEY` | `https://api.novita.ai/openai/v1` | openai |
 | `opencode` | `OPENCODE_API_KEY` | `https://opencode.ai/zen` | openai |
 | `opencode-go` | `OPENCODE_API_KEY` | `https://opencode.ai/zen/go` | openai |
@@ -1426,6 +1427,8 @@ git push origin v0.2.0
 | `google-vertex` | `GOOGLE_CLOUD_API_KEY`（或 ADC）+ `GOOGLE_CLOUD_PROJECT` + `GOOGLE_CLOUD_LOCATION` | `https://{location}-aiplatform.googleapis.com` | openai |
 | `cloudflare-workers-ai` | `CLOUDFLARE_API_KEY` + `CLOUDFLARE_ACCOUNT_ID` | `https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1` | openai |
 | `cloudflare-ai-gateway` | `CLOUDFLARE_API_KEY` + `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_GATEWAY_ID` | `https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/anthropic` | anthropic |
+
+使用 [Infron](https://infron.ai/docs/frameworks-and-integrations/openai-sdk) 时显式指定 Provider 并保留完整的模型 ID，例如 `pigo --provider infron --model openai/gpt-4o-mini`。省略 `--provider infron` 时，该模型 ID 仍使用 OpenRouter 预置。
 
 > base_url 覆盖优先级：`--base-url` > provider 专有 `*_BASE_URL` 环境变量 > 泛化 `<PROVIDER>_BASE_URL`（provider 名大写、`-` 转 `_`）> 注册表默认值。任意 Provider 也支持泛化的 `<PROVIDER>_API_KEY` 约定作为 Key 回退。
 
