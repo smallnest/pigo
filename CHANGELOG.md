@@ -11,6 +11,24 @@ interactive REPL/TUI.
 
 ## [Unreleased]
 
+## [0.5.46] - 2027-01-01
+
+### Added
+- Run `/auto`, `/behavior`, `/cause` and `/bench` in the TUI or REPL. Use
+  `/verify --status` to check the active review settings and permission limits.
+- Use supported Chinese requests to inspect verification results or compare
+  branches. When choosing between two implementations, Pigo can resolve a
+  unique merge base and run the comparison against the pinned commits.
+- Include up to four integer input/output examples in a coding request, such as
+  `Price(-2) 应该返回 0，Price(1) 仍然返回 1`. Review checks these examples in
+  temporary worktrees and reports unclear targets as unknown. See the
+  [session examples](https://github.com/smallnest/pigo/blob/v0.5.46/README.md#直接说出要检查的行为).
+
+### Fixed
+- Deep Go verification now collects race-enabled test results even when a
+  named regression fails on the original code. Matching assertion failures
+  can establish a repair while build errors and detected races still block it.
+
 ## [0.5.45] - 2027-01-01
 
 ### Added
@@ -957,7 +975,8 @@ coding agent.
   `provider`, `agenttool`, and `runtime` leaf packages with a verified layering
   DAG. (#74–#79)
 
-[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.45...HEAD
+[Unreleased]: https://github.com/smallnest/pigo/compare/v0.5.46...HEAD
+[0.5.46]: https://github.com/smallnest/pigo/compare/v0.5.45...v0.5.46
 [0.5.45]: https://github.com/smallnest/pigo/compare/v0.5.44...v0.5.45
 [0.5.44]: https://github.com/smallnest/pigo/compare/v0.5.43...v0.5.44
 [0.5.43]: https://github.com/smallnest/pigo/compare/v0.5.42...v0.5.43
