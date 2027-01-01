@@ -10,11 +10,12 @@ import (
 )
 
 type causeSearch struct {
-	judge   *competitionJudge
-	report  *CauseReport
-	set     *workspace.InterventionSet
-	cache   map[string]int
-	reserve int
+	progress *autoProgress
+	judge    *competitionJudge
+	report   *CauseReport
+	set      *workspace.InterventionSet
+	cache    map[string]int
+	reserve  int
 }
 
 func (s *causeSearch) run(ctx context.Context, ids []int, stage string, fresh bool) (CauseTrial, error) {
@@ -58,7 +59,7 @@ func (s *causeSearch) run(ctx context.Context, ids []int, stage string, fresh bo
 	if !fresh {
 		s.cache[key] = t.ID
 	}
-	if stage == "confirm_selection" {
+	if stage == "confirm_selection" || s.progress != nil && stage == "confirm_full" && r.Trials[0].Verdict == "satisfied" {
 		r.Patch = c.Patch
 	}
 	return t, nil
@@ -88,6 +89,29 @@ func (s *causeSearch) execute(ctx context.Context, all []int, minimize bool) err
 		return err
 	}
 	switch {
+	case before.Verdict == "satisfied" && s.progress != nil:
+		if full.Verdict != "satisfied" {
+			r.Reason = "candidate failed or incomplete with passing base"
+			if full.Verdict == "violated" {
+				r.Verdict = "not_fixed"
+			}
+			return nil
+		}
+		for _, trial := range []CauseTrial{before, full} {
+			replay, e := s.run(ctx, trial.Included, "confirm_"+trial.Stage, true)
+			if e != nil {
+				return e
+			}
+			if !sameTrial(trial, replay) {
+				r.Patch = nil
+				r.Reason = "unstable control"
+				return nil
+			}
+		}
+		r.Verdict = "no_failure"
+		r.PatchDigest = full.PatchDigest
+		r.Reason = "both versions pass; no demonstrated repair"
+		return nil
 	case before.Verdict == "satisfied":
 		r.Verdict = "no_failure"
 		r.Reason = "base already passes, no observed failure to explain"
@@ -231,6 +255,26 @@ func (s *causeSearch) analyze(ctx context.Context, all []int) error {
 // been tried against this exact selection, not an earlier superset.
 func (s *causeSearch) reduce(ctx context.Context, all []int) ([]int, error) {
 	kept := slices.Clone(all)
+	if s.progress != nil && len(s.progress.Kept) > 0 {
+		hint := s.progress.Kept
+		if !slices.IsSorted(hint) || !slices.Equal(slices.Compact(slices.Clone(hint)), hint) || hint[0] < 1 || hint[len(hint)-1] > len(all) {
+			return nil, fmt.Errorf("invalid checkpoint selection")
+		}
+		t, err := s.run(ctx, hint, "resume_subset", false)
+		if err != nil {
+			return nil, err
+		}
+		if t.Verdict == "satisfied" {
+			kept = slices.Clone(hint)
+			for _, id := range all {
+				if !slices.Contains(kept, id) {
+					g := &s.report.Groups[id-1]
+					g.Effect = "removed"
+					g.Without = t.ID
+				}
+			}
+		}
+	}
 	for width := (len(kept) + 1) / 2; width > 0; {
 		reduced := false
 		for start := 0; start < len(kept); start += width {
@@ -252,6 +296,12 @@ func (s *causeSearch) reduce(ctx context.Context, all []int) ([]int, error) {
 				g.Without = t.ID
 			}
 			kept = subset
+			if s.progress != nil {
+				s.progress.Kept = kept
+				if err := s.progress.save(); err != nil {
+					return nil, err
+				}
+			}
 			reduced = true
 			break
 		}

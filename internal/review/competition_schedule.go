@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/smallnest/pigo/internal/verification"
@@ -64,22 +63,12 @@ func planWorkers(o CompetitionOptions, baselineFailed bool) ([]worker, *Schedule
 		}
 	}
 	pool = pool[:min(len(pool), capacity)]
-	s := &Schedule{Risk: "low", Limit: len(pool), TokensPerWorker: o.MaxTokens / len(pool)}
-	task := strings.ToLower(o.Task + " " + strings.Join(o.Files, " "))
-	contains := func(terms ...string) bool {
-		return slices.ContainsFunc(terms, func(x string) bool { return strings.Contains(task, x) })
+	policy := classify(o.Task, o.Files, o.Contract != nil, o.Deep)
+	if o.strategy != nil {
+		policy = *o.strategy
 	}
-	wanted := 1
-	if len(o.Files) > 1 || o.Contract != nil || o.Deep || contains("api", "refactor", "重构", "兼容", "interface") {
-		s.Risk = "medium"
-		wanted = 2
-		s.Reasons = append(s.Reasons, "cross-file, interface or contract work")
-	}
-	if contains("race", "lock", "concurr", "auth", "payment", "migration", "security", "并发", "锁", "支付", "权限", "一致性", "迁移") {
-		s.Risk = "high"
-		wanted = 3
-		s.Reasons = append(s.Reasons, "concurrency, data or trust boundary")
-	}
+	s := &Schedule{Risk: policy.Risk, Reasons: slices.Clone(policy.Reasons), Limit: len(pool), TokensPerWorker: o.MaxTokens / len(pool)}
+	wanted := policy.Workers
 	if baselineFailed {
 		wanted = max(wanted, 2)
 		if s.Risk == "low" {

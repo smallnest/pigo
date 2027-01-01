@@ -140,6 +140,9 @@ func AnalyzeCause(ctx context.Context, o CauseOptions) (*CauseReport, error) {
 	if err != nil {
 		return nil, err
 	}
+	return analyzeFrozen(ctx, o, base, target, nil)
+}
+func analyzeFrozen(ctx context.Context, o CauseOptions, base, target *workspace.Baseline, progress *autoProgress) (*CauseReport, error) {
 	scope, err := moduleScope(base.RepoRoot, o.Cwd)
 	if err != nil {
 		return nil, err
@@ -168,7 +171,7 @@ func AnalyzeCause(ctx context.Context, o CauseOptions) (*CauseReport, error) {
 		r.Reason = strings.Join(judge.gaps, ", ")
 		return r, nil
 	}
-	search := causeSearch{judge: &judge, report: r, set: set, cache: map[string]int{}}
+	search := causeSearch{progress: progress, judge: &judge, report: r, set: set, cache: map[string]int{}}
 	if err := search.execute(ctx, all, o.Minimize); err != nil {
 		return nil, err
 	}

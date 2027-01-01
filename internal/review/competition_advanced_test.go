@@ -74,15 +74,16 @@ class Demo(unittest.TestCase):
 }
 
 func TestCompetitionAgentIndependentRepair(t *testing.T) {
+	// Use a fractional sentinel so a snapshot ID like base-15ba2ca3a145 cannot match.
 	needTools(t, "python3")
 	dir := initGateTestRepo(t, map[string]string{"price.py": "def price(n): return n\n", "test_price.py": `import unittest, price
 class Secret(unittest.TestCase):
-    def test_hidden(self): self.assertEqual(price.price(-15),0)
+    def test_hidden(self): self.assertEqual(price.price(-15.375),0)
 `})
 	makeAgent := func(which int) Implementer {
 		turn := 0
 		return Implementer{fmt.Sprint(which), func(ctx context.Context, input string, budget int) (ReviewAnswer, error) {
-			if strings.Contains(input, "-15") || strings.Contains(input, "test_hidden") || strings.Contains(input, "Secret") || budget != 512 {
+			if strings.Contains(input, "-15.375") || strings.Contains(input, "test_hidden") || strings.Contains(input, "Secret") || budget != 512 {
 				t.Errorf("leaked test information or wrong budget %s %d", input, budget)
 			}
 			turn++

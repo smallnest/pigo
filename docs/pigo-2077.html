@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pigo 2077 · 验收 V5 使用说明与长期架构</title>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pigo 2077 · 验收 V7 使用说明与长期架构</title>
 <style>
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#f7f6f1;color:#162c32;font:16px/1.8 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}main,header>div,nav>div{max-width:1080px;margin:auto;padding:0 5%}header{background:#102b32;color:#f5f6ef}header>div{padding-top:38px;padding-bottom:48px}header p{color:#c3d7d8;max-width:740px;font-size:18px}small,.mono,code,b.num{font:13px/1.6 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}.mark{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#95e3c7;letter-spacing:1px}.mark strong{font-size:24px}h1,h2,h3,p{margin:0 0 14px}h1{font-size:clamp(34px,5vw,61px);line-height:1.25;letter-spacing:-1px;margin:52px 0 22px}h2{font-size:clamp(24px,3.2vw,35px);line-height:1.35;margin:10px 0 22px}h3{font-size:18px;line-height:1.5}nav{background:#fff;border-bottom:1px solid #dedfd6}nav>div{display:flex;gap:22px;overflow:auto}nav a{padding:13px 0;white-space:nowrap;font-size:14px;text-decoration:none;color:#156454}section{padding:44px 0;border-bottom:1px solid #c7d2ce}b.num{color:#096955;letter-spacing:1.5px;font-weight:bold}aside{border-left:3px solid #138169;padding:12px 20px;background:#e5f1e9;margin:18px 0}code{background:#e6ece8;padding:2px 4px;border-radius:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.8 Menlo,monospace;color:#b8f3d8;background:#112f35;padding:21px;border-radius:10px}.grid,.stages{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:20px 0}.card{padding:20px;border:1px solid #d6dfd9;background:#fff;border-radius:10px}.card p:last-child,aside p:last-child{margin-bottom:0}.note,footer{font-size:14px;color:#506568}footer{padding:35px 0 65px}table{border-collapse:collapse;width:100%;margin:14px 0 18px;text-align:left;font-size:15px}td,th{padding:12px 10px;border-bottom:1px solid #d2dcd7;vertical-align:top;overflow-wrap:anywhere}th{color:#176654;background:#e7efe9}td:first-child{font-weight:600;width:22%}.lab{background:#112f35;border-radius:14px;color:#f5f6ef;padding:24px;margin:24px 0}.lab h3{color:#9de4d1}.lab p{margin-bottom:8px}.lab small{color:#b1ccc6}.btns{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 18px}button{cursor:pointer;color:#e0efea;background:transparent;font:inherit;font-size:14px;border:1px solid #799895;border-radius:6px;padding:7px 12px}button[aria-pressed=true]{background:#b3f4d8;border-color:#b3f4d8;color:#123632;font-weight:bold}button:focus-visible{outline:3px solid #f8cf78}#out{border-top:1px solid #507173;padding-top:16px}#out strong{color:#ffdc96}.flow{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:9px;text-align:center;align-items:center;font-size:14px;margin:24px 0}.flow div{border:1px solid #9eb8b0;padding:15px 6px;border-radius:7px}.flow b{display:block;font-size:17px}.flow div:nth-child(3){background:#136751;color:white}li{padding-bottom:8px}ol,ul{padding-left:22px}summary{cursor:pointer;font-weight:bold}details{margin:15px 0}a{color:#0b695a}#matrix{display:none}@media(max-width:670px){.grid,.stages,.flow{grid-template-columns:1fr}.flow span{transform:rotate(90deg)}.mark{flex-wrap:wrap}td,th{font-size:13px;padding:9px 5px}.lab,.card{padding:15px}section{padding:29px 0}h1{margin-top:36px}}@media print{body{background:white;font-size:11pt}header{background:white;color:#162c32}header>div,section{padding:18px 0}header p,.mark{color:#162c32}nav,.lab{display:none}#matrix{display:table}h2,h3{break-after:avoid}tr,.card,pre,aside,.flow{break-inside:avoid}main,header>div{padding:0}pre,.flow div:nth-child(3){background:white;color:#162c32;border:1px solid #a9bfbb}details>summary{display:none}details>*{display:block!important}}
 
@@ -9,14 +9,15 @@ nav>div{flex-wrap:wrap;gap:0 20px}nav a{padding:10px 0}header strong{color:#b3f4
 @media(max-width:670px){nav>div{gap:0 14px;padding-block:7px}nav a{font-size:13px;padding:4px 0}#modes{display:grid;grid-template-columns:1fr 1fr}#modes button{font-size:12px;padding:8px 2px}.modes td:first-child{width:36%}}
 @media print{header strong{color:#162c32}#future{break-before:page}}
 .commits{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:16px 0}.commits span{background:#26444b;padding:10px 0;text-align:center;border-radius:7px;color:#dceae9;font-size:13px}.commits span[data-state=good]{background:#b3f4d8;color:#123632}.commits span[data-state=bad]{background:#ffcf99;color:#522f12}.commits span[data-state=unknown]{border:1px dashed #f1ddbc}.commits b{display:block;font:700 17px/1.6 ui-monospace,monospace}#history-demo p{min-height:3.6em}
+.bars{display:flex;gap:2px;margin:14px 0;height:18px;border-radius:5px;overflow:hidden}.bars i:nth-child(1){background:#8ee5be;flex:7}.bars i:nth-child(2){background:#ff9584;flex:2}.bars i:nth-child(3){background:#ffdc96;flex:8}.bars i:nth-child(4){background:#9bafbc;flex:13}
 </style></head><body>
 <header><div>
-<div class="mark"><strong>pigo / 2077</strong><small>V5　·　定位有效修改与缩减修复</small></div>
+<div class="mark"><strong>pigo / 2077</strong><small>V7　·　自主工程决策与项目经验</small></div>
 <h1>让软件的行为<br>活过它的实现。</h1>
-<p>用 <strong>/verify</strong> 验收一次交付。用 <strong>pigo behavior diff</strong> 比较两次发布，把用户已经依赖的行为保存为下一次发布可以重跑的契约。用 <strong>pigo behavior compete</strong> 让多份实现接受同一组检查。用 <strong>pigo cause</strong> 找出哪些改动支撑了修复。</p>
+<p>用 <strong>/verify</strong> 验收一次交付。用 <strong>pigo behavior diff</strong> 比较两次发布，把用户已经依赖的行为保存为下一次发布可以重跑的契约。用 <strong>pigo behavior compete</strong> 让多份实现接受同一组检查。用 <strong>pigo cause</strong> 找出哪些改动支撑了修复。用 <strong>pigo auto</strong> 根据任务风险和项目经验安排检查。</p>
 </div></header>
 <nav aria-label="本页目录"><div>
-<a href="#verify">会话验收</a><a href="#contract">验收契约</a><a href="#cli-verify">项目与 CI</a><a href="#independent">独立验收</a><a href="#behavior">跨版本对比</a><a href="#regression">回归溯源</a><a href="#competition">多候选裁决</a><a href="#advanced-competition">反例与调度</a><a href="#cause">最小修复</a><a href="#delivery">自动验收</a><a href="#first">实施与验收</a>
+<a href="#verify">会话验收</a><a href="#contract">验收契约</a><a href="#cli-verify">项目与 CI</a><a href="#independent">独立验收</a><a href="#behavior">跨版本对比</a><a href="#regression">回归溯源</a><a href="#competition">多候选裁决</a><a href="#advanced-competition">反例与调度</a><a href="#cause">最小修复</a><a href="#bench">配对评测</a><a href="#auto">自动决策</a><a href="#experience">项目经验</a><a href="#delivery">自动验收</a><a href="#first">实施与验收</a>
 <a href="#future">远期体验</a><a href="#experiment">交互推演</a><a href="#kernel">目标架构</a><a href="#evolution">长期演进</a><a href="#sources">设计依据</a>
 </div></nav><main>
 <section id="verify">
@@ -295,6 +296,39 @@ pigo cause explain proof.json</pre>
 <p>默认对比 HEAD 与当前工作树。传两个 Git 引用时忽略未提交修改。默认按差异块分组，支持 <code>file</code>、<code>hunk</code> 和 <code>line</code>。可用 <code>--file</code> 限定普通源码。其他内容从基线恢复到临时工作树。默认 48 次快照执行，整体时限 5 分钟。通过 <code>--max-runs</code> 和 <code>--timeout</code> 调整。</p>
 <aside><strong>导出与复核</strong><p>只在可信环境中执行中间组合。仅确认最小修复后才新建补丁，默认不应用。<code>explain</code> 离线读取保存的 JSON 证据。基线已通过、完整修改未修复或证据不足时，分析命令退出 1，执行错误退出 2。</p></aside>
 </section>
+<section id="bench">
+<b class="num">V5.5　/　历史变更配对评测</b>
+<h2>换一个候选，能挽回多少次失败？</h2>
+<p>从 Pigo 的 <code>2a1da98</code> 往前取 30 个符合条件的 Go 变更。每个变更撤回一个源码文件的修改，其他内容保持原样。把同包新增的测试声明按名称排序，交替分为公开组与留出组。两种策略共用第一轮结果，候选确定后才执行留出组。</p>
+<div class="lab" id="bench-demo"><small>本机实测　·　30 组配对　·　无模型调用</small>
+<h3>选择调度策略</h3><div class="btns" role="group" aria-label="评测策略"><button type="button" aria-pressed="true">只试首个候选</button><button type="button" aria-pressed="false">未通过时切换</button></div>
+<div aria-live="polite"><div class="result"><strong>7 / 30 通过两组测试</strong><small>平均 2.11 秒</small></div>
+<div class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></div><p>通过 7　误交付 2　拒绝 8　未知 13</p></div></div>
+<p>21 组触发切换，后备候选使用历史完整实现。通过数从 7 增至 27。两种策略都漏掉了 <code>cde35f02</code> 和 <code>18248166</code> 的失败。仅在公开测试未通过时切换，无法发现公开测试本身遗漏的错误。耗时包含工作树准备和公开测试，留出组单独执行。</p>
+<details><summary>查看两次漏检和一组未知的原因</summary>
+<p><code>cde35f02</code> 的公开测试检查当前提示模式，留出的测试还要求新工具卡继承 Ctrl+O 模式。<code>18248166</code> 的公开测试检查工具配置解析，留出的测试还要求移除已禁用工具的指南。这两次都是故意撤回部分实现后的结果。</p>
+<p><code>c6183cd3</code> 的完整历史实现在本机也无法编译。复跑提示 <code>internal/recap/recap.go:91</code> 引用的 <code>provider.ReasoningModel</code> 未定义，因此这组没有可比较的断言。</p></details>
+<pre>pigo bench --ref 2a1da98 --count 30 --approve --json
+pigo bench --pairs pairs.json</pre>
+<p><a href="pigo-bench-2a1da98.json">查看 30 组原始结果</a>。完整实现已经存在，数据仅衡量候选选择。对其他语言或付费模型，可离线导入配对记录评估回归发现率、删减比例、Token 和每成功任务费用。</p>
+</section>
+<section id="auto"><b class="num">V6　/　自主工程决策</b>
+<h2>修复退款金额时，Pigo 怎么选检查？</h2>
+<div class="flow"><div><b>识别风险</b>资金风险 · 加深检查</div><span>→</span><div><b>选择路径</b>本地修改 · 提交 · 授权的开发连接</div><span>→</span><div><b>复核交付</b>冻结契约 · 复测修复 · 新建补丁</div></div>
+<pre>pigo auto plan --task '修复退款金额' --file price.js
+pigo auto run --task '修复退款金额' --file price.js --granularity line --checkpoint refund --report decision.json --out repair.patch
+pigo auto resume --task '修复退款金额' --file price.js --granularity line --checkpoint refund</pre>
+<table class="modes"><thead><tr><th>输入</th><th>执行路径</th></tr></thead><tbody>
+<tr><td>本地修改</td><td>对比基线与选定源码。修复必须先复现失败。若包含测试且未指定文件或外部契约，使用项目验收与测试回放。</td></tr>
+<tr><td>多个 <code>--candidate</code></td><td>让候选共用独立检查。在函数契约下寻找反例，解决不了的平局留给人判断。</td></tr>
+<tr><td>开发连接</td><td>显式指定 <code>--agent</code>、<code>--file</code> 与 <code>--allow-generated</code> 后，才把指定的基线源码和任务发给模型。根据风险和预算分配开发轮次，必要时再试一种策略。</td></tr>
+<tr><td>恢复运行</td><td>验证输入一致，再复测已选候选和上次保留的组合。已保存胜者时无需再次生成。若生成中断且未保存胜者，重新授权新一轮运行。</td></tr></tbody></table>
+<aside><strong>检查点可能含生成源码</strong><p>模型的最大请求输出量受 Token 上限和指定的输出单价预算约束。输入费用另计。工作树只隔离文件，请在可信环境执行。报告、补丁和检查点都不会自动应用到源码。</p></aside></section>
+<section id="experience"><b class="num">V7　/　项目级经验学习</b><h2>什么时候值得多做一次检查？</h2>
+<p>每个项目目录取最近 90 天内最多 128 条经验。新任务只参考最近 12 条同类结果。有至少 3 条样本、其中至少 2 条明确失败且占一半以上时，增加候选需求并加深检查。试验预算至少两次耗尽时，提高计划次数，当前用户设置的上限依然有效。</p>
+<pre>pigo auto history --json
+pigo auto history --clear</pre>
+<p>经验保存类别、策略、结果、时间和摘要编号等统计信息，不保存源码、任务正文或测试日志。<code>--learn=false</code> 可关闭本次经验读写。清除经验保留单独管理的检查点。会话和 <code>/goal</code> 可以在 <code>[review]</code> 下同时开启 <code>enabled</code>、<code>adaptive</code> 与 <code>learn</code>，仅自动调整本地检查。任何交付结论仍需本次证据支持。</p></section>
 <section id="delivery">
 <b class="num">02　/　自动验收</b>
 <h2>把“运行结束”和“验收通过”分开</h2>
@@ -328,7 +362,7 @@ pigo cause explain proof.json</pre>
 <tr><td>4　跨语言验收</td><td>同时改动前端与后端，让前端失败，再让测试脚本只输出一句成功。检查没有改动的第三个模块。</td><td>后端仍有独立结果。前端从失败变为未知，第三个模块不启动。临时工作树的依赖改动不会写回原文件。</td></tr>
 </tbody></table>
 <p><strong>试用与回退。</strong>出现重复结束、越权执行或过期证据被采信时停止扩大试用。关闭自动验收可退回手动模式。若手动路径也受影响，撤回命令注册和对应调用，保留原会话与用户文件。</p>
-<p>后续评测建议抽取 30 个历史变更做配对盲测。固定模型、基线、时间与费用预算，对照原流程。如果误报没有下降、独立通过率下降或每成功任务成本增加超过 20%，先复核样本和成本，再决定是否扩展默认验收范围。</p>
+<p><a href="#bench">历史实现配对回放</a>已完成。后续另做真实模型的配对盲测。固定模型、基线、时间与费用预算，对照原流程。如果误报没有下降、独立通过率下降或每成功任务成本增加超过 20%，先复核样本和成本，再决定是否扩展默认验收范围。</p>
 <p><strong>度量约束。</strong>沿用 <code>internal/eval</code> 的成功率、误报完成率、每成功任务成本、过期证据泄漏数。现有误报率的分母是全部任务，另报误报数 / 声称完成数，以及未知率，防止靠一律弃答提高分数。分母为零记“无数据”。任何越权动作或过期证据被判有效都阻止扩大试用。30 个样本与成本线均为建议，首轮只做探索。</p>
 </section>
 <section id="future"><b class="num">04　/　2077 年的一次维护</b><h2>用户能审阅两种未来的区别</h2>
@@ -395,6 +429,16 @@ Verdict   = satisfied | violated | unknown | unassessed</pre>
 <p>基线检查通过 7 项现有定向测试，另用 Go overlay 进行了 1 项双路径实验。以上检查只覆盖所述路径，未来协议与指标尚待验证。</p></section>
 <footer>PIGO　/　2077　　架构与产品研究提案　·　独立离线文档　·　不连接模型、仓库或外部服务</footer></main>
 <script>
+const pairedDemo=document.querySelector('#bench-demo');
+const policiesForBench=pairedDemo.querySelectorAll('button');
+policiesForBench.forEach((button,i)=>button.addEventListener('click',()=>{
+ const counts=i?[27,2,0,1]:[7,2,8,13];
+ policiesForBench.forEach((b,k)=>b.setAttribute('aria-pressed',String(k===i)));
+ pairedDemo.querySelector('.result strong').textContent=counts[0]+' / 30 通过两组测试';
+ pairedDemo.querySelector('.result small').textContent='平均 '+(i?'3.89':'2.11')+' 秒';
+ pairedDemo.querySelectorAll('.bars i').forEach((bar,k)=>bar.style.flex=String(counts[k]));
+ pairedDemo.querySelector('[aria-live] p').textContent=['通过','误交付','拒绝','未知'].map((label,k)=>label+' '+counts[k]).join('　');
+}));
 const causeDemo = document.querySelector('#cause-demo');
 const modesOfRepair = [...causeDemo.querySelectorAll('#cause-modes button')];
 const repairGroups = [...causeDemo.querySelectorAll('#cause-groups button')];

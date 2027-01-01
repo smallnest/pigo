@@ -215,6 +215,8 @@ no_skills = false
 # Confirmed failures can trigger up to two repair attempts.
 # level: "minimal" | "standard" | "thorough"
 # [review]
+# adaptive = false  # escalate local checks for high-risk tasks
+# learn = false     # use and record local scheduling outcomes with adaptive review
 # enabled = false
 # level = "standard"
 # Optional, for enabled + thorough only. Sends task and source excerpts to

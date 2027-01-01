@@ -178,6 +178,8 @@ func setupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, no
 		gate = review.NewDeliveryGate(review.GateConfig{
 			Cwd:      cwd,
 			Level:    features.ReviewLevel,
+			Adaptive: features.ReviewAdaptive,
+			Learn:    features.ReviewLearn,
 			Reviewer: IndependentReviewer(features.ReviewAgentConnection),
 			Evidence: evStore,
 		})

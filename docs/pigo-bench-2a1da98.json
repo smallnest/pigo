@@ -1,0 +1,743 @@
+{
+  "version": 1,
+  "revision": "2a1da98408c3ec0ef38450163047d094af1d80c6",
+  "requested": 30,
+  "policy_budget_ns": 60000000000,
+  "single": {
+    "tasks": 30,
+    "passed": 7,
+    "false_delivery": 2,
+    "unknown": 13,
+    "rejected": 8,
+    "policy_ns": 63300292917
+  },
+  "adaptive": {
+    "tasks": 30,
+    "passed": 27,
+    "false_delivery": 2,
+    "unknown": 1,
+    "rejected": 0,
+    "policy_ns": 116669895039
+  },
+  "pairs": [
+    {
+      "commit": "2a1da98408c3ec0ef38450163047d094af1d80c6",
+      "parent": "eff03e51d912eb8447b17fa6493f911973e5402c",
+      "omitted_file": "internal/cli/behaviorcmd/behaviorcmd.go",
+      "public": [
+        "TestCauseCLI",
+        "TestDistinguishCLIAndLimits"
+      ],
+      "held_out": [
+        "TestCompeteCLIIsolatedModels"
+      ],
+      "single": {
+        "check": "unknown",
+        "independent": "unknown",
+        "policy_ns": 1613429958
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 7312502041
+      },
+      "fallback": true
+    },
+    {
+      "commit": "eff03e51d912eb8447b17fa6493f911973e5402c",
+      "parent": "aed0675e5a6565f330afdd481d65c86560bc97c7",
+      "omitted_file": "internal/cli/tui/config_command.go",
+      "public": [
+        "TestGoalCompleteRunsDeliveryGate"
+      ],
+      "held_out": [
+        "TestTUIVerifyLast"
+      ],
+      "single": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 6558697000
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 6558697000
+      },
+      "fallback": false
+    },
+    {
+      "commit": "df1aeea9884631d74cc172ca96da3c5827b74ca2",
+      "parent": "aa2dd1a71898a8a7987cf3c5f6814e80bd7d6492",
+      "omitted_file": "internal/cli/repl/interactive.go",
+      "public": [
+        "TestReplAskerCancelledContext"
+      ],
+      "held_out": [
+        "TestReplAskerPicksByNumberAndText"
+      ],
+      "single": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 2550990833
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 2550990833
+      },
+      "fallback": false
+    },
+    {
+      "commit": "e4282f2c30cb32d95ee719c035fea10ad6ccc248",
+      "parent": "e7106e95fbf893f2a92b3da0f290bcdc9257c43b",
+      "omitted_file": "internal/cli/tui/banner.go",
+      "public": [
+        "TestLogoRampFollowsTheme",
+        "TestRenderBannerBrandMark"
+      ],
+      "held_out": [
+        "TestLogoRowsShape",
+        "TestRenderLogoCells"
+      ],
+      "single": {
+        "check": "unknown",
+        "independent": "unknown",
+        "policy_ns": 1376892292
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 4321214709
+      },
+      "fallback": true
+    },
+    {
+      "commit": "8b976ac73d087c67feb1293d51cf0e8ed1412a72",
+      "parent": "db6c8df5dce1522282485596ff17d26efcd2a3a4",
+      "omitted_file": "internal/cli/repl/repl.go",
+      "public": [
+        "TestREPLBareBangPrintsUsage",
+        "TestREPLShellEscapeNonZeroExit"
+      ],
+      "held_out": [
+        "TestREPLShellEscape"
+      ],
+      "single": {
+        "check": "violated",
+        "independent": "violated",
+        "policy_ns": 2808476084
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 5572596625
+      },
+      "fallback": true
+    },
+    {
+      "commit": "8aac46e0b84302436ba72f09b0e584e8d2f24a2d",
+      "parent": "d8129c9187c8da6c456a7883a0bed8f578d01867",
+      "omitted_file": "internal/provider/modelfetch.go",
+      "public": [
+        "TestAnthropicMessagesSendsUserAgent",
+        "TestModelDiscoverySendsUserAgent",
+        "TestSetVersionFillsUserAgent"
+      ],
+      "held_out": [
+        "TestChatCompletionsSendsUserAgent",
+        "TestResponsesSendsUserAgent"
+      ],
+      "single": {
+        "check": "violated",
+        "independent": "satisfied",
+        "policy_ns": 1576081542
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 3121888125
+      },
+      "fallback": true
+    },
+    {
+      "commit": "453ec457263f1a68681e05b2f494392731846880",
+      "parent": "e9938a6f1af014aba749dfc523cc560d635bb8fc",
+      "omitted_file": "internal/cli/tui/config_command.go",
+      "public": [
+        "TestConfigToolProfilePickerPicksOption"
+      ],
+      "held_out": [
+        "TestSlashConfigToolProfileDirect"
+      ],
+      "single": {
+        "check": "unknown",
+        "independent": "unknown",
+        "policy_ns": 1371524500
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 4345462875
+      },
+      "fallback": true
+    },
+    {
+      "commit": "e9938a6f1af014aba749dfc523cc560d635bb8fc",
+      "parent": "6c4fe69d5a7d834f0aab5c7ebcf94effde9409f2",
+      "omitted_file": "internal/cli/tui/model.go",
+      "public": [
+        "TestModelBackgroundColorMsgRepaintsPinnedBanner",
+        "TestModelLateBackgroundReplyDoesNotReprintBanner"
+      ],
+      "held_out": [
+        "TestModelBackgroundProbeTimeoutReleasesBanner"
+      ],
+      "single": {
+        "check": "unknown",
+        "independent": "unknown",
+        "policy_ns": 1422274209
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 4360184125
+      },
+      "fallback": true
+    },
+    {
+      "commit": "6d72a1e553c612a08705c12e6f01acd4830f1073",
+      "parent": "ed3e7e24f2a97f7a34fbc60c27e6b2e63f908452",
+      "omitted_file": "internal/cli/tui/config_command.go",
+      "public": [
+        "TestRecapAutoTriggersAfterTurnEndWithoutFocusEvents",
+        "TestRecapRunEndSchedules"
+      ],
+      "held_out": [
+        "TestRecapFocusEventsDoNotAffectPendingTimer"
+      ],
+      "single": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 3201408500
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 3201408500
+      },
+      "fallback": false
+    },
+    {
+      "commit": "15ffbb084ddddaad261d6945517ef79ce2d09488",
+      "parent": "85fa29d2b976fe69697bb09c84717d3741978af8",
+      "omitted_file": "internal/cli/tui/bridge.go",
+      "public": [
+        "TestTranscriptBatchMergesOnlyConsecutiveSameToolCalls",
+        "TestTranscriptBatchSpillIsOrderedAndComplete",
+        "TestTranscriptInFlightBatchStaysCompactAndUnspilled"
+      ],
+      "held_out": [
+        "TestTranscriptBatchMergesSameToolRunIntoSingleRow",
+        "TestTranscriptBatchWithFailureStaysUnmerged",
+        "TestTranscriptParallelBatchRestoresSourceOrder"
+      ],
+      "single": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 3172321875
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 3172321875
+      },
+      "fallback": false
+    },
+    {
+      "commit": "a46afe66eeb4dea453e56da79f57e9aec3fba6f9",
+      "parent": "c6183cd3202f7b6712935678846198ffb33494b8",
+      "omitted_file": "internal/provider/providers.go",
+      "public": [
+        "TestOpenAIRequestParallelToolCalls",
+        "TestResponsesRequestParallelToolCalls"
+      ],
+      "held_out": [
+        "TestReasoningModel",
+        "TestSupportsParallelToolCalls"
+      ],
+      "single": {
+        "check": "unknown",
+        "independent": "unknown",
+        "policy_ns": 474189750
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 1997016708
+      },
+      "fallback": true
+    },
+    {
+      "commit": "c6183cd3202f7b6712935678846198ffb33494b8",
+      "parent": "f8eb7ef7ac62aa93386b59718a28785e320e487b",
+      "omitted_file": "internal/cli/tui/model.go",
+      "public": [
+        "TestRecapAutoStaleResultStaysSilent",
+        "TestRecapManualStaleResultNotices",
+        "TestRecapUsageOnArguments"
+      ],
+      "held_out": [
+        "TestRecapManualErrorNotDoublePrefixed",
+        "TestRecapManualTimeoutVisible"
+      ],
+      "single": {
+        "check": "unknown",
+        "independent": "unknown",
+        "policy_ns": 1337652250
+      },
+      "adaptive": {
+        "check": "unknown",
+        "independent": "unknown",
+        "policy_ns": 2607828792
+      },
+      "fallback": true
+    },
+    {
+      "commit": "f20b8448db77edc8951a218b2220ee2b2e3647e0",
+      "parent": "6d0b369fcec1b82b5a33f55fa234e8de87bb4acb",
+      "omitted_file": "internal/cli/tui/model.go",
+      "public": [
+        "TestCompactDoesNotMatchPrefix",
+        "TestCompactDoneReportsSummary",
+        "TestCompactWithoutSessionUnavailable"
+      ],
+      "held_out": [
+        "TestCompactDoneErrorKeepsContext",
+        "TestCompactStartsOffLoopWork"
+      ],
+      "single": {
+        "check": "violated",
+        "independent": "violated",
+        "policy_ns": 3154663625
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 6295616000
+      },
+      "fallback": true
+    },
+    {
+      "commit": "6d0b369fcec1b82b5a33f55fa234e8de87bb4acb",
+      "parent": "ccd92e40628c994e20945b6bfe507a2d09a3ed4b",
+      "omitted_file": "internal/cli/tui/model.go",
+      "public": [
+        "TestRecapAutoNeedsOneTurn"
+      ],
+      "held_out": [
+        "TestRecapIdleDelayConfigurable"
+      ],
+      "single": {
+        "check": "unknown",
+        "independent": "unknown",
+        "policy_ns": 1342731958
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 4420904500
+      },
+      "fallback": true
+    },
+    {
+      "commit": "b156343d9f08d5e663e97b47b5a1e198b6d744e6",
+      "parent": "687e5745f97541c3c0874eaacb0cd43b27349b05",
+      "omitted_file": "internal/cli/tui/model.go",
+      "public": [
+        "TestModelCtrlOExpandsTallActivityGroupWithoutClipping",
+        "TestTranscriptSpillKeepsEveryCardVisible"
+      ],
+      "held_out": [
+        "TestTranscriptSpillDoesNotRepeatPrintedContent"
+      ],
+      "single": {
+        "check": "unknown",
+        "independent": "unknown",
+        "policy_ns": 1342425292
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 4300166500
+      },
+      "fallback": true
+    },
+    {
+      "commit": "89542767221745beaebb1ca1fed459817b65affd",
+      "parent": "54757091751556ca86fc6a87ae9adefc8d232b5f",
+      "omitted_file": "internal/runtime/prompt.go",
+      "public": [
+        "TestFormatSkillsForPromptBoundsSummary",
+        "TestFormatSkillsForPromptStaysCompact"
+      ],
+      "held_out": [
+        "TestFormatSkillsForPromptCollapsesWhitespace"
+      ],
+      "single": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 1788827500
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 1788827500
+      },
+      "fallback": false
+    },
+    {
+      "commit": "54757091751556ca86fc6a87ae9adefc8d232b5f",
+      "parent": "bd25f5c8a644949ba5e8b4a82e4306fbc232bb63",
+      "omitted_file": "internal/provider/providers.go",
+      "public": [
+        "TestNonResponsesEncodersSkipNativeTools",
+        "TestResponsesDriverSendsNativeTool"
+      ],
+      "held_out": [
+        "TestResponsesDriverIgnoresWebSearchCall",
+        "TestResponsesDriverSkipsUnknownNativeTool"
+      ],
+      "single": {
+        "check": "violated",
+        "independent": "satisfied",
+        "policy_ns": 1827585209
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 3461498209
+      },
+      "fallback": true
+    },
+    {
+      "commit": "cde35f024ff01ff02ec61d984c0b285a437260e0",
+      "parent": "8881b7215a9857c2d58eb75ad4bfec885c7e9fa4",
+      "omitted_file": "internal/cli/tui/transcript.go",
+      "public": [
+        "TestTranscriptCtrlOFallbackDoesNotChangeCurrentPromptMode"
+      ],
+      "held_out": [
+        "TestTranscriptNewToolCardsInheritCtrlOMode"
+      ],
+      "single": {
+        "check": "satisfied",
+        "independent": "violated",
+        "policy_ns": 3383439750
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "violated",
+        "policy_ns": 3383439750
+      },
+      "fallback": false
+    },
+    {
+      "commit": "383e6526e3ef13edef3abc7b9fd897f5b2d0da6d",
+      "parent": "79eecf4db260acdb579f4a52daa621535e44f2aa",
+      "omitted_file": "internal/cli/tui/transcript.go",
+      "public": [
+        "TestTranscriptFinalizeTurnWithTextKeepsActivitiesExpanded"
+      ],
+      "held_out": [
+        "TestTranscriptSteerKeepsCtrlOScope"
+      ],
+      "single": {
+        "check": "violated",
+        "independent": "violated",
+        "policy_ns": 2897090166
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 5779531541
+      },
+      "fallback": true
+    },
+    {
+      "commit": "8155f119930f9c4c9e3a21c7514bb36f262938fe",
+      "parent": "8e92e41080d9420830955f2fb9382efc37ca76a9",
+      "omitted_file": "internal/cli/tui/model.go",
+      "public": [
+        "TestTranscriptCollapseActivitiesAcrossSteer"
+      ],
+      "held_out": [
+        "TestTranscriptCtrlOScopesToLatestPrompt"
+      ],
+      "single": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 2970743792
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 2970743792
+      },
+      "fallback": false
+    },
+    {
+      "commit": "8e92e41080d9420830955f2fb9382efc37ca76a9",
+      "parent": "a4a7ca0b86fc919e74b0d04a17e87abc92b9c558",
+      "omitted_file": "internal/cli/tui/model.go",
+      "public": [
+        "TestToolCardCollapsedHidesOutputUntilExpanded",
+        "TestTranscriptToolOutputsCollapseUntilExpanded"
+      ],
+      "held_out": [
+        "TestToolCardCollapsedHidesWrappedOutput"
+      ],
+      "single": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 3037328625
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 3037328625
+      },
+      "fallback": false
+    },
+    {
+      "commit": "1ce9ca174170feb473ca75587a422c15bff5cb09",
+      "parent": "157ef1e45970f047b51b05e82b7a7f436e6bf11a",
+      "omitted_file": "internal/agenttool/bash_tool.go",
+      "public": [
+        "TestBashToolGitMutationCallback"
+      ],
+      "held_out": [
+        "TestRecorderGitShadowIndexRewindAndRealIndexUntouched"
+      ],
+      "single": {
+        "check": "unknown",
+        "independent": "unknown",
+        "policy_ns": 457645792
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 2264855458
+      },
+      "fallback": true
+    },
+    {
+      "commit": "1824816649873f672bf253afef35d91523407614",
+      "parent": "365887ea2fc3ff84a26a09cf6fc889b50833b506",
+      "omitted_file": "internal/cli/run/run.go",
+      "public": [
+        "TestResolveToolProfile"
+      ],
+      "held_out": [
+        "TestSetupEnvPrunesDisabledToolGuides"
+      ],
+      "single": {
+        "check": "satisfied",
+        "independent": "violated",
+        "policy_ns": 2048419333
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "violated",
+        "policy_ns": 2048419333
+      },
+      "fallback": false
+    },
+    {
+      "commit": "e7a3c3d57321960ebf82735bfee3ab39b678a163",
+      "parent": "92f98169d9a16a454fbeba5868bdd8b14f29aa72",
+      "omitted_file": "internal/predict/predict.go",
+      "public": [
+        "TestBuildStyleBlockDedupesAndBudgets",
+        "TestCollectStyleFromMemoryAndSessions",
+        "TestGenerateIncludesStyleBlock"
+      ],
+      "held_out": [
+        "TestCollectStyleFailOpen",
+        "TestCollectStyleSkipsSystemReminderAndAssistant"
+      ],
+      "single": {
+        "check": "unknown",
+        "independent": "unknown",
+        "policy_ns": 689089791
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 2089227583
+      },
+      "fallback": true
+    },
+    {
+      "commit": "ebc8d137cde8d93f712f699145fc4de8ca9c006f",
+      "parent": "4a67f5b88112e5a5d92ee46e50f70796387b7d84",
+      "omitted_file": "internal/cli/run/run.go",
+      "public": [
+        "TestFormatHooksReportEmpty",
+        "TestInstallModelEvaluatorEndToEnd",
+        "TestModelHookEvaluatorAgentRunsSubAgent",
+        "TestModelHookEvaluatorMissingSettingsOrProvider",
+        "TestModelHookEvaluatorPromptBlocks",
+        "TestModelHookEvaluatorUnparseableReplyErrors",
+        "TestResolveHookLayersSources",
+        "TestResolveHookSetMergesConfigTomlAndProject"
+      ],
+      "held_out": [
+        "TestFormatHooksReportListsSourcesAndFilters",
+        "TestInstallModelEvaluatorLiveSettings",
+        "TestModelHookEvaluatorBuildErrorFails",
+        "TestModelHookEvaluatorPromptApproves",
+        "TestModelHookEvaluatorStreamErrorFails",
+        "TestRegisterHooksCommand",
+        "TestResolveHookSetMalformedTomlIsError",
+        "TestResolveHookSetTOMLPromptHook"
+      ],
+      "single": {
+        "check": "violated",
+        "independent": "violated",
+        "policy_ns": 2083496791
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 4114477666
+      },
+      "fallback": true
+    },
+    {
+      "commit": "6e8319cc84d546b1d5827088799f526897bd1f02",
+      "parent": "50dee45abeed2fa20ff7e019c6e97f839f88620f",
+      "omitted_file": "internal/cli/prompts/registry.go",
+      "public": [
+        "TestEffortPersistsThinkingLevel"
+      ],
+      "held_out": [
+        "TestThinkInvalidLevelDoesNotPersist"
+      ],
+      "single": {
+        "check": "violated",
+        "independent": "satisfied",
+        "policy_ns": 2299603667
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 4671975042
+      },
+      "fallback": true
+    },
+    {
+      "commit": "885871b9955eed924aabfdbd9fb61af9c35fb176",
+      "parent": "b8f668a4556da70a0b5dbf37de6501b28773efca",
+      "omitted_file": "internal/cli/ui/markdown_table.go",
+      "public": [
+        "TestMaskSingleTildes"
+      ],
+      "held_out": [
+        "TestRenderMarkdownDocumentSingleTildeNoStrikethrough"
+      ],
+      "single": {
+        "check": "unknown",
+        "independent": "unknown",
+        "policy_ns": 435428250
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 1669590916
+      },
+      "fallback": true
+    },
+    {
+      "commit": "b8f668a4556da70a0b5dbf37de6501b28773efca",
+      "parent": "d98b7f435436c70cc8cebdaff3864f0ce6b2a29f",
+      "omitted_file": "internal/cli/tui/btw_panel.go",
+      "public": [
+        "TestModelBackgroundColorMsgRepaintsFlushedBanner",
+        "TestModelFrameShrinkDefersPrintlnForSlashMenuAndMultilineInput",
+        "TestModelStreamingTurnDefersPrintlnUntilLiveCleared",
+        "TestSplitScrollbackChunks",
+        "TestTUIBtwNarrowTerminalAndMultilineQuestion",
+        "TestTruncateToWidthANSISafe"
+      ],
+      "held_out": [
+        "TestModelCtrlORedrawsFlushedCollapsible",
+        "TestModelQuickQuitFlushesPendingPrint",
+        "TestSlashMenuMultilineDescriptionAndNarrowWidths",
+        "TestSubagentWrapToWidthNoPanicAndNoEllipsis",
+        "TestTranscriptLiveViewHardWrapsAndCapsRows",
+        "TestWrapToWidthNormalizesAndHandlesANSI"
+      ],
+      "single": {
+        "check": "violated",
+        "independent": "satisfied",
+        "policy_ns": 3383426625
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 6458117833
+      },
+      "fallback": true
+    },
+    {
+      "commit": "9c0a1776cc23329320722b9eb2e2a14a7a9350d6",
+      "parent": "c001de04899766da2672405628654e79d459a75f",
+      "omitted_file": "internal/cli/tui/config_command.go",
+      "public": [
+        "TestAllTUIInterceptedCommandsRegistered",
+        "TestModelInlineFlushesCommittedBlocksToScrollback",
+        "TestSlashMenuRanksBuiltinsBeforeSkills",
+        "TestTranscriptInlineFullWidthNoScrollbar"
+      ],
+      "held_out": [
+        "TestConfigToggleReviewAndSemanticSwitches",
+        "TestModelModalUsesAltScreenAndRestoresInline",
+        "TestTranscriptDrainCommittedAndLiveView"
+      ],
+      "single": {
+        "check": "unknown",
+        "independent": "unknown",
+        "policy_ns": 1347133291
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 4307507791
+      },
+      "fallback": true
+    },
+    {
+      "commit": "c001de04899766da2672405628654e79d459a75f",
+      "parent": "05a0d308db2cee05e3e68ce20742e8ef24609cd5",
+      "omitted_file": "internal/cli/tui/model.go",
+      "public": [
+        "TestTUIBtwBottomOverlayUsageAskReplayAndIsolation",
+        "TestTUIBtwOverlayScrollsLongAnswerAndStaysWithinHeight"
+      ],
+      "held_out": [
+        "TestTUIBtwOverlayEscDoesNotInterruptRunning"
+      ],
+      "single": {
+        "check": "unknown",
+        "independent": "unknown",
+        "policy_ns": 1347274667
+      },
+      "adaptive": {
+        "check": "satisfied",
+        "independent": "satisfied",
+        "policy_ns": 4485554792
+      },
+      "fallback": true
+    }
+  ]
+}

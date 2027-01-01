@@ -28,13 +28,13 @@ func TestResolveFeaturesValidOverrides(t *testing.T) {
 	cfg := FileConfig{
 		Semantic:  SemanticConfig{Enabled: boolPtr(true)},
 		Workspace: WorkspaceConfig{Mode: "WORKTREE"},
-		Review:    ReviewConfig{Enabled: boolPtr(true), Level: "Thorough"},
+		Review:    ReviewConfig{Enabled: boolPtr(true), Level: "Thorough", Adaptive: true, Learn: true},
 	}
 	got, err := cfg.ResolveFeatures()
 	if err != nil {
 		t.Fatalf("ResolveFeatures: %v", err)
 	}
-	if !got.SemanticEnabled || got.WorkspaceMode != "worktree" || !got.ReviewEnabled || got.ReviewLevel != "thorough" {
+	if !got.SemanticEnabled || got.WorkspaceMode != "worktree" || !got.ReviewEnabled || got.ReviewLevel != "thorough" || !got.ReviewAdaptive || !got.ReviewLearn {
 		t.Fatalf("unexpected resolved features: %+v", got)
 	}
 }

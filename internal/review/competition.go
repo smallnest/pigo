@@ -22,6 +22,7 @@ type Implementer struct {
 }
 
 type CompetitionOptions struct {
+	strategy                      *Strategy
 	FusionModel                   *Implementer
 	fusionBudget                  int
 	Agents                        []Implementer
@@ -41,6 +42,7 @@ type CompetitionOptions struct {
 }
 
 type CompetitionReport struct {
+	selected         *workspace.Baseline
 	Schedule         *Schedule               `json:"schedule,omitempty"`
 	Fusion           string                  `json:"fusion,omitempty"`
 	Selection        *Selection              `json:"selection,omitempty"`
@@ -222,6 +224,13 @@ func Compete(ctx context.Context, o CompetitionOptions) (*CompetitionReport, err
 	}
 	if r.Selection != nil {
 		r.rank(*r.Selection)
+	}
+	if o.strategy != nil && r.Winner != "" {
+		for i, c := range r.Candidates {
+			if c.ID == r.Winner {
+				r.selected = snaps[i]
+			}
+		}
 	}
 	return r, nil
 }

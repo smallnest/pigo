@@ -21,18 +21,20 @@ const (
 // GateConfig configures the automatic, silent DeliveryGate that verifies project
 // edits when an agent attempts to finish a run.
 type GateConfig struct {
-	Cwd        string
-	Level      string // "minimal" | "standard" | "thorough"
-	Evidence   *verification.EvidenceStore
-	MaxRetries int
-	Timeout    time.Duration
-	OnNotice   func(string)
-	ManualOnly bool
-	Reviewer   Reviewer
+	Adaptive, Learn bool
+	Cwd             string
+	Level           string // "minimal" | "standard" | "thorough"
+	Evidence        *verification.EvidenceStore
+	MaxRetries      int
+	Timeout         time.Duration
+	OnNotice        func(string)
+	ManualOnly      bool
+	Reviewer        Reviewer
 }
 
 // GateOutcome summarizes the final result of the last gate evaluation in a run.
 type GateOutcome struct {
+	Strategy         *Strategy          `json:"strategy,omitempty"`
 	Independent      *IndependentReview `json:"independent_review,omitempty"`
 	failures         []string
 	ContractID       string                  `json:"contract_id,omitempty"`

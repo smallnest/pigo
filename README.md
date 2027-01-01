@@ -782,6 +782,59 @@ pigo cause explain proof.json
 
 参见 [V5 交互实验](docs/pigo-2077.html#cause)。
 
+### 历史变更配对评测（V5.5）
+
+在可信的 Git 仓库里运行 `pigo bench --ref HEAD --count 30 --approve --json`。它从指定提交沿第一父链查找最近至多 1000 个非合并提交，每个提交选一个有常规 Go 源文件修改、且测试差异中至少有两个新增 `Test…` 声明的包。按名称排序后交替分成公开组和留出组。用 `--ref` 固定样本起点。快照可能运行历史版本的任意代码，临时工作树无法隔离主机和网络。
+
+- 单候选将提交中选定的一个实现文件恢复成父版本，保留当时的其余实现与测试。切换策略复用同一次首轮观察，仅在公开测试失败或证据不足且仍有预算时改试该提交的完整实现。两组都用 `--timeout` 限制策略时间，默认 1 分钟。留出组另行计时，选定候选后才运行。
+- 公开和留出测试都通过才计成功。公开通过且留出失败计误交付。公开明确失败计拒绝，未能判断的情况单列。完整采样退出 0，样本数不足退出 1，无样本或执行错误退出 2。退出码表示评测运行状态。
+- [30 组实测数据](docs/pigo-bench-2a1da98.json)基于 `2a1da98`。单候选通过 7 组，切换后通过 27 组，均有 2 组误交付。第二候选已有历史完整实现可用，此实验只测给定候选的选择策略，不能推算模型修复率。没有调用模型。
+
+跨语言或真实模型实验可以用 `pigo bench --pairs pairs.json` 离线比较。每项记录共用任务编号、基线、模型和预算。调用方负责提供独立评测结果。以下为格式示例。
+
+```json
+[{
+  "id":"refund-1", "base":"abc123", "model":"local", "budget":"5m/4096",
+  "control":{"verdict":"satisfied","independent":"violated","ms":1400,"tokens":500,"cost_usd":0.01,"regressions":1,"detected":0},
+  "trial":{"verdict":"satisfied","independent":"satisfied","ms":2100,"tokens":800,"cost_usd":0.02,"regressions":1,"detected":1,"groups":3,"removed":2}
+}]
+```
+
+两种判定字段都使用 `satisfied`、`violated` 或 `unknown`。输出包含通过、误交付和未知占比，平均用时和 Token，每成功任务成本，回归发现率、移除组占比及两种策略各自独有的成功数。组移除比例只描述本次验收能删去的修改。缺少用量、价格或有效分母时相应指标为 `null`。导入数据不会影响项目经验或交付结论。
+
+### 自主工程决策与项目经验（V6、V7）
+
+```bash
+# 先查看风险与资源计划，不执行项目代码，也不调用模型
+pigo auto plan --task '修复退款金额' --file price.py
+
+# 验收相对于 HEAD 的本地修改，只操作临时工作树
+pigo auto run --task '修复退款金额' --file price.py --granularity line --checkpoint refund --report decision.json --out repair.patch
+
+# 同样的任务、输入和契约，允许更换本次时间与试验预算
+pigo auto resume --task '修复退款金额' --file price.py --granularity line --checkpoint refund --timeout 10m
+
+# 自动裁决两个提交，再复核胜出实现
+pigo auto run --task '修复退款金额' --base main --candidate fix-a --candidate fix-b --contract cases.json
+
+# 只有明确指定连接、文件和授权时才会外发指定源码与任务
+pigo auto run --task '修复退款金额' --agent dev --allow-generated --file price.py --max-tokens 4096 --output-price 0.01 --max-output-usd 0.04 --out fix.patch
+```
+
+**如何决策**　默认使用本地修改。一个 `--candidate` 选择指定提交，多个候选或指定 `--agent` 时进入 V4 独立裁决，最多四个输入。生成从 `--base`（默认 HEAD）的文件出发，忽略未提交修改。按任务和文件路径识别资金、并发、权限和数据风险，高风险启用深度检查。一般任务、跨文件或接口任务、高风险任务分别计划 1、2、3 个开发者，受连接、时间和 Token 限制。单连接可使用不同策略多次调用。开发期间只回传检查状态。首轮无可用解且仍有额度时尝试另一个策略。存在函数契约且多份实现通过时，尝试用反例解释差异。平局或证据不足不导出胜者。
+
+**验收范围**　对源码改动使用基线检查和可选 V3 契约。复现失败后进入 V5 缩减。若基线本就通过，修复任务返回 `unknown`，其他任务复测两边后可导出完整修改。可用 `--repair` 强制要求故障复现。本地改动含测试且未设 `--file` 和 `--contract` 时，走项目验收和修复测试回放，保留测试修改，无法单独导出源码补丁。其余输入遵循上面的 V5 文件限制。`--file` 只选实现文件，其他内容取自基线。没有改动时请指定候选或开发连接。
+
+**预算与恢复**　`--timeout` 默认 5 分钟，候选竞争分配剩余时间的三分之二。`--max-runs` 默认上限 48，约束选定实现后的快照实验。`--max-tokens` 默认上限 8192，按风险分配，按请求的最大输出量预留。`--output-price` 是每千输出 Token 的美元单价，`--max-output-usd` 只限制按该价格估算的输出费用。输入、缓存和其他服务费另计。没有供应商用量时报告的输出计数可能为零。
+
+`--checkpoint NAME` 只新建，名称限 1–64 位英数、下划线和短横线。恢复时重新计算策略、重新运行检查，并优先复测上次可通过的缩减组合。恢复运行可使用完整的 `--max-runs` 上限。基线、任务、选定修改或契约改变会拒绝恢复。已选中的生成候选可从本地恢复，无须再请求模型。模型调用中断且尚未保存胜者时，需显式新开一次运行。只在可信仓库执行，`--approve` 仅为本次授权。`--out` 和 `--report` 只新建，路径相对于 `-C`，建议存到仓库外或用 `--file` 限制输入。成功或计划退出 0，未通过或未知退出 1，参数与执行错误退出 2。
+
+**项目经验**　`auto` 默认开启，可用 `--learn=false` 禁止读取和写入。`pigo auto history` 查看，`pigo auto history --clear` 清除当前目录的经验。记录按规范化的启动目录分开，保留最近 90 天内最多 128 条，同一验收输入重复运行会更新记录。只存摘要编号、类别、风险、策略、结论、是否耗尽预算、移除数和时间。最近 12 条同类样本中至少有 3 条，明确失败至少 2 次且占一半以上时，下一次加深检查并增加候选需求。至少两次用尽试验预算会提高计划次数，始终遵守本次上限。旧记录不能覆盖当前证据或授权。
+
+状态位于 `$XDG_STATE_HOME/pigo/engineering/<目录摘要>/`，未设置时使用 `~/.local/state`。`outcomes/` 保存经验。显式开启的 `runs/` 检查点可能包含胜出实现的源码，独立于经验，需妥善保存并在不再使用时删除。完整报告也可能含敏感信息。
+
+在 `config.toml` 的 `[review]` 下设置 `enabled = true`、`adaptive = true`、`learn = true`，可让 REPL、TUI、`/goal` 和非交互自动验收使用相同风险与经验规则。后两个选项默认关闭。会话只调整本地检查深度，继续使用原有失败修复机制，不会因自动升级而开启模型连接。
+
 ### 会话模型
 
 会话保存在 `~/.pigo/sessions/<session-id>.jsonl`。文件头（`SessionHeader`）记录会话名称、工作目录、模型、Provider、命名连接、base URL、协议、推理强度、系统提示词以及当前活动分支（active leaf）。续跑时按以下优先级恢复运行配置：**显式 CLI 参数 > 恢复会话中保存的配置 > `config.toml` > 默认值**。API Key 等密钥不会写入会话文件。

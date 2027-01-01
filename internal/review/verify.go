@@ -140,6 +140,23 @@ func (g *DeliveryGate) evaluate(ctx context.Context, t *task, mode string, auto 
 		g.recent = t
 		return unknown(t, "verification config changed since task start. Review .pigo/verify.toml, run pigo verify --trust-config and start a new task")
 	}
+	var strategy *Strategy
+	if auto && !g.cfg.ManualOnly && g.cfg.Adaptive {
+		policy := classify(t.title, pathsOf(t), false, mode == "thorough")
+		if g.cfg.Learn {
+			if rows, e := Experiences(cwd, false); e == nil {
+				policy.learn(rows)
+			} else {
+				policy.Reasons = append(policy.Reasons, "project experience unavailable")
+			}
+		}
+		if policy.Deep && mode != "thorough" {
+			// Automatic escalation must not activate a source-sharing connection.
+			mode = "thorough"
+			reviewer = nil
+		}
+		strategy = &policy
+	}
 	checks, labels, rest := cfg.selectChecks(pathsOf(t), full, mode == "thorough")
 	var groups map[project][]string
 	if full && cfg == nil {
@@ -317,6 +334,10 @@ func (g *DeliveryGate) evaluate(ctx context.Context, t *task, mode string, auto 
 		gaps = append(gaps, missing...)
 		failures = append(failures, regressions...)
 	}
+	if strategy != nil {
+		report.Strategy = strategy
+		lines = append(lines, fmt.Sprintf("Adaptive review: %s/%s, %s · %s", strategy.Risk, strategy.Category, mode, strings.Join(strategy.Reasons, ", ")))
+	}
 	report.Gaps = gaps
 	report.Risks = AnalyzeRisks(ps, racePassed)
 	for _, risk := range report.Risks {
@@ -338,6 +359,11 @@ func (g *DeliveryGate) evaluate(ctx context.Context, t *task, mode string, auto 
 		report.Verdict = "satisfied"
 		report.Passed = true
 		report.Summary = fmt.Sprintf("✓ Verified: %s checks PASS (%s)", mode, strings.Join(labels, ", "))
+	}
+	if strategy != nil && g.cfg.Learn && ctx.Err() == nil {
+		if e := remember(cwd, t.base.ID+current.ID, "gate-"+mode, report.Verdict, *strategy, false, 0); e != nil {
+			lines = append(lines, "Could not record project outcome: "+e.Error())
+		}
 	}
 	if c := report.Coverage; c != nil {
 		report.Summary += fmt.Sprintf(" · coverage %d/%d, %d satisfied", c.Covered, c.Total, c.Satisfied)
